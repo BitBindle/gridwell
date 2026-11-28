@@ -1179,11 +1179,12 @@ export class RowSource {
         const worksheet = this.worksheet;
         const view = this.viewRow();
         this.clearMerges();
-        if (document.activeElement && worksheet.tbody.contains(document.activeElement)) {
-            this.focusTable();
-        }
+        // The application takes the edit before the focus goes to the table, so the blur of the editor does not save it
         if (worksheet.editor.isOpen()) {
             worksheet.editor.detach();
+        }
+        if (document.activeElement && worksheet.tbody.contains(document.activeElement)) {
+            this.focusTable();
         }
         for (const y of this.attachedRows()) {
             this.keepFocus(worksheet.rows[y].element);
