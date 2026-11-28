@@ -228,6 +228,40 @@ describe('Editor', () => {
             expect(calls).to.equal(1);
             expect(worksheet.getValueFromCoords(1, 0)).to.not.equal('typed');
         });
+
+        it('saves the edit with oneditionend and the change events while ignoreEvents is set, and sets it again', () => {
+            const events: [string, boolean][] = [];
+            const worksheet = jspreadsheet(root, {
+                worksheets: [{ data: [['a', 'b']] }],
+                oneditordetach: (instance) => {
+                    events.push(['oneditordetach', instance.parent.ignoreEvents === true]);
+                    return undefined;
+                },
+                oneditionend: (instance) => {
+                    events.push(['oneditionend', instance.parent.ignoreEvents === true]);
+                },
+                onchange: (instance) => {
+                    events.push(['onchange', instance.parent.ignoreEvents === true]);
+                },
+            })[0];
+            worksheet.openEditor(worksheet.getCell('B1') as HTMLTableCellElement);
+            (worksheet.editor.cell!.children[0] as HTMLTextAreaElement).value = 'typed';
+
+            worksheet.parent.ignoreEvents = true;
+            try {
+                worksheet.editor.detach();
+                expect(worksheet.parent.ignoreEvents).to.equal(true);
+            } finally {
+                worksheet.parent.ignoreEvents = false;
+            }
+
+            expect(events).to.eql([
+                ['oneditordetach', false],
+                ['onchange', false],
+                ['oneditionend', false],
+            ]);
+            expect(worksheet.getValueFromCoords(1, 0)).to.equal('typed');
+        });
     });
 
     describe('closeEditor without an open editor', () => {

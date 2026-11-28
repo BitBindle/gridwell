@@ -535,9 +535,19 @@ export class Editor {
         // The cell has its position now. The position of the open, kept in x and y, can be old after an insert above it.
         const x = parseInt(cell.getAttribute('data-x'));
         const y = parseInt(cell.getAttribute('data-y'));
-        const taken = worksheet.dispatch('oneditordetach', worksheet, cell, x, y) === true;
-        // When the handler closed the editor itself, close does nothing
-        this.close(cell, !taken);
+
+        // The edit is a change of the user, also during a change without events, for example an undo or shiftRows. So
+        // the handler, oneditionend and the events of the save occur, and ignoreEvents is set again after them.
+        const spreadsheet = worksheet.parent;
+        const ignoreEvents = spreadsheet.ignoreEvents;
+        spreadsheet.ignoreEvents = false;
+        try {
+            const taken = worksheet.dispatch('oneditordetach', worksheet, cell, x, y) === true;
+            // When the handler closed the editor itself, close does nothing
+            this.close(cell, !taken);
+        } finally {
+            spreadsheet.ignoreEvents = ignoreEvents;
+        }
     }
 
     /**
