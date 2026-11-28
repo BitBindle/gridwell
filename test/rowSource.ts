@@ -1043,3 +1043,39 @@ describe('Hidden rows of the window of the row source mode', () => {
         expect(attached(worksheet).filter((y) => y >= 99990)).to.eql([99999]);
     });
 });
+
+describe('The editor in refreshRows and resetRows', () => {
+    it('closes an open editor without a save when oneditordetach takes the edit', () => {
+        const events: string[] = [];
+        const { worksheet } = build(
+            {},
+            {},
+            {
+                oneditordetach: (instance, td, x, y) => {
+                    events.push(`detach ${x},${y}`);
+                    return true;
+                },
+                oneditionend: (instance, td, x, y, value, save) => {
+                    events.push(`end ${x},${y} ${save}`);
+                },
+            }
+        );
+        const edit = (name: string) => {
+            const cell = worksheet.getCell(name) as HTMLTableCellElement;
+            worksheet.openEditor(cell);
+            (cell.children[0] as HTMLTextAreaElement).value = 'typed';
+        };
+
+        edit('B4');
+        worksheet.refreshRows(0, 5);
+        expect(worksheet.editor.isOpen()).to.equal(false);
+
+        // The editor input has the focus, so the move of the focus to the table must not save the edit
+        edit('B3');
+        worksheet.resetRows({ count: 10 });
+        expect(worksheet.editor.isOpen()).to.equal(false);
+
+        expect(events).to.eql(['detach 1,3', 'end 1,3 false', 'detach 1,2', 'end 1,2 false']);
+        expect(worksheet.getValueFromCoords(1, 2)).to.equal('b2');
+    });
+});
