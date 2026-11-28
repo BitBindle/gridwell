@@ -766,6 +766,9 @@ export class Worksheet {
         // Create table container
         this.content = document.createElement('div');
         this.content.classList.add('jss_content');
+        // Lazy loading and the row source mode correct the scroll position themselves when rows above the view go or
+        // come. The scroll anchoring of the browser would correct the same change a second time.
+        this.content.style.overflowAnchor = 'none';
         this.content.onscroll = (e) => {
             this.view.scroll(e);
         };
