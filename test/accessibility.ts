@@ -410,6 +410,26 @@ describe('Notes and announcements', () => {
         expect(worksheet.records[0][1].element.getAttribute('aria-label')).to.equal('B1 a');
     });
 
+    it('gives a formula cell without text no formula in its name', () => {
+        const [worksheet] = jspreadsheet(root, {
+            worksheets: [
+                {
+                    data: [
+                        ['=A2', ''],
+                        ['', ''],
+                    ],
+                },
+            ],
+            parseFormulas: false,
+            formatValue: (instance, x, y, value) => (x === 0 && y === 0 ? '' : undefined),
+            cellNote: (instance, x, y) => (x === 0 && y === 0 ? 'not recalculated' : ''),
+        });
+
+        worksheet.updateSelectionFromCoords(0, 0, 0, 0);
+
+        expect(worksheet.records[0][0].element.getAttribute('aria-label')).to.equal('A1, not recalculated');
+    });
+
     it('sets the name of the active cell again with labelCell after the note changes', () => {
         let note = '';
         const [worksheet] = jspreadsheet(root, {
