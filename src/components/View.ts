@@ -943,6 +943,33 @@ export class View {
      * @param y - Index of the row.
      */
     loadRow(y: number) {
+        this.loadFrom(y, 10);
+    }
+
+    /**
+     * After a delete of rows that the table body held, fill the body again from the first row in it that stays, or from
+     * the row after the deleted rows. So the body holds a page of rows again, and the rows in view stay. Without lazy
+     * loading, nothing occurs.
+     * @param y - Index of the first row after the deleted rows.
+     */
+    fillAfterDelete(y: number) {
+        const frozen = this.frozenRows();
+        for (const row of Array.from(this.worksheet.tbody.children)) {
+            const index = parseInt(row.getAttribute('data-y')!);
+            if (index >= frozen) {
+                this.loadFrom(index, 0);
+                return;
+            }
+        }
+        this.loadFrom(y, 0);
+    }
+
+    /**
+     * Fill the table body with the frozen rows and a page of rows from some rows above a row, or with the last rows.
+     * @param y - Index of the row.
+     * @param above - The number of rows above the row.
+     */
+    private loadFrom(y: number, above: number) {
         const worksheet = this.worksheet;
         if (worksheet.options.lazyLoading !== true || typeof y !== 'number' || !Number.isFinite(y)) {
             return;
@@ -960,7 +987,7 @@ export class View {
                 position = total;
             }
         }
-        const start = Math.max(frozen, Math.min(position - 10, total - (quantityPerPage - frozen)));
+        const start = Math.max(frozen, Math.min(position - above, total - (quantityPerPage - frozen)));
         const end = Math.min(total, start + quantityPerPage - frozen);
 
         const wanted: HTMLTableRowElement[] = [];

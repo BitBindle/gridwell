@@ -845,8 +845,10 @@ export class Rows {
                     worksheet.view.releaseRows(rowNumber, numOfRows);
 
                     // Remove node
+                    let removedAttached = false;
                     for (let row = rowNumber; row < rowNumber + numOfRows; row++) {
                         if (worksheet.rows[row].element.parentNode === worksheet.tbody) {
+                            removedAttached = true;
                             worksheet.rows[row].element.className = '';
                             worksheet.rows[row].element.parentNode!.removeChild(worksheet.rows[row].element);
                         }
@@ -901,6 +903,9 @@ export class Rows {
                     // of the cells are up to date, for the editor of a row that leaves the page.
                     if (worksheet.options.pagination! > 0) {
                         worksheet.view.refreshPage();
+                    } else if (removedAttached && worksheet.options.lazyLoading === true) {
+                        // Lazy loading keeps a page of rows in the table body, so a delete of rows in it fills it again
+                        worksheet.view.fillAfterDelete(Number(rowNumber));
                     }
 
                     // Events
