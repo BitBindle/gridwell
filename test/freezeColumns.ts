@@ -134,6 +134,36 @@ describe('Freeze columns with a hidden index column', () => {
         expect(worksheet.records[1][0].element.style.left).to.equal('19px');
     });
 
+    it('shows the line of the frozen pane on the last frozen column without a scroll', () => {
+        const worksheet = scrolledWorksheet(0);
+        const has = (element: HTMLElement, name: string) => element.classList.contains(name);
+
+        expect(has(worksheet.records[1][1].element, 'jss_freezed_last')).to.equal(true);
+        expect(has(worksheet.headers[1], 'jss_freezed_last')).to.equal(true);
+        expect(has(worksheet.records[1][1].element, 'jss_freezed')).to.equal(false);
+        expect(has(worksheet.records[1][0].element, 'jss_freezed_last')).to.equal(false);
+        expect(worksheet.records[1][1].element.style.left).to.equal('');
+
+        // After a scroll and a scroll back, the line stays and the column is not frozen
+        scroll(worksheet, 900);
+        expect(has(worksheet.records[1][1].element, 'jss_freezed')).to.equal(true);
+        scroll(worksheet, 0);
+        expect(has(worksheet.records[1][1].element, 'jss_freezed_last')).to.equal(true);
+        expect(has(worksheet.records[1][1].element, 'jss_freezed')).to.equal(false);
+    });
+
+    it('moves the line without a scroll to the column before a hidden last frozen column, and removes it with setFreeze', () => {
+        const worksheet = scrolledWorksheet(0);
+        const has = (element: HTMLElement) => element.classList.contains('jss_freezed_last');
+
+        worksheet.hideColumn(1);
+        worksheet.columns.updateFreezePosition();
+        expect([has(worksheet.records[1][0].element), has(worksheet.records[1][1].element)]).to.eql([true, false]);
+
+        worksheet.setFreeze(undefined, 0);
+        expect([has(worksheet.records[1][0].element), has(worksheet.headers[0])]).to.eql([false, false]);
+    });
+
     it('freezes the columns only when the scroll is more than the width of a visible index column', () => {
         const worksheet = scrolledWorksheet(0);
 

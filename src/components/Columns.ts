@@ -1126,13 +1126,9 @@ export class Columns {
         const freezeColumns = Math.min(worksheet.options.freezeColumns!, worksheet.headers.length);
         let width = 0;
         // The scroll position is in screen pixels, and the widths and the left of a cell in grid pixels
+        // The last frozen column that is not hidden shows the line of the frozen pane, also without a scroll
+        const last = this.lastFrozenColumn(freezeColumns);
         if (scrollLeft > toScreen(worksheet, indexWidth)) {
-            // The last frozen column that is not hidden shows the line of the frozen pane
-            let last = freezeColumns - 1;
-            while (last > 0 && worksheet.headers[last].style.display === 'none') {
-                last--;
-            }
-
             for (let i = 0; i < freezeColumns; i++) {
                 if (i > 0) {
                     // Must check if the previous column is hidden or not to determin whether the width shoule be added or not!
@@ -1169,14 +1165,14 @@ export class Columns {
             }
         } else {
             for (let i = 0; i < freezeColumns; i++) {
-                this.unfreeze(i);
+                this.unfreeze(i, i === last);
             }
         }
 
-        // A column that an insert, a move or a delete took out of the frozen columns is not frozen any more. Its header
-        // and its cells moved together, so the header tells.
+        // A column that an insert, a move or a delete took out of the frozen columns is not frozen any more, and has no
+        // line. Its header and its cells moved together, so the header tells.
         for (let i = freezeColumns; i < worksheet.headers.length; i++) {
-            if (worksheet.headers[i].classList.contains('jss_freezed')) {
+            if (worksheet.headers[i].classList.contains('jss_freezed') || worksheet.headers[i].classList.contains('jss_freezed_last')) {
                 this.unfreeze(i);
             }
         }
@@ -1186,17 +1182,32 @@ export class Columns {
     }
 
     /**
+     * The last frozen column that is not hidden, or the first column when all frozen columns are hidden.
+     * @param freezeColumns - The number of frozen columns.
+     */
+    private lastFrozenColumn(freezeColumns: number) {
+        let last = freezeColumns - 1;
+        while (last > 0 && this.worksheet.headers[last].style.display === 'none') {
+            last--;
+        }
+        return last;
+    }
+
+    /**
      * Place a column back in the table, where the frozen columns are not.
      * @param i - The column.
+     * @param line - True for the last frozen column, which keeps the line of the frozen pane without a scroll.
      */
-    private unfreeze(i: number) {
+    private unfreeze(i: number, line = false) {
         const worksheet = this.worksheet;
 
-        worksheet.headers[i].classList.remove('jss_freezed', 'jss_freezed_last');
+        worksheet.headers[i].classList.remove('jss_freezed');
+        worksheet.headers[i].classList.toggle('jss_freezed_last', line);
         worksheet.headers[i].style.left = '';
         forEachRecordRow(worksheet, (j) => {
             if (worksheet.records[j][i]) {
-                worksheet.records[j][i].element.classList.remove('jss_freezed', 'jss_freezed_last');
+                worksheet.records[j][i].element.classList.remove('jss_freezed');
+                worksheet.records[j][i].element.classList.toggle('jss_freezed_last', line);
                 worksheet.records[j][i].element.style.left = '';
             }
         });

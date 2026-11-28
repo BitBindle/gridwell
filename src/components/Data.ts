@@ -37,6 +37,8 @@ export class Data {
             worksheet.accessibility.updateGridSize();
             worksheet.selection.updateTabStop();
             worksheet.rowManager.updateFreeze();
+            // The last frozen column shows the line of the frozen pane, also before a scroll
+            worksheet.columns.updateFrozenColumns();
             return;
         }
 
@@ -162,8 +164,9 @@ export class Data {
         // The rows are new, so the tab stop of the grid is new
         worksheet.selection.updateTabStop();
 
-        // The frozen rows are new
+        // The frozen rows are new, and the last frozen column shows the line of the frozen pane, also before a scroll
         worksheet.rowManager.updateFreeze();
+        worksheet.columns.updateFrozenColumns();
 
         // Updata table with custom configurations if applicable
         this.updateTable();

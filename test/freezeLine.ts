@@ -56,13 +56,14 @@ describe('Freeze columns line', () => {
         expect(lastFrozen(worksheet)).to.eql([[0], [0], [0], [0]]);
     });
 
-    it('removes the mark when the worksheet is scrolled back', () => {
+    it('keeps the mark and frees the columns when the worksheet is scrolled back', () => {
         const worksheet = frozenWorksheet();
 
         worksheet.content.scrollLeft = 0;
         worksheet.content.dispatchEvent(new Event('scroll'));
 
-        expect(lastFrozen(worksheet)).to.eql([[], [], [], []]);
+        // The line of the frozen pane shows also without a scroll
+        expect(lastFrozen(worksheet)).to.eql([[2], [2], [2], [2]]);
         expect(worksheet.records[0][2].element.classList.contains('jss_freezed')).to.equal(false);
     });
 });
