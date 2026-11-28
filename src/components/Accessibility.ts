@@ -189,9 +189,11 @@ export class Accessibility {
         const x = parseInt(td.getAttribute('data-x'));
         const y = parseInt(td.getAttribute('data-y'));
         let text = td.textContent;
+        // A cell without text, for example a checkbox, has its value in its name. A formula cell without text shows an
+        // empty result, not its formula, so its name has no text.
         if (!text && !td.querySelector('img')) {
             const value = worksheet.getValueFromCoords(x, y);
-            text = value === null || value === undefined ? '' : `${value}`;
+            text = value === null || value === undefined || `${value}`.startsWith('=') ? '' : `${value}`;
         }
 
         // The cellNote option adds a note of the application, for example "not recalculated"
