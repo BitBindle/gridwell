@@ -19,7 +19,72 @@ and issues now, and does not merge changes from upstream.
 - Translations for nine languages.
 - TypeScript typings.
 
-## Compared with Jspreadsheet CE 5.0.4
+## Changes from Jspreadsheet CE
+
+Gridwell keeps the API names of Jspreadsheet CE v5, so most applications only change the package name. Below is what it
+does differently. [UPGRADING.md](UPGRADING.md) has the details of each change that can break an application.
+
+### No dependencies
+
+- jSuites is gone. The context menu, toolbar, color picker, dropdown, calendar, rich text and image editors, and the
+  number and date masks are part of Gridwell, so a page loads one script and one stylesheet.
+- The formula engine `@jspreadsheet/formula` is an optional peer dependency. The application registers it with
+  `gridwell.setFormulaEngine(formula)`, and a grid without formulas does not load its 140 KB.
+- The number masks follow Excel, and a column with a `locale` formats with `Intl.NumberFormat`.
+- Requests use `fetch`. The new `onbeforerequest` event can add headers, such as a token, or cancel a request. A worksheet
+  whose `url` or `csv` request fails is still built from its other options.
+
+### Accessibility
+
+- The grid follows the ARIA grid pattern: roles, accessible names, `aria-selected`, and a roving `tabindex` on the
+  selected cell, which has the focus.
+- The controls (context menu, toolbar, pickers, dropdown, calendar, editors) have the ARIA roles and the keys of their
+  widget patterns, and the keyboard reaches each of them.
+- Keys go to the grid that has the focus, not to inputs next to it. Tab leaves the grid at the end of a row.
+- `cellNote` adds a note to the accessible name of a cell, and `announce` reads a text through a live region, for example
+  "B4 changed by another user".
+
+### New features
+
+- Large worksheets: the row source mode (`rowSource`) lets the application give the rows of a worksheet, and a column
+  window (`columnWindow`) renders only the columns near the view. Lazy loading keeps the rows in view in place, loads in
+  the direction of the scroll, keeps frozen rows, and reports new rows with `onrowsattached`.
+- Number formats of the application: `formatValue` gives the text of a cell, and `editValue` the text of its editor.
+- Zoom with the `zoom` option and `setZoom`.
+- Frozen rows stay below the header rows, and `setFreeze` changes the frozen rows and columns.
+- Worksheets: `createWorksheet` at a position, with or without opening its tab, `moveWorksheet`, `renameWorksheet`, and
+  `loadWorksheet` to build a worksheet again from new options.
+- Merged cells: `replaceMerges` sets all merged ranges in one call, without dialogs or history.
+- Collaboration: `shiftRows` and `shiftColumns` apply an insert or a delete made elsewhere, and `updateReferences: false`
+  keeps the formula texts when cells move, for a server that changes the references itself.
+- The `confirm` and `alert` options replace the dialogs of the browser.
+- Translations by English text for nine languages, with `gridwell.setDictionary`.
+
+### Fixes
+
+Gridwell fixes many bugs of Jspreadsheet CE 5. Among them:
+
+- Insert, delete and move keep the selection and an open editor on their cells, where Jspreadsheet kept the row and
+  column numbers, so a value typed into a deleted row went into the row that moved up.
+- Formula references follow inserts, deletes, moves and sorts, also with `$` signs, in footers and after an undo. A
+  reference to a deleted cell becomes `#REF!`, as in Excel.
+- A formula reads `$ 1,234.50` or `50%` as a number, but no longer reads `Room 12b` as `12`.
+- Inserts, deletes, moves and their undo keep the merged ranges they do not cross.
+- Row changes and undo work with pagination, lazy loading and filters, and a filter keeps its rows after an insert or a
+  delete.
+- Inserts, moves and deletes of rows and columns are faster.
+- The text editor keeps the line breaks of a cell, and a column width of 0 stays 0.
+
+### Code
+
+- TypeScript in strict mode, with public typings that have no `any`.
+- The worksheet and the spreadsheet are classes, and each feature (selection, editor, history, formulas, …) is a
+  component that owns its state. [ARCHITECTURE.md](ARCHITECTURE.md) describes them.
+- About 1,200 tests run in jsdom.
+
+### Size and speed
+
+Compared with Jspreadsheet CE 5.0.4:
 
 |                                  | Jspreadsheet CE 5.0.4                  | Gridwell                           |
 | -------------------------------- | -------------------------------------- | ---------------------------------- |
@@ -142,7 +207,8 @@ The short name of May is `May (short)`, because it is the same as the full name 
 
 ## Upgrading from Jspreadsheet CE
 
-The API keeps the names of Jspreadsheet CE v5, but some of it has changed. [UPGRADING.md](UPGRADING.md) lists each
+The API keeps the names of Jspreadsheet CE v5, but some of it has changed (see
+[Changes from Jspreadsheet CE](#changes-from-jspreadsheet-ce)). [UPGRADING.md](UPGRADING.md) lists each
 breaking change and what to do instead.
 
 ## Development
