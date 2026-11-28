@@ -35,6 +35,11 @@ export function keyDownControls(e: TargetEvent<KeyboardEvent>) {
             ) {
                 return;
             }
+            // With ignoreObjectKeys, the keys on a jss_object control inside the grid, for example a chart that the
+            // application puts over the cells, also stay out of the grid
+            if (current.parent.config.ignoreObjectKeys === true && keyTarget && typeof keyTarget.closest === 'function' && keyTarget.closest('.jss_object')) {
+                return;
+            }
         }
 
         if (current.editor.isOpen()) {

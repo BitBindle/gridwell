@@ -215,7 +215,8 @@ toolbar of a spreadsheet changes nothing.
 The keys on an element outside the spreadsheet, such as an input or a button next to the grid, no longer go to the
 grid when no editor is open. Before, only the keys on a `jss_object` control stayed out of the grid, and typing in an
 input after Tab out of the grid opened the editor of the selected cell. The keys with the focus on the body still go
-to the grid.
+to the grid. The keys on a `jss_object` control inside the grid go to the grid too, unless the spreadsheet option
+`ignoreObjectKeys` is `true`.
 
 ## The typings declare only the public fields
 

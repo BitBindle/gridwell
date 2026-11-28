@@ -54,6 +54,58 @@ describe('Mouse events outside the grid', () => {
     });
 });
 
+describe('Keys on a jss_object control inside the grid', () => {
+    const keydown = (target: EventTarget, key: string, keyCode: number) => {
+        const event = new window.KeyboardEvent('keydown', { bubbles: true, cancelable: true, composed: true, key, keyCode, which: keyCode });
+        target.dispatchEvent(event);
+        return event;
+    };
+
+    // A control that the application puts over the cells, such as a chart
+    const control = (worksheet: Worksheet) => {
+        const element = document.createElement('div');
+        element.className = 'jss_object';
+        element.tabIndex = -1;
+        worksheet.content.appendChild(element);
+        return element;
+    };
+
+    it('gives the keys to the grid without ignoreObjectKeys', async () => {
+        const worksheet = await load({ worksheets: [{ minDimensions: [3, 4] }] });
+        press(worksheet.records[1][1].element);
+        const element = control(worksheet);
+        element.focus();
+
+        keydown(element, 'ArrowDown', 40);
+
+        expect(worksheet.selection.range).to.eql([1, 2, 1, 2]);
+    });
+
+    it('keeps the keys out of the grid with ignoreObjectKeys', async () => {
+        const worksheet = await load({
+            ignoreObjectKeys: true,
+            worksheets: [
+                {
+                    data: [
+                        ['a', 'b'],
+                        ['c', 'd'],
+                    ],
+                },
+            ],
+        });
+        press(worksheet.records[0][0].element);
+        const element = control(worksheet);
+        element.focus();
+
+        const results = [keydown(element, 'ArrowDown', 40), keydown(element, 'Delete', 46), keydown(element, 'x', 88)].map((event) => event.defaultPrevented);
+
+        expect(results).to.eql([false, false, false]);
+        expect(worksheet.selection.range).to.eql([0, 0, 0, 0]);
+        expect(worksheet.getValueFromCoords(0, 0)).to.equal('a');
+        expect(worksheet.editor.isOpen()).to.equal(false);
+    });
+});
+
 describe('Keys on a jss_object control outside the grid', () => {
     const keydown = (target: EventTarget, key: string, keyCode: number) => {
         const event = new window.KeyboardEvent('keydown', { bubbles: true, cancelable: true, composed: true, key, keyCode, which: keyCode });
