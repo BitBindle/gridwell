@@ -1217,7 +1217,9 @@ declare namespace jspreadsheet {
          *
          * `setData` and the deletion of the cell close the editor without a save and without this event. On a scroll, an
          * editor that floats over the grid closes and saves before the row leaves, so only the text editor gets the event
-         * then. The event also occurs while `ignoreEvents` is set, for example during an undo, also for `onevent`.
+         * then. The event also occurs while `ignoreEvents` is set, for example during an undo or `shiftRows`. The edit is
+         * a change of the user, so the handler, `oneditionend` and the events of the save then occur as without
+         * `ignoreEvents`, and `ignoreEvents` is set again after them.
          * @param instance - Worksheet of the cell.
          * @param td - Element of the cell.
          * @param colIndex - Column index of the cell.
