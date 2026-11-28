@@ -186,6 +186,12 @@ describe('Scroll position after a lazy load', () => {
 
     const first = (worksheet: Worksheet) => Number((worksheet.tbody.firstChild as HTMLElement).getAttribute('data-y'));
 
+    it('turns off the scroll anchoring of the browser, which would correct the scroll position a second time', async () => {
+        const worksheet = await build();
+
+        expect(worksheet.content.style.getPropertyValue('overflow-anchor')).to.equal('none');
+    });
+
     it('keeps the last attached row in its place in the view after a load at the bottom', async () => {
         const worksheet = await build();
         toBottom(worksheet);
