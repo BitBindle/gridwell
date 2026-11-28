@@ -1457,6 +1457,15 @@ declare namespace jspreadsheet {
         onundo?: (instance: WorksheetInstance, historyRecord: HistoryRecord | undefined) => void;
 
         /**
+         * If true, the keys on an element inside an element with the class `jss_object` do not go to the grid while no
+         * editor is open, also when the element is inside the grid. Use it for a control that the application puts over
+         * the cells, such as a chart, which handles its own keys. Without it, only the keys on an element outside the
+         * spreadsheet stay out of the grid.
+         * @default false
+         */
+        ignoreObjectKeys?: boolean;
+
+        /**
          * Enable execution of formulas inside the table.
          * @default true
          */
