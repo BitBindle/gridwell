@@ -90,6 +90,7 @@ export class History {
         }
 
         // Remove row
+        let removedAttached = false;
         if (type === 1) {
             const numOfRows = historyRecord.numOfRows;
             // An editor in a removed row closes without a save
@@ -99,6 +100,7 @@ export class History {
             // Remove nodes. With pagination or lazy loading, a row can be outside the table body.
             for (let j = rowIndex; j < numOfRows + rowIndex; j++) {
                 if (worksheet.rows[j].element.parentNode === worksheet.tbody) {
+                    removedAttached = true;
                     worksheet.tbody.removeChild(worksheet.rows[j].element);
                 }
             }
@@ -163,6 +165,9 @@ export class History {
         // for the editor of a row that leaves the page.
         if (worksheet.options.pagination! > 0) {
             worksheet.view.refreshPage();
+        } else if (removedAttached && worksheet.options.lazyLoading === true) {
+            // Lazy loading keeps a page of rows in the table body, so a redo or an undo that removes rows in it fills it again
+            worksheet.view.fillAfterDelete(rowIndex);
         }
     }
 
