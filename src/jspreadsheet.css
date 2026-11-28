@@ -1265,6 +1265,12 @@
     box-shadow: 0px 2px 2px 0px #ccc;
 }
 
+/* The line of the frozen pane, also without a scroll. The cell of the last frozen column then is not frozen, so it gets
+   a position for its line. A cell of a frozen row is sticky and keeps that. */
+.jss_worksheet > tbody > tr:not(.jss_frozen_row) > td.jss_freezed_last:not(.jss_freezed) {
+    position: relative;
+}
+
 /* The line of the frozen pane. It is transparent by default, and a forced-colors mode shows it in the text color */
 .jss_worksheet .jss_freezed_last::after {
     content: '';
