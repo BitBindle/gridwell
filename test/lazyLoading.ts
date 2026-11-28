@@ -346,9 +346,8 @@ describe('Row changes of rows that lazy loading did not attach (#188, #189)', ()
         worksheet.deleteRow(95, 5);
         worksheet.undo();
 
-        const rows = attached(worksheet);
-        expect(rows).to.have.length(100);
-        expect(rows[rows.length - 1]).to.equal(99);
+        // The delete fills the body with 100 rows again, and the undo adds the 5 rows next to them
+        expect(attached(worksheet)).to.eql(Array.from({ length: 105 }, (value, k) => k));
     });
 
     it('undoes and redoes an insert of rows that are not attached (#188)', () => {
@@ -435,5 +434,50 @@ describe('Row changes of rows that lazy loading did not attach (#188, #189)', ()
         worksheet.undo();
         worksheet.redo();
         expect(attached(worksheet)).to.eql(Array.from({ length: 100 }, (value, k) => k));
+    });
+
+    it('fills the table body again after a delete of attached rows, from the first row that stays', () => {
+        const worksheet = create();
+        const added: [number, number][][] = [];
+        worksheet.parent.config.onrowsattached = (instance, ranges) => {
+            added.push(ranges);
+        };
+
+        worksheet.deleteRow(10, 20);
+
+        expect(attached(worksheet)).to.eql(Array.from({ length: 100 }, (value, k) => k));
+        expect(worksheet.getValueFromCoords(0, 10)).to.equal('30');
+        expect(added).to.eql([[[80, 99]]]);
+    });
+
+    it('fills the table body again after shiftRows deletes all attached rows', () => {
+        const worksheet = create();
+
+        worksheet.shiftRows(0, 150, false);
+
+        expect(attached(worksheet)).to.eql(Array.from({ length: 100 }, (value, k) => k));
+        expect(worksheet.getValueFromCoords(0, 0)).to.equal('150');
+    });
+
+    it('keeps the last page of rows after a delete at the end', () => {
+        const worksheet = create();
+        worksheet.loadRow(290);
+
+        worksheet.deleteRow(250, 50);
+
+        expect(attached(worksheet)).to.eql(Array.from({ length: 100 }, (value, k) => k + 150));
+    });
+
+    it('changes no attached row for a delete of rows that are not attached', () => {
+        const worksheet = create();
+        const added: [number, number][][] = [];
+        worksheet.parent.config.onrowsattached = (instance, ranges) => {
+            added.push(ranges);
+        };
+
+        worksheet.deleteRow(200, 10);
+
+        expect(attached(worksheet)).to.eql(Array.from({ length: 100 }, (value, k) => k));
+        expect(added).to.eql([]);
     });
 });
