@@ -262,6 +262,50 @@ describe('Scroll position after a lazy load', () => {
         expect(first(worksheet)).to.equal(30);
     });
 
+    it('loads no rows after the application sets the scroll position and calls resetLazyScroll', async () => {
+        const worksheet = await build();
+
+        toBottom(worksheet);
+        worksheet.resetLazyScroll();
+        worksheet.content.dispatchEvent(new window.Event('scroll'));
+        await wait(150);
+
+        expect(first(worksheet)).to.equal(0);
+        expect(scrollTop).to.equal(1600);
+    });
+
+    it('loads rows after a scroll check without resetLazyScroll', async () => {
+        const worksheet = await build();
+
+        toBottom(worksheet);
+        worksheet.content.dispatchEvent(new window.Event('scroll'));
+        await wait(150);
+
+        expect(first(worksheet)).to.equal(30);
+    });
+
+    it('ignores the direction of a wheel event before resetLazyScroll', async () => {
+        const worksheet = await build();
+
+        toBottom(worksheet);
+        worksheet.content.dispatchEvent(new window.WheelEvent('wheel', { deltaY: 100 }));
+        worksheet.resetLazyScroll();
+        await wait(150);
+
+        expect(first(worksheet)).to.equal(0);
+    });
+
+    it('loads rows for a scroll of the user after resetLazyScroll', async () => {
+        const worksheet = await build();
+        worksheet.content.scrollTop = 1000;
+        worksheet.resetLazyScroll();
+
+        toBottom(worksheet);
+        await wheel(worksheet, 100);
+
+        expect(first(worksheet)).to.equal(30);
+    });
+
     it('loads nothing at the top for a scroll down near the top', async () => {
         const worksheet = await build();
         toBottom(worksheet);

@@ -928,6 +928,15 @@ export class View {
     }
 
     /**
+     * Start the next scroll check of the lazy loading from the current scroll position, without the direction of an
+     * earlier wheel event. The application calls it after it sets the scroll position.
+     */
+    resetLazyScroll() {
+        this.lazyScrollTop = this.worksheet.content.scrollTop;
+        this.lazyWheel = 0;
+    }
+
+    /**
      * Fill the table body with the frozen rows and the rows from 10 rows above a row, up to a page of 100 rows, or with
      * the last rows. With a search or the filters, the rows are rows of the results, from the first result at or after the
      * row. The scroll position does not change. Without lazy loading, nothing occurs.

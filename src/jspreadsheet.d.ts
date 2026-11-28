@@ -2553,6 +2553,15 @@ declare namespace jspreadsheet {
         loadRow: (y: number) => void;
 
         /**
+         * With lazy loading, start the next scroll check from the current scroll position. The check loads rows when the
+         * content scrolled near its top or its bottom since the last check. After the application sets the scroll
+         * position, for example after {@link WorksheetInstance.loadRow}, the next check then loads no rows, and only a
+         * later scroll of the user loads rows. A wheel event before the call no longer gives the direction. Without lazy
+         * loading, the call has no effect.
+         */
+        resetLazyScroll: () => void;
+
+        /**
          * Insert one or more columns.
          *
          * The merged ranges that the new columns split are removed, after the dialog. The other ranges stay and move with their cells.

@@ -533,6 +533,10 @@ export class Worksheet {
         this.view.loadRow(y);
     }
 
+    resetLazyScroll() {
+        this.view.resetLazyScroll();
+    }
+
     setZoom(zoom: number) {
         this.view.setZoom(zoom);
     }
