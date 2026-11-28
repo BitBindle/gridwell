@@ -1001,3 +1001,45 @@ describe('The row source mode', () => {
         expect(refused.length).to.equal(1);
     });
 });
+
+describe('Hidden rows of the window of the row source mode', () => {
+    // jsdom has no layout, so the view gets a height of 400 pixels, and the window renders again for it
+    const show = (worksheet: Worksheet) => {
+        Object.defineProperty(worksheet.content, 'clientHeight', { get: () => 400 });
+        worksheet.renderRows();
+        return worksheet;
+    };
+
+    it('attaches a hidden row of the window when it shows again, in the order of the rows', () => {
+        const worksheet = show(build({ runs: [{ first: 1, last: 99997, hidden: true }] }).worksheet);
+        worksheet.updateSelectionFromCoords(0, 0, 1, 99999);
+
+        worksheet.showRow([50, 51]);
+
+        expect(attached(worksheet)).to.eql([0, 50, 51, 99998, 99999]);
+        expect(worksheet.records[50][1].element.classList.contains('highlight')).to.equal(true);
+        expect(worksheet.records[51][0].element.textContent).to.equal('a51');
+    });
+
+    it('keeps the window small when rows of the window become hidden', () => {
+        const worksheet = show(build().worksheet);
+        const window = worksheet.rowWindow()!;
+
+        worksheet.hideRow(Array.from({ length: 2000 }, (_, k) => k + 1));
+
+        expect(attached(worksheet).filter((y) => y > window[1] && y <= 2000)).to.eql([]);
+        expect(attached(worksheet)).to.include(2001);
+        expect(worksheet.rows[1].element.style.display).to.equal('none');
+    });
+
+    it('attaches the hidden row of the active cell, and no other row of its run', () => {
+        const { worksheet } = build({ runs: [{ first: 99990, last: 99999, hidden: true }] });
+        worksheet.updateSelectionFromCoords(0, 0, 0, 0);
+
+        worksheet.last(false, true);
+
+        expect(worksheet.selection.range![1]).to.equal(99999);
+        expect(worksheet.rows[99999].element.style.display).to.equal('none');
+        expect(attached(worksheet).filter((y) => y >= 99990)).to.eql([99999]);
+    });
+});

@@ -67,6 +67,16 @@ function key(keyCode: number, name: string) {
 }
 
 describe('The column window of the row source mode', () => {
+    it('moves the window to a column over rows of the window without a row record', () => {
+        const { worksheet } = build({ runs: [{ first: 2, last: 900, hidden: true }] });
+
+        worksheet.scrollToColumn(150);
+
+        expect(worksheet.records[5]).to.equal(undefined);
+        expect(worksheet.records[1][150].element.textContent).to.equal('150:1');
+        expect(worksheet.records[1][5]).to.equal(undefined);
+    });
+
     it('makes cells only for the columns of the window, and asks the row source only for these columns', () => {
         const { worksheet, calls } = build();
 
