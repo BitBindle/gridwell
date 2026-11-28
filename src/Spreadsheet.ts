@@ -63,7 +63,10 @@ export class Spreadsheet {
         await this.createWorksheets(options, el);
 
         this.element.appendChild(this.contextMenu);
-        this.element.appendChild(this.liveRegion);
+        // With liveRegion false, the application reads its texts through its own live regions
+        if (this.config.liveRegion !== false) {
+            this.element.appendChild(this.liveRegion);
+        }
 
         // Fullscreen
         if (this.config.fullscreen === true) {
@@ -473,6 +476,11 @@ export class Spreadsheet {
      * @param text - Text to read.
      */
     announce(text: string) {
+        // Without the live region, nothing reads the text
+        if (this.config.liveRegion === false) {
+            return;
+        }
+
         // A new element, so that a screen reader also reads the same text again
         const item = document.createElement('div');
         item.textContent = text;

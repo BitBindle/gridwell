@@ -1468,6 +1468,13 @@ declare namespace jspreadsheet {
         ignoreObjectKeys?: boolean;
 
         /**
+         * If false, the spreadsheet has no live region and `announce` does nothing. Use it when the application reads its
+         * texts through its own live regions, so that a page has no empty live region that nothing writes to.
+         * @default true
+         */
+        liveRegion?: boolean;
+
+        /**
          * Enable execution of formulas inside the table.
          * @default true
          */
@@ -2097,7 +2104,8 @@ declare namespace jspreadsheet {
          * Read a text to the user of assistive technology, for example "B4 changed by another user". The spreadsheet has a
          * polite live region, so the text does not stop what the screen reader reads. The region is hidden on the screen.
          * The spreadsheet adds the region when it is built, so call `announce` after `onload`. Each call adds the text as a
-         * new element, so the same text two times is read two times.
+         * new element, so the same text two times is read two times. With the spreadsheet option `liveRegion` false,
+         * the spreadsheet has no region and `announce` does nothing.
          * @param text - Text to read.
          */
         announce: (text: string) => void;

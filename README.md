@@ -43,6 +43,7 @@ does differently. [UPGRADING.md](UPGRADING.md) has the details of each change th
 - Keys go to the grid that has the focus, not to inputs next to it. Tab leaves the grid at the end of a row.
 - `cellNote` adds a note to the accessible name of a cell, and `announce` reads a text through a live region, for example
   "B4 changed by another user".
+  An application with its own live regions can leave out the region of the spreadsheet with `liveRegion: false`.
 
 ### New features
 
