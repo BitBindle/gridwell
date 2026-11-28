@@ -84,32 +84,81 @@ Gridwell fixes many bugs of Jspreadsheet CE 5. Among them:
 
 ### Size and speed
 
-Compared with Jspreadsheet CE 5.0.4:
+Compared with Jspreadsheet CE 5.0.4 and the jSuites 5.13.5 it installs, measured in November 2026 with Gridwell 6.0.3:
 
-|                                  | Jspreadsheet CE 5.0.4                  | Gridwell                           |
+|                                  | Jspreadsheet CE 5.0.4                  | Gridwell 6.0.3                     |
 | -------------------------------- | -------------------------------------- | ---------------------------------- |
 | Runtime dependencies             | 2 (`jsuites`, `@jspreadsheet/formula`) | 0 (the formula engine is optional) |
 | Packages installed               | 3                                      | 1                                  |
-| Installed size                   | 1.15 MB                                | 0.44 MB                            |
-| JavaScript a page loads, gzipped | 86.3 kB                                | 59.5 kB (-31%)                     |
-| CSS a page loads, gzipped        | 15.2 kB                                | 8.1 kB (-47%)                      |
+| Installed size                   | 1.15 MB                                | 0.55 MB                            |
+| JavaScript a page loads, gzipped | 85.8 kB                                | 83.1 kB (-3%)                      |
+| CSS a page loads, gzipped        | 15.0 kB                                | 8.3 kB (-45%)                      |
 
-The page sizes are for the library without the formula engine. Both versions use the same engine, which adds 44.7 kB
-gzipped. All the files were minified the same way with esbuild before gzip.
+The page sizes are for the library without the formula engine. Both versions use the same engine, which adds 44.1 kB
+gzipped. All the files were minified the same way with esbuild before gzip. Gridwell's JavaScript holds the controls
+that Jspreadsheet loads from jSuites, and the features of [New features](#new-features).
 
-The speed is about the same. These are the median times in milliseconds in Chromium, over 9 runs, with 10 columns and
-10,000 rows:
+For the usual tasks the speed is about the same. These are the median times in milliseconds in Chromium 158, over 9
+runs, with 10 columns and 10,000 rows, all of them in the table:
 
-| Task                                    | Jspreadsheet CE 5.0.4 | Gridwell |
-| --------------------------------------- | --------------------: | -------: |
-| Create the grid                         |                  1568 |     1580 |
-| Create a grid of 2,000 rows of formulas |                   350 |      309 |
-| Sort a column                           |                  1846 |     1776 |
-| Search                                  |                   227 |      245 |
-| Set 500 values                          |                    89 |       93 |
-| Insert 100 rows                         |                   530 |      576 |
+| Task                                    | Jspreadsheet CE 5.0.4 | Gridwell 6.0.3 |
+| --------------------------------------- | --------------------: | -------------: |
+| Create the grid                         |                  1451 |           1464 |
+| Create a grid of 2,000 rows of formulas |                   568 |            499 |
+| Sort a column                           |                  1402 |           1487 |
+| Search                                  |                   277 |            188 |
+| Set 500 values                          |                    87 |            100 |
+| Insert 100 rows at the top              |                   441 |            430 |
+| Delete 100 rows at the top              |                   466 |            374 |
+| Move a row                              |                   428 |            391 |
+| Undo the delete of 100 rows             |                   471 |            436 |
 
-The numbers were measured in November 2026, against `jspreadsheet-ce` 5.0.4 with `jsuites` 5.13.5.
+### Large worksheets
+
+The difference shows with large worksheets. With lazy loading, both libraries keep a record for each cell but put only
+some rows in the table. Gridwell inserts, deletes and sorts 1.5 to 2 times as fast, but creates the grid a little slower. These are the medians over 5 runs, with
+10 columns and 100,000 rows:
+
+| Task, with lazy loading       | Jspreadsheet CE 5.0.4 | Gridwell 6.0.3 |
+| ----------------------------- | --------------------: | -------------: |
+| Create the grid               |                  2939 |           3410 |
+| Insert 100 rows at the top    |                  2612 |           1358 |
+| Delete 100 rows in the middle |                  1639 |            753 |
+| Sort a column                 |                  2708 |           1777 |
+
+Beyond that, Jspreadsheet still builds a record for every cell. Gridwell's row source mode (`rowSource`) asks the
+application for the rows near the view only, and its column window (`columnWindow`) also renders only the columns near
+the view:
+
+| Scenario                    | Jspreadsheet CE 5.0.4, lazy loading    | Gridwell 6.0.3, row source            |
+| --------------------------- | -------------------------------------- | ------------------------------------- |
+| 1,000,000 rows × 10 columns | 40.7 s, 563 MB of memory over the data | 0.05 s, 14 MB of memory over the data |
+| 1,000 rows × 1,000 columns  | 3.9 s, 102,237 elements on the page    | 0.08 s, 5,886 elements on the page    |
+
+The memory is the JavaScript heap after garbage collection, minus the 259 MB of the data array of the application.
+
+### What Jspreadsheet CE gets wrong
+
+Some calls give wrong results in Jspreadsheet CE 5.0.4:
+
+| Action                                    | Jspreadsheet CE 5.0.4                               | Gridwell 6.0.3                   |
+| ----------------------------------------- | --------------------------------------------------- | -------------------------------- |
+| Delete row 2, which `=A2*10` refers to    | The formula keeps `A2`, now another cell            | `=#REF!*10`                      |
+| Insert a row above `=$A$1*2`              | The formula keeps `$A$1`, now the new empty row     | `=$A$2*2`                        |
+| Delete row 1, then undo                   | The formula `=A1+1` of row 1 comes back as `=A2+1`  | `=A1+1`                          |
+| `=B1+1` where B1 is the text `01/02/2024` | 1022025: the digits of the text count as a number   | The text is not read as a number |
+| A column with `width: 0`                  | 100 pixels wide                                     | Hidden, 0 pixels wide            |
+| Edit a cell with a line break             | The editor is an `<input>` and drops the line break | A `<textarea>` keeps it          |
+
+Gridwell has fixed many more bugs, listed in [UPGRADING.md](UPGRADING.md). Lazy loading still has a bug that both
+libraries share: deleting rows that are in the table leaves it without rows to replace them
+([#271](https://github.com/BitBindle/gridwell/issues/271)).
+
+### How it was measured
+
+Chromium 158 through Playwright, on a Linux machine with 4 CPUs. Each run creates a new page. The time covers the call
+and the layout after it, not the creation of the data. The data has text and numeric columns: 5 columns of words with
+numbers, and 5 columns of numbers.
 
 ## Installation
 
