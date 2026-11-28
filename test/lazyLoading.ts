@@ -346,7 +346,7 @@ describe('Row changes of rows that lazy loading did not attach (#188, #189)', ()
         return Array.from(worksheet.tbody.children).map((tr) => Number(tr.getAttribute('data-y')));
     }
 
-    it('attaches the rows that the undo of a delete brings back after the last attached row', () => {
+    it('attaches the rows that the undo of a delete brings back', () => {
         const worksheet = create();
 
         worksheet.deleteRow(95, 5);
@@ -354,6 +354,34 @@ describe('Row changes of rows that lazy loading did not attach (#188, #189)', ()
 
         // The delete fills the body with 100 rows again, and the undo adds the 5 rows next to them
         expect(attached(worksheet)).to.eql(Array.from({ length: 105 }, (value, k) => k));
+    });
+
+    it('attaches the next rows after the redo of a delete, and loads rows on the next scroll without an error', async () => {
+        const worksheet = create();
+
+        worksheet.deleteRow(0, 100);
+        worksheet.undo();
+        // The table body holds only the rows that the redo deletes
+        worksheet.view.loadPage(0);
+        worksheet.redo();
+        expect(attached(worksheet)).to.eql(Array.from({ length: 100 }, (value, k) => k));
+        expect(worksheet.tbody.children[0].children[1].textContent).to.equal('100');
+
+        worksheet.content.dispatchEvent(new Event('scroll'));
+        await new Promise((resolve) => setTimeout(resolve, 150));
+        expect(attached(worksheet)).to.have.length(100);
+    });
+
+    it('attaches the next results in place of deleted rows with a filter', () => {
+        const worksheet = create({ filters: true });
+        worksheet.view.filters[0] = Array.from({ length: 150 }, (value, k) => `${k * 2}`);
+        worksheet.view.closeFilter(0);
+
+        worksheet.deleteRow(0, 20);
+        const ys = attached(worksheet);
+        expect(ys).to.have.length(100);
+        expect(ys).to.eql(worksheet.view.results!.slice(0, 100));
+        expect(worksheet.tbody.children[0].children[1].textContent).to.equal('20');
     });
 
     it('undoes and redoes an insert of rows that are not attached (#188)', () => {
