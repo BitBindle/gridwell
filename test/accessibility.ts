@@ -468,6 +468,17 @@ describe('Notes and announcements', () => {
         expect(regions[0].firstElementChild).to.not.equal(first);
     });
 
+    it('has no live region with liveRegion false, and announce then does nothing', async () => {
+        const [worksheet] = jspreadsheet(root, { worksheets: [{ minDimensions: [2, 2] }], liveRegion: false });
+        await new Promise((resolve) => setTimeout(resolve));
+
+        expect(root.querySelectorAll('.jss_live').length).to.equal(0);
+        expect(root.querySelectorAll('[aria-live]').length).to.equal(0);
+
+        worksheet.parent.announce('B4 changed by another user');
+        expect(root.textContent).to.not.contain('B4 changed by another user');
+    });
+
     it('gives the note to the name of the first cell of a merged range, and again after the editor closes', () => {
         const [worksheet] = jspreadsheet(root, {
             worksheets: [
