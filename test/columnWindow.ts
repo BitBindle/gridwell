@@ -553,6 +553,39 @@ describe('The column window of the row source mode', () => {
         expect(document.activeElement).to.equal(worksheet.table);
     });
 
+    it('asks oneditordetach before the focus goes to the table when the column of the editor leaves the window', () => {
+        const events: string[] = [];
+        const { worksheet } = build(
+            {},
+            {},
+            {
+                oneditordetach: (instance, td, x, y) => {
+                    events.push(`detach ${x},${y}`);
+                    return true;
+                },
+                oneditionend: (instance, td, x, y, value, save) => {
+                    events.push(`end ${x},${y} ${save}`);
+                },
+                onchange: (instance, td, x, y) => {
+                    events.push(`change ${x},${y}`);
+                },
+            }
+        );
+        worksheet.updateSelectionFromCoords(2, 1, 2, 1);
+        worksheet.openEditor(worksheet.records[1][2].element);
+        const input = worksheet.records[1][2].element.querySelector('textarea, input') as HTMLTextAreaElement;
+        input.value = 'typed';
+        // The editor input has the focus, so the move of the focus to the table must not save the edit
+        input.focus();
+
+        worksheet.scrollToColumn(150);
+
+        expect(worksheet.editor.isOpen()).to.equal(false);
+        // No change event: the edit is not saved
+        expect(events).to.eql(['detach 2,1', 'end 2,1 false']);
+        expect(document.activeElement).to.equal(worksheet.table);
+    });
+
     it('stops the text of a new cell at a right neighbour with a value when textOverflow is on', () => {
         const { worksheet } = build({}, { textOverflow: true });
 
