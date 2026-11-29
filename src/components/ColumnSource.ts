@@ -399,10 +399,12 @@ export class ColumnSource {
         // An open editor in a column that leaves the window detaches, as oneditordetach describes
         const editor = worksheet.editor;
         if (editor.isOpen() && editor.x >= oldFrom && editor.x <= oldTo && (editor.x < from || editor.x > to)) {
-            if (document.activeElement && editor.cell.contains(document.activeElement)) {
+            const focused = !!document.activeElement && editor.cell.contains(document.activeElement);
+            // The application takes the edit before the focus goes to the table, so the blur of the editor does not save it
+            editor.detach();
+            if (focused) {
                 source.focusTable();
             }
-            editor.detach();
         }
         if (removed.length) {
             for (const y of rows) {
