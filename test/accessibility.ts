@@ -271,6 +271,19 @@ describe('Grid roles for assistive technology', () => {
 });
 
 describe('Accessible names', () => {
+    it('Give the select all corner the role of a column header', () => {
+        const [worksheet] = jspreadsheet(root, {
+            worksheets: [{ minDimensions: [3, 2], nestedHeaders: [[{ title: 'Group', colspan: 3 }]] }],
+        });
+        const corner = worksheet.headerContainer.children[0];
+
+        expect(corner.classList.contains('jss_selectall')).to.equal(true);
+        expect(corner.getAttribute('role')).to.equal('columnheader');
+        expect(corner.getAttribute('aria-label')).to.equal('Select all');
+        // Each cell of the header row is a column header
+        expect(Array.from(worksheet.headerContainer.children).every((td) => td.getAttribute('role') === 'columnheader')).to.equal(true);
+    });
+
     it('Give English names without the labels option', () => {
         const instance = jspreadsheet(root, {
             worksheets: [{ worksheetName: 'Cars', minDimensions: [3, 3] }],
