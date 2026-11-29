@@ -96,7 +96,9 @@ export class Accessibility {
             }
         }
 
-        // Select all corner
+        // Select all corner: a header of the header row, so a screen reader names it with the column headers and the
+        // grid has no data cell outside the data rows
+        worksheet.headerContainer.children[0].setAttribute('role', 'columnheader');
         worksheet.headerContainer.children[0].setAttribute('aria-colindex', 1);
     }
 
