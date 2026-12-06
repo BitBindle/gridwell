@@ -138,6 +138,30 @@ describe('The column window of the row source mode', () => {
         expect(windows.length).to.equal(1);
     });
 
+    it('gives the rows that a scroll attaches the values of the columns of the window', () => {
+        const { worksheet } = build({}, { freezeColumns: 1 });
+        worksheet.scrollToColumn(150);
+
+        worksheet.scrollToRow(500);
+
+        const record = worksheet.records[500];
+        expect(record[0].element.textContent).to.equal('0:500');
+        expect(record[150].element.textContent).to.equal('150:500');
+        expect(worksheet.options.data[500][150]).to.equal('150:500');
+        expect(record[5]).to.equal(undefined);
+    });
+
+    it('attaches rows on a scroll when a column outside the window is hidden', () => {
+        const { worksheet } = build({}, { freezeColumns: 1 });
+        worksheet.hideColumn(3);
+        worksheet.scrollToColumn(150);
+
+        worksheet.scrollToRow(500);
+
+        expect(worksheet.records[500][150].element.textContent).to.equal('150:500');
+        expect(worksheet.records[500][3]).to.equal(undefined);
+    });
+
     it('keeps the frozen columns in each row', () => {
         const { worksheet } = build({}, { freezeColumns: 2 });
 
