@@ -985,3 +985,10 @@ row, keeps these references. So a range such as `A1:A100` keeps its end when the
 
 No option keeps the old texts, because those formulas named other cells after the change. With `updateReferences:
 false`, no formula text changes, as before.
+
+## getStyle returns an empty text for a cell without a style attribute
+
+`getStyle` of one cell returns `""` when the cell has no `style` attribute, for example after a `formatValue` hook
+removed it. It returned `null` before, which its typing does not allow. An application that checked the result with
+`=== null` checks it with `=== ''` or `!result`. No option keeps `null`, because the typing of `getStyle` gives only a
+text or an object.
