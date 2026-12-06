@@ -409,16 +409,21 @@ export class RowSource {
         const list = this.columns?.attachedColumns();
         const given = this.values(y, list);
         const data: jspreadsheet.CellValue[] = new Array(columns);
-        for (const x of list || worksheet.headers.keys()) {
+        // Index loops: an iterator makes a result object for each cell, and each scroll step attaches many rows
+        const count = list ? list.length : columns;
+        for (let i = 0; i < count; i++) {
+            const x = list ? list[i] : i;
             const value = given ? given[x] : undefined;
             data[x] = value === undefined || value === null ? '' : value;
         }
         worksheet.options.data[y] = data;
         const row = worksheet.rowManager.create(y, data);
         // A cell of a hidden column is hidden
-        for (const x of list || worksheet.headers.keys()) {
+        const record = worksheet.records[y];
+        for (let i = 0; i < count; i++) {
+            const x = list ? list[i] : i;
             if (worksheet.headers[x].style.display === 'none') {
-                worksheet.records[y][x].element.style.display = 'none';
+                record[x].element.style.display = 'none';
             }
         }
         // The application gives the height of the row that shows, for example from its content
