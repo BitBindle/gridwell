@@ -1,6 +1,17 @@
 import { expect } from 'chai';
 
-import jspreadsheet, { type Jspreadsheet } from './support/jspreadsheet';
+import jspreadsheet, { type Jspreadsheet, type Worksheet } from './support/jspreadsheet';
+
+/** Copy the selection. jsdom has no copy command. */
+function copy(worksheet: Worksheet) {
+    const execCommand = document.execCommand;
+    document.execCommand = () => true;
+    try {
+        worksheet.copy();
+    } finally {
+        document.execCommand = execCommand;
+    }
+}
 
 describe('The formatValue hook', () => {
     it('shows the text of the hook and keeps the value of the cell', () => {
@@ -69,6 +80,48 @@ describe('The formatValue hook', () => {
 
         expect(worksheet.getCell('A1').style.textAlign).to.equal('right');
         expect(worksheet.getCell('B1').style.textAlign).to.equal('left');
+    });
+
+    it('can remove the style attribute of a cell, and a copy and getStyle accept the cell', () => {
+        const [worksheet] = jspreadsheet(root, {
+            worksheets: [{ data: [['', 'a']] }],
+            formatValue: (instance, x, y, value, cell) => {
+                if (cell && value === '') {
+                    cell.removeAttribute('style');
+                }
+                return undefined;
+            },
+        });
+
+        expect(worksheet.getCell('A1').hasAttribute('style')).to.equal(false);
+        expect(worksheet.getStyle('A1')).to.equal('');
+        expect(worksheet.getStyle()).to.not.have.property('A1');
+        worksheet.updateSelectionFromCoords(0, 0, 1, 0);
+        copy(worksheet);
+        expect(worksheet.clipboard.data).to.equal('\ta');
+    });
+
+    it('can remove the style attribute of a cell, and a paste of a style on the cell can be undone', () => {
+        const [worksheet] = jspreadsheet(root, {
+            worksheets: [{ data: [['', 'a']] }],
+            formatValue: (instance, x, y, value, cell) => {
+                if (cell && value === '') {
+                    cell.removeAttribute('style');
+                }
+                return undefined;
+            },
+        });
+        worksheet.setStyle('B1', 'color', 'red');
+        worksheet.updateSelectionFromCoords(1, 0, 1, 0);
+        copy(worksheet);
+
+        worksheet.paste(0, 0, worksheet.clipboard.data!);
+        expect(worksheet.getValue('A1')).to.equal('a');
+        expect(worksheet.getStyle('A1', 'color')).to.equal('red');
+
+        worksheet.undo();
+        expect(worksheet.getValue('A1')).to.equal('');
+        expect(worksheet.getStyle('A1', 'color')).to.equal('');
     });
 
     it('does not run for a column that renders its own control', () => {

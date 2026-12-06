@@ -219,9 +219,8 @@ export class Clipboard {
                     }
                     colLabel.push(label);
 
-                    // Get style
-                    // createCell gives each cell a style attribute
-                    const cellStyle = worksheet.records[j][i].element.getAttribute('style')!.replace('display: none;', '');
+                    // Get style. A hook of the application can remove the style attribute of a cell
+                    const cellStyle = (worksheet.records[j][i].element.getAttribute('style') || '').replace('display: none;', '');
                     style.push(cellStyle ? cellStyle : '');
                 }
             }

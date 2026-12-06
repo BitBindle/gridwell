@@ -97,10 +97,10 @@ export class Styles {
         } else {
             cell = getIdFromColumnName(cell as string);
 
-            // Each cell gets a style attribute when it is created (the text alignment)
+            // A hook of the application can remove the style attribute of a cell
             return key
                 ? (worksheet.records[cell[1]][cell[0]].element.style as unknown as StyleProperties)[key]
-                : worksheet.records[cell[1]][cell[0]].element.getAttribute('style')!;
+                : worksheet.records[cell[1]][cell[0]].element.getAttribute('style') || '';
         }
     }
 
