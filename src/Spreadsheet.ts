@@ -8,6 +8,16 @@ import type jspreadsheet from './jspreadsheet';
 import type { EventHandlers, EventName, SpreadsheetState } from './types/internal';
 import type { TabsOptions } from './utils/tabs.js';
 
+/**
+ * The result of the handlers of an event after one more handler: a false stays, and a handler that returns nothing
+ * keeps the result of the handlers before it.
+ * @param ret - The result of the handlers before.
+ * @param result - The result of the handler.
+ */
+function keep(ret: unknown, result: unknown) {
+    return ret !== false && result !== undefined ? result : ret;
+}
+
 /** The events that occur also while the events are ignored. dispatch tells why. */
 const alwaysDispatched: readonly EventName[] = ['onbeforerequest', 'onbeforesave', 'onsave', 'oneditordetach', 'onrowsattached', 'oncolumnsattached'];
 
@@ -390,13 +400,6 @@ export class Spreadsheet {
     callHandlers(source: Worksheet | Spreadsheet, event: EventName, args: unknown[]) {
         let ret: unknown = null;
 
-        // A false stays, and a handler that returns nothing keeps the result of the handlers before it
-        function keep(result: unknown) {
-            if (ret !== false && result !== undefined) {
-                ret = result;
-            }
-        }
-
         // Dispatch events. The persistence still saves while the events are ignored, for example the changes of an undo,
         // so its events, and the event of its request, occur too. The application can take the edit of an editor whose cell
         // leaves the table, also during an undo, so oneditordetach occurs too. The rows that lazy loading puts in the table,
@@ -406,22 +409,27 @@ export class Spreadsheet {
             // Call global event
             if (typeof this.config.onevent === 'function') {
                 // The arguments match the handler of the event, as the type of dispatch says
-                keep((this.config.onevent as (...args: unknown[]) => unknown).call(source, event, ...args));
+                ret = keep(ret, (this.config.onevent as (...args: unknown[]) => unknown).call(source, event, ...args));
             }
             // Call specific events
             const config = this.config;
             if (typeof config[event] === 'function') {
                 // The arguments match the handler of the event, as the type of dispatch says
-                keep((config[event] as (...args: unknown[]) => unknown).apply(source, args));
+                ret = keep(ret, (config[event] as (...args: unknown[]) => unknown).apply(source, args));
             }
 
-            if (typeof this.plugins === 'object') {
-                for (const key of Object.keys(this.plugins)) {
-                    const plugin = this.plugins[key];
+            // for...in makes no array of the names. Each new cell dispatches an event, so this runs often
+            const plugins = this.plugins;
+            if (typeof plugins === 'object') {
+                for (const key in plugins) {
+                    if (!Object.hasOwn(plugins, key)) {
+                        continue;
+                    }
+                    const plugin = plugins[key];
 
                     if (typeof plugin.onevent === 'function') {
                         // The arguments match the handler of the event, as the type of dispatch says
-                        keep((plugin.onevent as (...args: unknown[]) => unknown).call(source, event, ...args));
+                        ret = keep(ret, (plugin.onevent as (...args: unknown[]) => unknown).call(source, event, ...args));
                     }
                 }
             }
