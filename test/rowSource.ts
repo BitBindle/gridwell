@@ -253,6 +253,28 @@ describe('The row source mode', () => {
         expect(cell.style.left).to.not.equal('');
     });
 
+    it('hides the cells of a hidden column in the rows that a scroll attaches, also after a hook removes their style', () => {
+        const { worksheet } = build(
+            {},
+            {},
+            {
+                formatValue: (instance, x, y, value, cell) => {
+                    if (cell && x === 1) {
+                        cell.removeAttribute('style');
+                    }
+                },
+            }
+        );
+        worksheet.hideColumn(1);
+
+        worksheet.scrollToRow(70000);
+
+        const record = worksheet.records[70000];
+        expect(record[1].element.style.display).to.equal('none');
+        expect(record[0].element.style.display).to.equal('');
+        expect(record[2].element.textContent).to.equal('c70000');
+    });
+
     it('gives the rows of overlapping runs their own heights, and splits a run for one row', () => {
         const { worksheet } = build({
             defaultHeight: 20,
