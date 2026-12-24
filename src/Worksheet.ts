@@ -908,6 +908,11 @@ export class Worksheet {
         if (!this.options.textOverflow) {
             this.table.classList.add('jss_overflow');
         }
+
+        // The default alignment of the cells, which Cells.create then leaves out of their inline style
+        if (this.options.defaultAlignByClass === true) {
+            this.table.classList.add(`jss_align_${this.options.defaultColAlign || 'center'}`);
+        }
     }
 
     /**

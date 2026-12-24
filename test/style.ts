@@ -1,6 +1,6 @@
 import { expect } from 'chai';
 
-import jspreadsheet from './support/jspreadsheet';
+import jspreadsheet, { type Jspreadsheet } from './support/jspreadsheet';
 
 describe('Style', () => {
     it('Initial worksheet styles are not in the history', () => {
@@ -117,5 +117,87 @@ describe('Style', () => {
         const record = worksheet.history.records[0] as Extract<(typeof worksheet.history.records)[number], { action: 'setStyle' }>;
         expect(record.newValue).to.eql({ A1: 'color:', B1: 'color:' });
         expect(record.oldValue).to.eql({ A1: 'color:red', B1: 'color:red' });
+    });
+});
+
+describe('The option defaultAlignByClass', () => {
+    const data = [
+        ['a', 'b', 'c'],
+        ['', '', ''],
+    ];
+
+    it('keeps the inline alignment of each cell without the option', () => {
+        const [worksheet] = jspreadsheet(root, { worksheets: [{ data }] });
+
+        expect(worksheet.getStyle('A1')).to.equal('text-align: center;');
+        expect(worksheet.table.className).to.not.contain('jss_align_');
+    });
+
+    it('gives the default alignment with a class on the table, and another alignment inline', () => {
+        const [worksheet] = jspreadsheet(root, {
+            worksheets: [{ data, defaultAlignByClass: true, columns: [{}, { align: 'center' }, { align: 'right' }] }],
+        });
+
+        expect(worksheet.table.classList.contains('jss_align_center')).to.equal(true);
+        expect(worksheet.getCell('A1').hasAttribute('style')).to.equal(false);
+        expect(worksheet.getCell('B1').hasAttribute('style')).to.equal(false);
+        expect(worksheet.getCell('C1').style.textAlign).to.equal('right');
+        expect(worksheet.getStyle()).to.eql({ C1: 'text-align: right;', C2: 'text-align: right;' });
+    });
+
+    it('uses the class of defaultColAlign', () => {
+        for (const align of ['left', 'right', 'justify'] as const) {
+            const [worksheet] = jspreadsheet(root, {
+                worksheets: [{ data, defaultAlignByClass: true, defaultColAlign: align, columns: [{}, { align: 'center' }, { align }] }],
+            });
+
+            expect(worksheet.table.classList.contains(`jss_align_${align}`)).to.equal(true);
+            expect(worksheet.getCell('A1').hasAttribute('style')).to.equal(false);
+            expect(worksheet.getCell('B1').style.textAlign).to.equal('center');
+            expect(worksheet.getCell('C1').hasAttribute('style')).to.equal(false);
+            jspreadsheet.destroy(root as Jspreadsheet.JspreadsheetInstanceElement, true);
+        }
+    });
+
+    it('leaves the inline style out of the cells of new rows and of the row source mode', () => {
+        const [worksheet] = jspreadsheet(root, { worksheets: [{ data, defaultAlignByClass: true }] });
+        worksheet.insertRow();
+        expect(worksheet.getCell('A3').hasAttribute('style')).to.equal(false);
+        jspreadsheet.destroy(root as Jspreadsheet.JspreadsheetInstanceElement, true);
+
+        const [large] = jspreadsheet(root, {
+            worksheets: [{ minDimensions: [3, 1], tableOverflow: true, defaultAlignByClass: true, rowSource: { count: 1000, row: (y) => [y, '', 'x'] } }],
+        });
+        expect(large.getCell('A2').hasAttribute('style')).to.equal(false);
+        expect(large.getCell('B2').hasAttribute('style')).to.equal(false);
+    });
+
+    it('sets and undoes an alignment on a cell with the default alignment', () => {
+        const [worksheet] = jspreadsheet(root, { worksheets: [{ data, defaultAlignByClass: true }] });
+
+        worksheet.setStyle('A1', 'text-align', 'right');
+        expect(worksheet.getStyle('A1', 'text-align')).to.equal('right');
+
+        worksheet.undo();
+        expect(worksheet.getStyle('A1', 'text-align')).to.equal('');
+    });
+
+    it('pastes a cell with the default alignment over a style, and the styles of the cells after it', () => {
+        const [worksheet] = jspreadsheet(root, {
+            worksheets: [{ data, defaultAlignByClass: true, style: { B1: 'color:red', A2: 'text-align:right' } }],
+        });
+
+        worksheet.updateSelectionFromCoords(0, 0, 1, 0);
+        worksheet.copy();
+        worksheet.updateSelectionFromCoords(0, 1, 0, 1);
+        worksheet.paste(0, 1, worksheet.clipboard.data);
+
+        expect(worksheet.getStyle('A2', 'text-align')).to.equal('');
+        expect(worksheet.getStyle('B2', 'color')).to.equal('red');
+        expect(worksheet.getStyle('B2', 'text-align')).to.equal('');
+
+        worksheet.undo();
+        expect(worksheet.getStyle('A2', 'text-align')).to.equal('right');
+        expect(worksheet.getStyle('B2', 'color')).to.equal('');
     });
 });
