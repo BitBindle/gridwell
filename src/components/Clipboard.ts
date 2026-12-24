@@ -437,16 +437,20 @@ export class Clipboard {
                     // Update all formulas in the chain
                     worksheet.formulas.updateChain(colIndex, rowIndex, records);
                 }
-                // Style
-                if (style?.[styleIndex]) {
+                // Style. An empty style also replaces the style of the cell, and each value has its own style in the list.
+                const newCellStyle = style?.[styleIndex++];
+                if (newCellStyle !== undefined) {
                     const columnName = getColumnNameFromId([colIndex, rowIndex]);
-                    newStyle[columnName] = style[styleIndex];
                     // The style text of one cell, with the own style of a cell that shows the text of a merged range
                     const shown = worksheet.getStyle(columnName) as string;
-                    oldStyle[columnName] = worksheet.rowSource?.columns?.ownStyleText(columnName, shown) ?? shown;
-                    worksheet.records[rowIndex]?.[colIndex]?.element.setAttribute('style', style[styleIndex]);
-                    worksheet.rowSource?.columns?.styled(columnName);
-                    styleIndex++;
+                    const ownStyle = worksheet.rowSource?.columns?.ownStyleText(columnName, shown) ?? shown;
+                    // A cell without a style that gets no style stays as it is
+                    if (newCellStyle || ownStyle) {
+                        newStyle[columnName] = newCellStyle;
+                        oldStyle[columnName] = ownStyle;
+                        worksheet.records[rowIndex]?.[colIndex]?.element.setAttribute('style', newCellStyle);
+                        worksheet.rowSource?.columns?.styled(columnName);
+                    }
                 }
                 i++;
                 if (row[i] != null) {
@@ -462,6 +466,9 @@ export class Clipboard {
                     colIndex = worksheet.selection.rightGet(colIndex, rowIndex);
                 }
             }
+
+            // The values that the row had no column for have styles too
+            styleIndex += row.length - i;
 
             j++;
             if (rows[j]) {
