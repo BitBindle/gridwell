@@ -1710,6 +1710,17 @@ declare namespace jspreadsheet {
         data?: CellValue[][] | Record<string, CellValue>[];
 
         /**
+         * If true, a class on the table gives the cells their default alignment, {@link WorksheetOptions.defaultColAlign},
+         * and only the cells of a column with another `align` have an inline `text-align`. This saves memory in a worksheet
+         * that creates many cells, for example with `rowSource` or lazy loading. The stylesheet of the library is needed for
+         * the alignment. For a cell with the default alignment, `getStyle` and `cell.style.textAlign` then give an empty
+         * text, also in `formatValue` and in the `render` of a column, and `getStyle()` leaves out a cell without another
+         * style.
+         * @default false
+         */
+        defaultAlignByClass?: boolean;
+
+        /**
          * Default horizontal alignment used when a column does not have its alignment specified.
          * @default "center"
          */

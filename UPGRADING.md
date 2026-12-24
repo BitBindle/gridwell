@@ -992,3 +992,10 @@ false`, no formula text changes, as before.
 removed it. It returned `null` before, which its typing does not allow. An application that checked the result with
 `=== null` checks it with `=== ''` or `!result`. No option keeps `null`, because the typing of `getStyle` gives only a
 text or an object.
+
+## A paste of a cell without a style removes the style of the cell
+
+A paste of the text that the worksheet copied gives each cell the style of its copied cell. A copied cell without a
+style, for example after `resetStyle`, now removes the style of the cell that it is pasted on, as a cell with a style
+already replaced it. Before, the cell kept its style, and the cells after it in the paste got no style. No option keeps
+this, because the styles of the other cells were lost.

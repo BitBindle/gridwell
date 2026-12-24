@@ -298,6 +298,23 @@
     overflow: hidden;
 }
 
+/* The default alignment of the cells, with the option defaultAlignByClass */
+.jss_align_center > tbody > tr > td {
+    text-align: center;
+}
+
+.jss_align_left > tbody > tr > td {
+    text-align: left;
+}
+
+.jss_align_right > tbody > tr > td {
+    text-align: right;
+}
+
+.jss_align_justify > tbody > tr > td {
+    text-align: justify;
+}
+
 .jss_worksheet > tbody > tr > td:last-child {
     overflow: hidden;
 }

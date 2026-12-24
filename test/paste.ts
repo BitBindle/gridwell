@@ -665,6 +665,51 @@ describe('The styles of the copied cells', () => {
             URL.createObjectURL = createObjectURL;
         }
     });
+
+    it('stay with their cells after a cell without a style, whose paste also replaces the style of the cell', () => {
+        const worksheet = create();
+        worksheet.resetStyle({ A1: '' });
+        worksheet.setStyle('A2', 'color', 'green');
+
+        worksheet.updateSelectionFromCoords(0, 0, 1, 0);
+        worksheet.copy();
+        worksheet.updateSelectionFromCoords(0, 1, 0, 1);
+        worksheet.paste(0, 1, worksheet.clipboard.data);
+
+        expect(worksheet.getStyle('A2', 'color')).to.equal('');
+        expect(worksheet.getStyle('B2', 'color')).to.equal('blue');
+
+        worksheet.undo();
+        expect(worksheet.getStyle('A2', 'color')).to.equal('green');
+        expect(worksheet.getStyle('B2', 'color')).to.equal('');
+
+        worksheet.redo();
+        expect(worksheet.getStyle('A2', 'color')).to.equal('');
+        expect(worksheet.getStyle('B2', 'color')).to.equal('blue');
+    });
+
+    it('stay with their cells when the paste leaves out the columns after the last one', () => {
+        const [worksheet] = jspreadsheet(root, {
+            worksheets: [
+                {
+                    data: [
+                        ['a', 'b', ''],
+                        ['c', 'd', ''],
+                    ],
+                    style: { A1: 'color:red', B1: 'color:blue', A2: 'color:green', B2: 'color:pink' },
+                    allowInsertColumn: false,
+                },
+            ],
+        });
+
+        worksheet.updateSelectionFromCoords(0, 0, 1, 1);
+        worksheet.copy();
+        worksheet.updateSelectionFromCoords(2, 0, 2, 0);
+        worksheet.paste(2, 0, worksheet.clipboard.data);
+
+        expect(worksheet.getStyle('C1', 'color')).to.equal('red');
+        expect(worksheet.getStyle('C2', 'color')).to.equal('green');
+    });
 });
 
 describe('The clipboard', () => {

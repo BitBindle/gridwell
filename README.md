@@ -50,6 +50,8 @@ does differently. [UPGRADING.md](UPGRADING.md) has the details of each change th
 - Large worksheets: the row source mode (`rowSource`) lets the application give the rows of a worksheet, and a column
   window (`columnWindow`) renders only the columns near the view. Lazy loading keeps the rows in view in place, loads in
   the direction of the scroll, keeps frozen rows, and reports new rows with `onrowsattached`.
+- `defaultAlignByClass` gives the cells their default alignment with a class on the table in place of an inline style on
+  each cell, which saves memory in a large worksheet.
 - Number formats of the application: `formatValue` gives the text of a cell, and `editValue` the text of its editor.
 - Zoom with the `zoom` option and `setZoom`.
 - Frozen rows stay below the header rows, and `setFreeze` changes the frozen rows and columns.

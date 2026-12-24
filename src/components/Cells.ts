@@ -463,8 +463,12 @@ export class Cells {
         }
 
         // Text align, before the content, so that the formatValue hook can change it
-        const colAlign = column?.align || worksheet.options.defaultColAlign || 'center';
-        td.style.textAlign = colAlign;
+        const defaultAlign = worksheet.options.defaultColAlign || 'center';
+        const colAlign = column?.align || defaultAlign;
+        // With defaultAlignByClass, the class of the table gives the default alignment, and the cell needs no inline style
+        if (colAlign !== defaultAlign || worksheet.options.defaultAlignByClass !== true) {
+            td.style.textAlign = colAlign;
+        }
 
         // Custom column
         if (column && typeof column.type === 'object') {
