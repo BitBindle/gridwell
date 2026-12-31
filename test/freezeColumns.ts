@@ -31,21 +31,22 @@ describe('Freeze columns', () => {
     it('ArrowLeft puts the active cell to the right of the frozen columns, not under them', () => {
         const worksheet = scrolledWorksheet(900);
 
-        // Column H starts at the left border of the content, under the frozen columns
+        // Column H starts at the left border of the content, under the row numbers and the frozen columns
         worksheet.records[1][7].element.getBoundingClientRect = rect(0, 30, 300, 25);
 
         worksheet.updateSelectionFromCoords(8, 1, 8, 1);
         worksheet.left();
 
         expect(worksheet.selection.range!.map(Number)).to.eql([7, 1, 7, 1]);
-        expect(worksheet.content.scrollLeft).to.equal(900 - 200 - 1);
+        // The row numbers are 50 pixels wide
+        expect(worksheet.content.scrollLeft).to.equal(900 - 50 - 200 - 1);
     });
 
     it('keeps the scroll position when ArrowLeft selects a cell of a frozen column', () => {
         const worksheet = scrolledWorksheet(900);
 
-        // The frozen column B stays at the left of the content
-        worksheet.records[1][1].element.getBoundingClientRect = rect(100, 30, 100, 25);
+        // The frozen column B stays at the left of the content, next to the row numbers and column A
+        worksheet.records[1][1].element.getBoundingClientRect = rect(150, 30, 100, 25);
 
         worksheet.updateSelectionFromCoords(2, 1, 2, 1);
         worksheet.left();
@@ -57,8 +58,8 @@ describe('Freeze columns', () => {
     it('ArrowRight from a frozen column puts the active cell to the right of the frozen columns', () => {
         const worksheet = scrolledWorksheet(900);
 
-        // Column C starts 200 pixels from the left of the table, so it is far to the left of the content
-        worksheet.records[1][2].element.getBoundingClientRect = rect(-700, 30, 300, 25);
+        // Column C starts 251 pixels from the left of the table, so it is far to the left of the content
+        worksheet.records[1][2].element.getBoundingClientRect = rect(251 - 900, 30, 300, 25);
 
         worksheet.updateSelectionFromCoords(1, 1, 1, 1);
         worksheet.right();
@@ -71,7 +72,7 @@ describe('Freeze columns', () => {
         const worksheet = scrolledWorksheet(40);
         worksheet.hideIndex();
 
-        // Without the index column, the columns are frozen at each scroll, so column A stays at the left of the content
+        // The columns are frozen at each scroll, so column A stays at the left of the content
         worksheet.records[1][0].element.getBoundingClientRect = rect(0, 30, 100, 25);
 
         worksheet.updateSelectionFromCoords(1, 1, 1, 1);
@@ -164,15 +165,22 @@ describe('Freeze columns with a hidden index column', () => {
         expect([has(worksheet.records[1][0].element), has(worksheet.headers[0])]).to.eql([false, false]);
     });
 
-    it('freezes the columns only when the scroll is more than the width of a visible index column', () => {
+    it('puts the frozen columns to the right of the row numbers at each scroll (issue #291)', () => {
         const worksheet = scrolledWorksheet(0);
+        const left = () =>
+            [worksheet.headers[0], worksheet.headers[1], worksheet.records[1][0].element, worksheet.records[1][1].element].map((cell) => cell.style.left);
 
+        // The row numbers do not scroll away, so the columns are frozen from the first pixel. The left border of the
+        // table, 1 pixel, scrolls away.
         scroll(worksheet, 20);
-        expect(worksheet.records[1][0].element.classList.contains('jss_freezed')).to.equal(false);
+        expect(worksheet.records[1][0].element.classList.contains('jss_freezed')).to.equal(true);
+        expect(left()).to.eql(['50px', '150px', '19px', '19px']);
 
         scroll(worksheet, 900);
-        expect(worksheet.records[1][0].element.classList.contains('jss_freezed')).to.equal(true);
-        expect(worksheet.records[1][0].element.style.left).to.equal('849px');
+        expect(left()).to.eql(['50px', '150px', '899px', '899px']);
+
+        scroll(worksheet, 0);
+        expect(left()).to.eql(['', '', '', '']);
     });
 
     it('moves a frozen cell with the scroll when the cell to its left has a width style', () => {
@@ -182,7 +190,7 @@ describe('Freeze columns with a hidden index column', () => {
         scroll(worksheet, 900);
 
         expect(worksheet.records[1][0].element.style.width).to.equal('80px');
-        expect(worksheet.records[1][1].element.style.left).to.equal('849px');
+        expect(worksheet.records[1][1].element.style.left).to.equal('899px');
     });
 
     it('puts the frozen cells at the left border of the content when hideIndex is called after the scroll', () => {
@@ -191,6 +199,7 @@ describe('Freeze columns with a hidden index column', () => {
         scroll(worksheet, 900);
         worksheet.hideIndex();
 
+        expect([worksheet.headers[0].style.left, worksheet.headers[1].style.left]).to.eql(['0px', '100px']);
         expect(worksheet.records[1][0].element.style.left).to.equal('899px');
         expect(worksheet.records[1][1].element.style.left).to.equal('899px');
     });
@@ -202,20 +211,20 @@ describe('Freeze columns with a hidden index column', () => {
         scroll(worksheet, 900);
         worksheet.showIndex();
 
-        expect(worksheet.records[1][0].element.style.left).to.equal('849px');
-        expect(worksheet.records[1][1].element.style.left).to.equal('849px');
+        expect([worksheet.headers[0].style.left, worksheet.headers[1].style.left]).to.eql(['50px', '150px']);
+        expect(worksheet.records[1][0].element.style.left).to.equal('899px');
+        expect(worksheet.records[1][1].element.style.left).to.equal('899px');
     });
 
-    it('unfreezes the columns when showIndex is called at a small scroll', () => {
+    it('keeps the columns frozen when showIndex is called at a small scroll', () => {
         const worksheet = scrolledWorksheet(0);
         worksheet.hideIndex();
 
         scroll(worksheet, 20);
         worksheet.showIndex();
 
-        expect(worksheet.headers[0].classList.contains('jss_freezed')).to.equal(false);
-        expect(worksheet.records[1][0].element.classList.contains('jss_freezed')).to.equal(false);
-        expect(worksheet.records[1][0].element.style.left).to.equal('');
+        expect(worksheet.headers[0].classList.contains('jss_freezed')).to.equal(true);
+        expect([worksheet.headers[0].style.left, worksheet.records[1][0].element.style.left]).to.eql(['50px', '19px']);
     });
 
     it('hides and shows the index column when the worksheet has fewer columns than freezeColumns', () => {
@@ -225,10 +234,91 @@ describe('Freeze columns with a hidden index column', () => {
         expect(() => worksheet.hideIndex()).to.not.throw();
         expect(() => worksheet.showIndex()).to.not.throw();
 
-        // The frozen columns are placed only when the scroll is more than the width of the index column
+        // The frozen columns are placed only after a scroll
         scroll(worksheet, 900);
         expect(() => worksheet.hideIndex()).to.not.throw();
         expect(() => worksheet.showIndex()).to.not.throw();
+    });
+});
+
+describe('The row numbers at the left edge of the content (issue #291)', () => {
+    function create(scrollLeft: number, freezeColumns = 0) {
+        const data = Array.from({ length: 3 }, () => Array.from({ length: 12 }, () => 'x'));
+        const worksheet = jspreadsheet(root, { worksheets: [{ data, tableOverflow: true, freezeColumns }] })[0];
+        Object.defineProperty(worksheet.content, 'scrollLeft', { value: scrollLeft, writable: true });
+        worksheet.content.getBoundingClientRect = rect(0, 0, 600, 300);
+        for (const row of worksheet.rows) {
+            (row.element.firstElementChild as HTMLElement).getBoundingClientRect = rect(0, 30, 50, 25);
+        }
+        return worksheet;
+    }
+
+    /** Give the cells of row 1 their place on the screen for the scroll position. Each column is 100 pixels wide. */
+    function place(worksheet: Worksheet, width = 100) {
+        for (const [x, record] of worksheet.records[1].entries()) {
+            record.element.getBoundingClientRect = rect(51 + x * width - worksheet.content.scrollLeft, 30, width, 25);
+        }
+    }
+
+    it('scrolls a cell out from under the row numbers when the keys select it', () => {
+        const worksheet = create(320);
+        place(worksheet);
+
+        // Column D starts at 31 pixels, under the row numbers
+        worksheet.updateSelectionFromCoords(4, 1, 4, 1);
+        worksheet.left();
+        expect(worksheet.content.scrollLeft).to.equal(300);
+
+        // A cell that shows does not scroll
+        place(worksheet);
+        worksheet.right();
+        expect(worksheet.content.scrollLeft).to.equal(300);
+
+        worksheet.first();
+        expect(worksheet.content.scrollLeft).to.equal(0);
+    });
+
+    it('shows the left part of a selected cell that is wider than the space next to the row numbers', () => {
+        const worksheet = create(0);
+        place(worksheet, 580);
+
+        worksheet.updateSelectionFromCoords(0, 1, 0, 1);
+        worksheet.right();
+
+        expect(worksheet.content.scrollLeft).to.equal(580);
+    });
+
+    it('hides the fill handle of a cell under the row numbers after a scroll to the right', () => {
+        const worksheet = create(0);
+        place(worksheet);
+        worksheet.updateSelectionFromCoords(1, 1, 1, 1);
+        expect(worksheet.corner.style.display).to.equal('');
+
+        for (const [scrollLeft, display] of [
+            [150, ''],
+            [210, 'none'],
+            [150, ''],
+        ] as const) {
+            worksheet.content.scrollLeft = scrollLeft;
+            place(worksheet);
+            worksheet.content.dispatchEvent(new window.Event('scroll'));
+            expect(worksheet.corner.style.display).to.equal(display);
+        }
+    });
+
+    it('hides the fill handle of a cell under the frozen columns next to the row numbers', () => {
+        const worksheet = create(0, 1);
+        place(worksheet);
+        worksheet.updateSelectionFromCoords(2, 1, 2, 1);
+
+        // Column C ends at 141 pixels, and the frozen column at 150 pixels
+        worksheet.content.scrollLeft = 210;
+        place(worksheet);
+        worksheet.content.dispatchEvent(new window.Event('scroll'));
+        expect(worksheet.corner.style.display).to.equal('none');
+
+        worksheet.updateSelectionFromCoords(0, 1, 0, 1);
+        expect(worksheet.corner.style.display).to.equal('');
     });
 });
 

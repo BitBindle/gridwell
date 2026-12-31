@@ -55,6 +55,7 @@ does differently. [UPGRADING.md](UPGRADING.md) has the details of each change th
 - Number formats of the application: `formatValue` gives the text of a cell, and `editValue` the text of its editor.
 - Zoom with the `zoom` option and `setZoom`.
 - Frozen rows stay below the header rows, and `setFreeze` changes the frozen rows and columns.
+- The row numbers stay at the left edge when the worksheet scrolls to the right, as in Excel.
 - Worksheets: `createWorksheet` at a position, with or without opening its tab, `moveWorksheet`, `renameWorksheet`, and
   `loadWorksheet` to build a worksheet again from new options.
 - Merged cells: `replaceMerges` sets all merged ranges in one call, without dialogs or history.

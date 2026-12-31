@@ -722,6 +722,20 @@ describe('The column window of the row source mode', () => {
         expect(worksheet.editor.cell).to.equal(worksheet.records[1][10].element);
     });
 
+    it('scrolls a column to the right edge of the row numbers and the frozen columns, which do not scroll away (issue #291)', () => {
+        const { worksheet } = build({}, { freezeColumns: 2 });
+
+        worksheet.scrollToColumn(50);
+        expect(worksheet.content.scrollLeft).to.equal(4800);
+        worksheet.scrollToColumn(2);
+        expect(worksheet.content.scrollLeft).to.equal(0);
+
+        // The window follows each pixel of the scroll. Column 14 is at the edge after 1,200 pixels.
+        worksheet.content.scrollLeft = 1200;
+        worksheet.content.dispatchEvent(new window.Event('scroll'));
+        expect(worksheet.columnWindow()).to.eql([4, 24]);
+    });
+
     it('renders the window again after a change of the zoom', () => {
         const { worksheet } = build();
         Object.defineProperty(worksheet.content, 'clientWidth', { configurable: true, get: () => 600 });

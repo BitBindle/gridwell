@@ -460,14 +460,15 @@ describe('setFreeze', () => {
         worksheet.setFreeze(undefined, 1);
         expect(classes(worksheet.headers[0])).to.eql(['jss_freezed', 'jss_freezed_last']);
         expect(classes(worksheet.records[2][0].element)).to.eql(['jss_freezed', 'jss_freezed_last']);
-        expect(worksheet.headers[0].style.left).to.equal('0px');
+        // The row numbers are 50 pixels wide
+        expect(worksheet.headers[0].style.left).to.equal('50px');
 
         worksheet.setFreeze(undefined, 2);
         expect(classes(worksheet.headers[0])).to.eql(['jss_freezed']);
         expect(classes(worksheet.records[2][0].element)).to.eql(['jss_freezed']);
         expect(classes(worksheet.headers[1])).to.eql(['jss_freezed', 'jss_freezed_last']);
         expect(classes(worksheet.records[2][1].element)).to.eql(['jss_freezed', 'jss_freezed_last']);
-        expect(worksheet.headers[1].style.left).to.equal('100px');
+        expect(worksheet.headers[1].style.left).to.equal('150px');
 
         worksheet.setFreeze(undefined, 0);
         for (const cell of [worksheet.headers[0], worksheet.headers[1], worksheet.records[2][0].element, worksheet.records[2][1].element]) {
@@ -483,10 +484,10 @@ describe('setFreeze', () => {
         Object.defineProperty(worksheet.content, 'scrollLeft', { value: 400, writable: true });
         worksheet.setFreeze(undefined, 2);
         const shifted = worksheet.records[3][1].element.style.left;
-        expect(shifted).to.not.equal('100px');
+        expect(shifted).to.not.equal('150px');
 
         worksheet.setFreeze(2);
-        expect(worksheet.records[1][1].element.style.left).to.equal('100px');
+        expect(worksheet.records[1][1].element.style.left).to.equal('150px');
         expect(worksheet.records[3][1].element.style.left).to.equal(shifted);
 
         worksheet.setFreeze(0);

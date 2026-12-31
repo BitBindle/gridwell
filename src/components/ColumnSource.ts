@@ -23,7 +23,6 @@ const maxColumnMergeReach = 100;
 interface Geometry {
     frozen: number;
     frozenWidth: number;
-    indexWidth: number;
     view: number;
     total: number;
     scaled: boolean;
@@ -233,15 +232,15 @@ export class ColumnSource {
         const flow = scaled ? maxWidth - frozenWidth : total - frozenWidth;
         const maxScroll = Math.max(1, flow - view);
         const maxLeft = Math.max(0, total - frozenWidth - view);
-        return { frozen, frozenWidth, indexWidth, view, total, scaled, flow, maxScroll, maxLeft };
+        return { frozen, frozenWidth, view, total, scaled, flow, maxScroll, maxLeft };
     }
 
     /**
-     * The scroll position in the columns after the frozen columns. The row numbers scroll away first, so the columns
-     * start to move after indexWidth pixels. The frozen columns then cover the left part of the view.
+     * The scroll position in the columns after the frozen columns. The row numbers and the frozen columns stay at the left
+     * of the view, so the columns move with the scroll.
      */
     private flowScroll(g: Geometry) {
-        const scroll = Math.max(0, this.scrollLeft() - g.indexWidth);
+        const scroll = Math.max(0, this.scrollLeft());
         return g.scaled ? Math.min(scroll, g.maxScroll) : scroll;
     }
 
@@ -260,8 +259,7 @@ export class ColumnSource {
     /** The scroll position that shows the place left of the columns at the left edge of the view. */
     private scrollFor(g: Geometry, left: number) {
         const offset = Math.max(0, Math.min(left - g.frozenWidth, g.maxLeft));
-        const scroll = g.scaled ? (offset / g.maxLeft) * g.maxScroll : offset;
-        return scroll > 0 ? scroll + g.indexWidth : 0;
+        return g.scaled ? (offset / g.maxLeft) * g.maxScroll : offset;
     }
 
     private setSpacers(left: number, right: number) {

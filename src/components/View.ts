@@ -1299,13 +1299,14 @@ export class View {
             this.wheel();
         }
 
-        if (worksheet.options.freezeColumns! > 0 && worksheet.content.scrollLeft !== worksheet.lastScrollLeft) {
-            worksheet.lastScrollLeft = worksheet.content.scrollLeft;
+        const sideways = worksheet.content.scrollLeft !== worksheet.lastScrollLeft;
+        worksheet.lastScrollLeft = worksheet.content.scrollLeft;
+        if (sideways && worksheet.options.freezeColumns! > 0) {
             worksheet.columns.updateFreezePosition();
         }
 
-        // The fill handle hides while its cell is under the sticky header or the frozen rows
-        if (worksheet.content.scrollTop !== this.lastScrollTop) {
+        // The fill handle hides while its cell is under the header, the row numbers, or the frozen rows or columns
+        if (sideways || worksheet.content.scrollTop !== this.lastScrollTop) {
             this.lastScrollTop = worksheet.content.scrollTop;
             worksheet.selection.updateCornerCover();
         }

@@ -1030,3 +1030,22 @@ window. So:
   a merged range whose first cell is outside the windows, they scroll to the first cell and clear it.
 
 No option keeps the old behavior, because the rows showed the values of cells that the range covers.
+
+## The row numbers stay at the left edge
+
+When the worksheet scrolls to the right, the row numbers now stay at the left edge of the content, and the cells scroll
+under them, as in Excel. The first cells of the header rows and of the footers stay too. Version 5 scrolled the row
+numbers out of the view. So:
+
+- The frozen columns (`freezeColumns`) stay to the right of the row numbers. They were at the left edge of the content
+  before, so they are now 50 pixels further right. They get the class `jss_freezed` from the first pixel of a scroll,
+  and not only after the row numbers are out of the view. With `hideIndex`, they are at the left edge, as before.
+- The view of the cells is 50 pixels narrower after a scroll to the right.
+- When the keys select a cell that the row numbers or the frozen columns cover, in part or in full, the content scrolls
+  so that the cell starts to the right of them. The fill handle hides under the row numbers.
+- With `columnWindow`, the scroll position that shows a column at the left edge is 50 pixels lower.
+- The first cell of each row has `position: sticky` and a `z-index`. A style of the application that gives these cells
+  another position, or gives other cells of the table a `z-index` of 1 or more, needs a check.
+
+No option keeps the old behavior, because without the row numbers the user cannot see the number of a row. `hideIndex`
+still hides them.

@@ -63,9 +63,6 @@ export class Selection {
     /** The selected range from left to right and top to bottom, or null before the first selection. */
     bounds: Range | null = null;
 
-    /** True when updateCorner found the bottom right corner of the selection under the frozen columns. */
-    private cornerUnderColumns = false;
-
     /** The records of the selected cells. */
     highlighted: WorksheetState['records'][number] = [];
 
@@ -123,7 +120,6 @@ export class Selection {
         } else {
             // Get last cell
             const last = worksheet.selection.highlighted[worksheet.selection.highlighted.length - 1].element;
-            const lastX = parseInt(last.getAttribute('data-x'));
 
             const contentRect = worksheet.content.getBoundingClientRect();
             const x1 = contentRect.left;
@@ -136,7 +132,7 @@ export class Selection {
             const h2 = lastRect.height;
 
             // Read the layout before the writes to the corner, so that the browser does not lay out the page twice
-            const underHeader = worksheet.options.selectionCopy !== false && this.isCornerUnderHeader(last, lastRect.bottom);
+            const covered = worksheet.options.selectionCopy !== false && this.isCornerCovered(last, lastRect);
 
             // The corner is in the zoomed wrapper, so its place is in grid pixels
             const x = toGrid(worksheet, x2 - x1 + worksheet.content.scrollLeft + w2) - 4;
@@ -146,17 +142,35 @@ export class Selection {
             worksheet.corner.style.top = `${y}px`;
             worksheet.corner.style.left = `${x}px`;
 
-            this.cornerUnderColumns = false;
-            if (worksheet.options.freezeColumns) {
-                // The width of the frozen columns on the screen, as the place of the cell
-                const width = toScreen(worksheet, worksheet.columns.getFreezeWidth());
-                // Only check if the last column is not part of the merged cells
-                this.cornerUnderColumns = lastX > worksheet.options.freezeColumns - 1 && x2 - x1 + w2 < width;
-            }
-            this.showCorner(!this.cornerUnderColumns && !underHeader);
+            this.showCorner(!covered);
         }
 
         worksheet.parent.toolbarManager.update(worksheet);
+    }
+
+    /** Check if the sticky cells at the top or at the left of the content cover the fill handle of the cell. */
+    private isCornerCovered(cell: HTMLElement, rect: DOMRect) {
+        return this.isCornerUnderColumns(cell, rect.right) || this.isCornerUnderHeader(cell, rect.bottom);
+    }
+
+    /**
+     * Check if the row numbers, or the frozen columns next to them, cover the fill handle at the right of the cell. `right`
+     * is the right of the cell on the screen. A cell of a frozen column is not under them.
+     */
+    private isCornerUnderColumns(cell: HTMLElement, right: number) {
+        const worksheet = this.worksheet;
+
+        const freezeColumns = worksheet.options.freezeColumns || 0;
+        if (parseInt(cell.getAttribute('data-x')!) < freezeColumns) {
+            return false;
+        }
+        const index = cell.parentElement!.firstElementChild!.getBoundingClientRect();
+        // The row numbers can be hidden
+        if (!index.width && !freezeColumns) {
+            return false;
+        }
+        const left = index.width ? index.right : worksheet.content.getBoundingClientRect().left;
+        return right < left + toScreen(worksheet, worksheet.columns.getFreezeWidth());
     }
 
     /**
@@ -200,9 +214,9 @@ export class Selection {
     }
 
     /**
-     * Hide the fill handle while the sticky header or the frozen rows cover the bottom of its cell, and show it again
-     * when the cell scrolls out from under them. A scroll up or down of the content, of the page or of an element around
-     * the worksheet calls it.
+     * Hide the fill handle while the sticky header, the frozen rows, the row numbers or the frozen columns cover the corner
+     * of its cell, and show it again when the cell scrolls out from under them. A scroll of the content, of the page or of
+     * an element around the worksheet calls it.
      */
     updateCornerCover() {
         const worksheet = this.worksheet;
@@ -210,8 +224,7 @@ export class Selection {
             return;
         }
         const last = worksheet.selection.highlighted[worksheet.selection.highlighted.length - 1].element;
-        // The frozen columns keep the result of updateCorner, which runs after each scroll to the left or to the right
-        this.showCorner(!this.cornerUnderColumns && !this.isCornerUnderHeader(last, last.getBoundingClientRect().bottom));
+        this.showCorner(!this.isCornerCovered(last, last.getBoundingClientRect()));
     }
 
     /**
@@ -1933,36 +1946,19 @@ export class Selection {
             worksheet.content.scrollTop = y - (h1 - 2);
         }
 
-        // Freeze columns?
-        const freezed = toScreen(worksheet, worksheet.columns.getFreezeWidth());
-
-        // The frozen columns stay at the left of the content only when scrollLeft is more than the width of the index column.
-        // Then a cell whose left border is under the frozen columns goes to the right of the frozen columns.
-        const indexWidth = toScreen(worksheet, worksheet.columns.getIndexWidth());
-        const frozen = freezed > 0 && worksheet.content.scrollLeft > indexWidth;
+        // The row numbers and the frozen columns stay at the left of the content, so another cell shows only to the right of
+        // them. The table has a border of 1 pixel in the grid.
+        const covered = toScreen(worksheet, worksheet.columns.getIndexWidth() + worksheet.columns.getFreezeWidth());
         const left = x2 - x1 + worksheet.content.scrollLeft;
-        const underFreezed = frozen && left < worksheet.content.scrollLeft + freezed;
+        const atLeft = Math.max(0, left - covered - toScreen(worksheet, 1));
 
-        // Left position check - TODO: change that to the bottom border of the element
-        if (
-            (frozen && worksheet.selection.range![2] < worksheet.options.freezeColumns!) ||
-            (!underFreezed && x > worksheet.content.scrollLeft + freezed && x < worksheet.content.scrollLeft + w1)
-        ) {
-            // In the viewport
-        } else if (underFreezed) {
-            worksheet.content.scrollLeft = left - freezed - 1 < indexWidth ? 0 : left - freezed - 1;
-        } else {
-            // Out of viewport
-            if (x < worksheet.content.scrollLeft + 30) {
-                worksheet.content.scrollLeft = x;
-                if (worksheet.content.scrollLeft < 50) {
-                    worksheet.content.scrollLeft = 0;
-                }
-            } else if (x < worksheet.content.scrollLeft + freezed) {
-                worksheet.content.scrollLeft = x - freezed - 1;
-            } else {
-                worksheet.content.scrollLeft = x - (w1 - 20);
-            }
+        if (worksheet.selection.range![2] < worksheet.options.freezeColumns!) {
+            // A frozen column is always in the viewport
+        } else if (left < worksheet.content.scrollLeft + covered) {
+            worksheet.content.scrollLeft = atLeft;
+        } else if (x >= worksheet.content.scrollLeft + w1) {
+            // A cell that is wider than the viewport shows its left part
+            worksheet.content.scrollLeft = Math.min(atLeft, x - (w1 - 20));
         }
     }
 }

@@ -53,7 +53,7 @@ export class Rows {
             worksheet.rowSource.reset();
         }
         this.updateFreeze();
-        // The scroll handler keeps this value only while columns are frozen, so it can be old
+        // The next scroll compares with the place of the frozen columns now
         worksheet.lastScrollLeft = worksheet.content.scrollLeft;
         worksheet.columns.updateFreezePosition();
         // With lazy loading, the selected row can leave the table

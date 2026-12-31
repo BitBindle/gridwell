@@ -1757,7 +1757,8 @@ declare namespace jspreadsheet {
         footers?: (string | number)[][];
 
         /**
-         * Number of columns frozen at the top of the spreadsheet.
+         * Number of columns frozen at the left of the worksheet. They stay to the right of the row numbers when the content
+         * scrolls.
          */
         freezeColumns?: number;
 
