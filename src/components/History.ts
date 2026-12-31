@@ -83,6 +83,10 @@ export class History {
 
         const rowIndex = !historyRecord.insertBefore ? historyRecord.rowNumber + 1 : +historyRecord.rowNumber;
 
+        // replaceMerges has no history entry, so a range that it made can be in the way. As the action itself does, split it.
+        const merges = worksheet.merges;
+        merges.removeCrossed(type === 1 ? merges.inRows(rowIndex, rowIndex + historyRecord.numOfRows - 1) : merges.isRowMerged(rowIndex, true));
+
         if (worksheet.options.search === true) {
             if (worksheet.view.results && worksheet.view.results.length !== worksheet.rows.length) {
                 worksheet.resetSearch();
@@ -188,6 +192,10 @@ export class History {
 
         const columnIndex = !historyRecord.insertBefore ? historyRecord.columnNumber + 1 : historyRecord.columnNumber;
 
+        // A range of replaceMerges can be in the way, as in processRow
+        const merges = worksheet.merges;
+        merges.removeCrossed(type === 1 ? merges.inColumns(columnIndex, columnIndex + historyRecord.numOfColumns - 1) : merges.isColMerged(columnIndex, true));
+
         // Remove column
         if (type === 1) {
             const numOfColumns = historyRecord.numOfColumns;
@@ -269,6 +277,9 @@ export class History {
                 worksheet.thead.children[j].children[worksheet.thead.children[j].children.length - 1].setAttribute('colspan', colspan);
             }
         }
+
+        const numOfColumns = historyRecord.numOfColumns;
+        worksheet.columns.spliceFilters(columnIndex, type === 1 ? numOfColumns : 0, type === 1 ? 0 : numOfColumns);
 
         // The frozen columns can be other columns now
         worksheet.columns.updateFrozenColumns();

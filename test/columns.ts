@@ -1289,4 +1289,54 @@ describe('Column numbers as texts', () => {
         expect(columns).to.eql([1, 2]);
         expect(worksheet.getData()).to.eql([['a']]);
     });
+
+    it('keeps the filter cells and the filters with their columns after an insert, a move, a delete and the undo', () => {
+        const data = [
+            ['a1', 'b1', 'c1', 'd1'],
+            ['a2', 'b2', 'c2', 'd2'],
+        ];
+        const worksheet = jspreadsheet(root, { worksheets: [{ data, columns: [{}, {}, {}, {}], filters: true }] })[0];
+        const cells = () => Array.from(worksheet.filter!.children).slice(1) as HTMLElement[];
+        const state = () =>
+            cells().map((cell, x) => [cell.dataset.x, cell.getAttribute('aria-colindex'), cell.style.display, cell.textContent, worksheet.view.filters[x]]);
+        const cell = (x: number, name = '\u00a0', display = '') => [`${x}`, `${x + 2}`, display, name, name === '\u00a0' ? null : [name]];
+
+        worksheet.openFilter(2);
+        const dropdown = worksheet.filter!.children[3].querySelector<HTMLElement & { dropdown: { setValue(value: string[]): void; close(): void } }>(
+            '.jdropdown'
+        )!.dropdown;
+        dropdown.setValue(['c2']);
+        dropdown.close();
+        worksheet.hideColumn(1);
+        const start = [cell(0), cell(1, undefined, 'none'), cell(2, 'c2'), cell(3)];
+        expect(state()).to.eql(start);
+
+        worksheet.insertColumn(1, 0, true);
+        expect(state()).to.eql([cell(0), cell(1), cell(2, undefined, 'none'), cell(3, 'c2'), cell(4)]);
+        worksheet.undo();
+        expect(state()).to.eql(start);
+
+        worksheet.moveColumn(1, 3);
+        expect(state()).to.eql([cell(0), cell(1, 'c2'), cell(2), cell(3, undefined, 'none')]);
+        worksheet.undo();
+        expect(state()).to.eql(start);
+
+        worksheet.deleteColumn(0, 1);
+        expect(state()).to.eql([cell(0, undefined, 'none'), cell(1, 'c2'), cell(2)]);
+
+        // The results stay after a delete of the column of the filter
+        worksheet.deleteColumn(1, 1);
+        expect(state()).to.eql([cell(0, undefined, 'none'), cell(1)]);
+        worksheet.orderBy(1, 0);
+        expect(worksheet.view.results).to.eql([1]);
+    });
+
+    it('shows the new cells of a column of the type hidden after showColumn', () => {
+        const worksheet = jspreadsheet(root, { worksheets: [{ data: [['a', 'b', 'c']], columns: [{}, { type: 'hidden' }, {}] }] })[0];
+        worksheet.insertRow(1, 0);
+        expect(worksheet.records[1][1].element.style.display).to.equal('none');
+        worksheet.showColumn(1);
+        worksheet.insertRow(1, 1);
+        expect(worksheet.records.map((record) => record[1].element.style.display)).to.eql(['', '', '']);
+    });
 });

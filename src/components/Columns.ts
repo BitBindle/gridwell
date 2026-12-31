@@ -99,6 +99,51 @@ export class Columns {
         }
     }
 
+    /** Make the cell of the filter row for a column. */
+    createFilter(x: number) {
+        const td = document.createElement('td');
+        td.innerHTML = '&nbsp;';
+        td.setAttribute('data-x', x);
+        td.className = 'jss_column_filter';
+        td.style.display = this.worksheet.headers[x]?.style.display ?? '';
+        return td;
+    }
+
+    /**
+     * Change the cells of the filter row and the filters as the columns changed, so that each filter stays with its column.
+     * Call it after the headers changed.
+     * @param index - The first column that changed.
+     * @param removed - The number of columns removed at index.
+     * @param added - The number of columns added at index.
+     * @param moveTo - The new position of the removed column, after a move.
+     */
+    spliceFilters(index: number, removed: number, added: number, moveTo?: number) {
+        const { filter, headers, view } = this.worksheet;
+        if (!filter) {
+            return;
+        }
+        const cells = Array.from(filter.children).slice(1) as HTMLTableCellElement[];
+        // The list of the filters is empty before the first filter, and can be shorter than the columns
+        const values = cells.map((_, x) => view.filters[x] ?? null);
+        const created = Array.from({ length: added }, (_, k) => this.createFilter(index + k));
+        const removedCells = cells.splice(index, removed, ...created);
+        const removedValues = values.splice(index, removed, ...created.map(() => null));
+        if (moveTo !== undefined) {
+            cells.splice(moveTo, 0, ...removedCells);
+            values.splice(moveTo, 0, ...removedValues);
+        }
+        view.filters = values;
+        filter.replaceChildren(filter.children[0], ...cells);
+        for (const [x, cell] of cells.entries()) {
+            cell.setAttribute('data-x', x);
+            if (headers[x]) {
+                cell.style.display = headers[x].style.display;
+            }
+        }
+        // The new cells have a position
+        this.worksheet.accessibility.updateGridSize();
+    }
+
     /**
      * The columns that insertColumn inserts, with their position, their options and their data, for the events.
      */
@@ -404,6 +449,8 @@ export class Columns {
                 ...(merges && { merges }),
             });
 
+            this.spliceFilters(columnIndex, 0, numOfColumns);
+
             // The selection and the editor stay on their cells
             worksheet.editor.shift(0, columnIndex, numOfColumns);
             worksheet.selection.shift(0, columnIndex, numOfColumns);
@@ -497,6 +544,8 @@ export class Columns {
             newValue: d,
             ...(merges && { merges }),
         });
+        this.spliceFilters(Number(o), 1, 0, Number(d));
+
         // The selection and the editor stay on their cells
         worksheet.editor.move(0, Number(o), Number(d));
         worksheet.selection.move(0, Number(o), Number(d));
@@ -690,6 +739,8 @@ export class Columns {
                         ...(merges && { merges }),
                     };
                     worksheet.history.add(historyRecord);
+
+                    this.spliceFilters(Number(columnNumber), numOfColumns, 0);
 
                     // The selection and the editor stay on their cells. A selection with a deleted cell is removed.
                     worksheet.editor.shift(0, columnNumber, -numOfColumns);
@@ -1116,11 +1167,14 @@ export class Columns {
         return width;
     }
 
-    /** The width of a column in the options, or 0 when the column is hidden. */
+    /** The width of a column in the options, or 0 when the column is hidden. During a resize, the width of the col. */
     private shownWidth(i: number) {
-        const { headers, options } = this.worksheet;
+        const { cols, headers, options, pointer } = this.worksheet;
         if (headers[i].style.display === 'none') {
             return 0;
+        }
+        if (pointer.resizing?.column != null && Number(pointer.resizing.column) === i) {
+            return parseInt(cols[i].colElement.getAttribute('width')!);
         }
         return parseInt(options.columns?.[i]?.width ?? options.defaultColWidth ?? 100);
     }

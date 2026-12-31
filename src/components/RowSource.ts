@@ -1261,8 +1261,14 @@ export class RowSource {
             this.attachRow(y);
             old.replaceWith(worksheet.rows[y].element);
         }
+        const tabStop = worksheet.selection.activeCell;
         worksheet.selection.forgetRemoved();
         this.decorate(ranges(rows), this.applyMerges());
+        // The tab stop can be another cell than the selected cell, for example when the selected cell is in a hidden row
+        if (tabStop && worksheet.selection.activeCell === tabStop && !tabStop.isConnected) {
+            worksheet.selection.updateTabStop(false);
+            this.restoreFocus();
+        }
         if (this.changed) {
             this.changed = false;
             this.keepRowAtTop(view.first, view.within, false);

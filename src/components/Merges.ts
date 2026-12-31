@@ -737,11 +737,13 @@ export class Merges {
      * that starts in a hidden cell goes to the first cell of its range.
      */
     restoreCrossed(removed: Record<string, [number, number]>) {
-        for (const [cellName, [colspan, rowspan]] of Object.entries(removed)) {
+        // replaceMerges has no history entry, so a range that it made can have the place of one of these ranges now
+        const free = Object.fromEntries(Object.entries(removed).filter(([cellName, [colspan, rowspan]]) => !this.check(cellName, colspan, rowspan)));
+        for (const [cellName, [colspan, rowspan]] of Object.entries(free)) {
             this.merge(cellName, colspan, rowspan, true);
         }
-        this.place(Object.keys(removed));
-        this.settleSelection(removed, {});
+        this.place(Object.keys(free));
+        this.settleSelection(free, {});
     }
 
     /**
@@ -795,6 +797,25 @@ export class Merges {
         if (cell[0] < freezeColumns && !worksheet.rowSource) {
             worksheet.columns.schedulePlace('all');
         }
+    }
+
+    /**
+     * The own element of a cell that a merged range covers, which shows again when the range splits. The record of the cell
+     * has the first cell of the range. Null for all other cells.
+     */
+    ownElement(x: number, y: number) {
+        const shown = this.worksheet.records[y][x].element;
+        if (Number(shown.getAttribute('data-x')) === x && Number(shown.getAttribute('data-y')) === y) {
+            return null;
+        }
+        for (const [name, merge] of Object.entries((this.worksheet.options.mergeCells || {}) as Record<string, MergeInfo>)) {
+            const [x1, y1] = getIdFromColumnName(name);
+            const index = (y - y1) * merge[0] + x - x1 - 1;
+            if (merge[2] && x >= x1 && x < x1 + merge[0] && y >= y1 && y < y1 + merge[1] && index >= 0) {
+                return merge[2][index];
+            }
+        }
+        return null;
     }
 
     /**

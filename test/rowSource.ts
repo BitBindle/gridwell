@@ -1175,4 +1175,14 @@ describe('The editor in refreshRows and resetRows', () => {
             style.remove();
         }
     });
+
+    it('keeps a tab stop after refreshRows of its row, when the selected cell is in a hidden row', () => {
+        const { worksheet } = build();
+        worksheet.updateSelectionFromCoords(0, 2, 0, 2);
+        worksheet.hideRow(2);
+        const stops = () => Array.from(worksheet.table.querySelectorAll<HTMLElement>('td[tabindex="0"]'), (cell) => cell.dataset.y);
+        const [y] = stops();
+        worksheet.refreshRows(Number(y), Number(y));
+        expect(stops().length).to.equal(1);
+    });
 });

@@ -874,14 +874,7 @@ export class Worksheet {
             this.filter.appendChild(td);
 
             for (let i = 0; i < this.options.columns.length; i++) {
-                const td = document.createElement('td');
-                td.innerHTML = '&nbsp;';
-                td.setAttribute('data-x', i);
-                td.className = 'jss_column_filter';
-                if (this.options.columns[i].type === 'hidden') {
-                    td.style.display = 'none';
-                }
-                this.filter.appendChild(td);
+                this.filter.appendChild(this.columns.createFilter(i));
             }
 
             this.thead.appendChild(this.filter);

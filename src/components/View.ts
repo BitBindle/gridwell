@@ -197,6 +197,7 @@ export class View {
                 filterCell.style.paddingLeft = '';
                 filterCell.style.paddingRight = '';
                 filterCell.style.overflow = '';
+                filterCell.classList.remove('jss_filter_open');
             }
 
             const div = document.createElement('div');
@@ -205,6 +206,7 @@ export class View {
             filterCell.style.paddingLeft = '0px';
             filterCell.style.paddingRight = '0px';
             filterCell.style.overflow = 'initial';
+            filterCell.classList.add('jss_filter_open');
 
             const dropdown = new Dropdown(div, {
                 data: optionsFiltered,
@@ -254,7 +256,12 @@ export class View {
         }
 
         // The column has a filter: openFilter passes its column, and orderBy calls this only while a filter gives results
-        const query = worksheet.view.filters[columnId!]!;
+        const query = worksheet.view.filters[columnId!];
+        // deleteColumn can delete the column of the filter. Its results stay until the filters are reset.
+        if (!query) {
+            this.updateResult();
+            return;
+        }
         worksheet.view.results = [];
         for (let j = 0; j < worksheet.options.data.length; j++) {
             if (search(query, columnId!, j)) {

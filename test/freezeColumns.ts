@@ -712,4 +712,23 @@ describe('The cells around the rows of the frozen columns (issue #294)', () => {
         await Promise.resolve();
         expect(cells(3)).to.eql(cells(0));
     });
+
+    it('moves the next frozen headers during a resize of a frozen column with the mouse', async () => {
+        const worksheet = create({}, 250);
+        await new Promise((resolve) => setTimeout(resolve));
+        const header = worksheet.headers[0];
+        header.getBoundingClientRect = rect(50, 0, 100, 25);
+        Object.defineProperty(header, 'offsetWidth', { value: 100 });
+        const mouse = (type: string, x: number) => {
+            const event = new window.MouseEvent(type, { bubbles: true, cancelable: true, buttons: 1, clientX: x });
+            Object.defineProperty(event, 'offsetX', { value: x - 50 });
+            Object.defineProperty(event, 'pageX', { value: x });
+            header.dispatchEvent(event);
+        };
+        mouse('mousedown', 148);
+        mouse('mousemove', 178);
+        expect([worksheet.getWidth(0), worksheet.headers[1].style.left]).to.eql([130, '180px']);
+        mouse('mouseup', 178);
+        expect([worksheet.getWidth(0), worksheet.headers[1].style.left]).to.eql([130, '180px']);
+    });
 });

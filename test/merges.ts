@@ -1,6 +1,6 @@
 import { expect } from 'chai';
 
-import jspreadsheet, { type Jspreadsheet } from './support/jspreadsheet';
+import jspreadsheet, { type Jspreadsheet, type Worksheet } from './support/jspreadsheet';
 
 describe('Merge tests', () => {
     describe('Get merge', () => {
@@ -1179,5 +1179,64 @@ describe('An action that removes a merged range keeps the selection of the user 
         const worksheet = create();
         worksheet.removeMerge('A1');
         expect(worksheet.getSelection()).to.eql([0, 0, 1, 1]);
+    });
+
+    it('keeps the text of the range after a change of a covered cell, which shows its value after the split', () => {
+        const columns: Jspreadsheet.Column[] = [{}, {}, { type: 'checkbox' }];
+        const worksheet = jspreadsheet(root, {
+            worksheets: [
+                {
+                    data: [
+                        ['a1', '', false],
+                        ['', '', false],
+                    ],
+                    columns,
+                    mergeCells: { A1: [3, 2] },
+                },
+            ],
+        })[0];
+
+        worksheet.setValueFromCoords(1, 1, 'covered');
+        worksheet.setValueFromCoords(2, 0, true);
+        expect(worksheet.getCell('A1').textContent).to.equal('a1');
+        expect([worksheet.getValueFromCoords(1, 1), worksheet.options.data[0][2]]).to.eql(['covered', true]);
+
+        worksheet.removeMerge('A1');
+        expect(worksheet.getCell('B2').textContent).to.equal('covered');
+        expect(worksheet.getCell('C1').querySelector('input')!.checked).to.equal(true);
+    });
+
+    it('splits a range of replaceMerges that an undo or a redo crosses', () => {
+        const data = Array.from({ length: 5 }, (_, y) => ['a', 'b', 'c', 'd'].map((letter) => `${letter}${y + 1}`));
+        const actions: ((worksheet: Worksheet) => unknown)[] = [
+            (worksheet) => worksheet.insertRow(1, 1),
+            (worksheet) => worksheet.deleteRow(2, 1),
+            (worksheet) => worksheet.insertColumn(1, 1),
+            (worksheet) => worksheet.deleteColumn(2, 1),
+        ];
+        for (const action of actions) {
+            const worksheet = jspreadsheet(root, { worksheets: [{ data: data.map((row) => [...row]), columns: [{}, {}, {}, {}] }] })[0];
+            const cells = () =>
+                new Set(Array.from(worksheet.tbody.querySelectorAll<HTMLElement>('td[data-x]'), (cell) => `${cell.dataset.x},${cell.dataset.y}`));
+            action(worksheet);
+            worksheet.replaceMerges({ B2: [2, 2] });
+            worksheet.undo();
+            expect(worksheet.getMerge()).to.eql({});
+            expect([worksheet.rows.length, worksheet.headers.length, cells().size]).to.eql([5, 4, 20]);
+
+            worksheet.replaceMerges({ B2: [2, 2] });
+            worksheet.redo();
+            expect(worksheet.getMerge()).to.eql({});
+            expect(cells().size).to.equal(worksheet.rows.length * worksheet.headers.length);
+            jspreadsheet.destroy(root as Jspreadsheet.JspreadsheetInstanceElement, true);
+        }
+    });
+
+    it('keeps a range of replaceMerges in the place of a range that an undo gives back', () => {
+        const worksheet = jspreadsheet(root, { worksheets: [{ minDimensions: [4, 6], mergeCells: { A2: [2, 2] } }] })[0];
+        worksheet.deleteRow(2, 1);
+        worksheet.replaceMerges({ A1: [2, 2] });
+        worksheet.undo();
+        expect(Object.keys(worksheet.getMerge() as object)).to.eql(['A1']);
     });
 });

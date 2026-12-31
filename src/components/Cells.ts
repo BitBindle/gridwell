@@ -199,10 +199,36 @@ export class Cells {
     }
 
     /**
+     * Show a value in a cell, as show does. A cell that a merged range covers shows the value in its own element, so the
+     * range keeps the value of its first cell.
+     */
+    private display(
+        x: number,
+        y: number,
+        value: jspreadsheet.CellValue | undefined,
+        write: boolean,
+        c: number,
+        column: Worksheet['options']['columns'][number] | undefined
+    ) {
+        const own = this.worksheet.merges.ownElement(Number(x), Number(y));
+        if (!own) {
+            return this.show(x, y, value, write, c, column);
+        }
+        const record = this.worksheet.records[y][x];
+        const shown = record.element;
+        record.element = own;
+        try {
+            return this.show(x, y, value, write, c, column);
+        } finally {
+            record.element = shown;
+        }
+    }
+
+    /**
      * Show a value in a cell, as its column type shows it, and call the render of the column. c is the column whose
      * options the cell uses, and column its options. With write, the data of the cell gets the value too. It returns the value that the cell shows, which an image column changes to text.
      */
-    private display(
+    private show(
         x: number,
         y: number,
         value: jspreadsheet.CellValue | undefined,
@@ -485,7 +511,8 @@ export class Cells {
         } else {
             // Hidden column
             if (column?.type === 'hidden') {
-                td.style.display = 'none';
+                // showColumn can show the column
+                td.style.display = worksheet.headers[i]?.style.display ?? 'none';
                 td.textContent = value as string;
             } else if (column && (column.type === 'checkbox' || column.type === 'radio')) {
                 // Create input
