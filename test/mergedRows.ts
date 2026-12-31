@@ -427,3 +427,32 @@ describe('Delete in a merged range', () => {
         expect(worksheet.getData()[0]).to.eql(['', '', '']);
     });
 });
+
+describe('Space on a merged checkbox', () => {
+    it('toggles the value once, with one change, also with more cells selected', () => {
+        const changes: unknown[] = [];
+        const [worksheet] = jspreadsheet(root, {
+            onchange: (_, __, x, y, value) => changes.push([Number(x), Number(y), value]),
+            worksheets: [{ data: [[true], [false], [false]], columns: [{ type: 'checkbox' }], mergeCells: { A1: [1, 2] } }],
+        });
+        jspreadsheet.current = worksheet;
+        const space = () => document.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', keyCode: 32, which: 32, bubbles: true }));
+
+        worksheet.updateSelectionFromCoords(0, 0, 0, 0);
+        changes.length = 0;
+        space();
+        expect(changes).to.eql([[0, 0, false]]);
+        expect(worksheet.getValue('A1')).to.equal(false);
+
+        worksheet.undo();
+        expect(worksheet.getValue('A1')).to.equal(true);
+
+        worksheet.updateSelectionFromCoords(0, 0, 0, 2);
+        changes.length = 0;
+        space();
+        expect(changes).to.eql([
+            [0, 0, false],
+            [0, 2, true],
+        ]);
+    });
+});

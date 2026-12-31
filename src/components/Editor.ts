@@ -674,9 +674,10 @@ export class Editor {
         const worksheet = this.worksheet;
 
         const records = [];
-        for (const cell of worksheet.selection.highlighted) {
-            const x = parseInt(cell.element.getAttribute('data-x'));
-            const y = parseInt(cell.element.getAttribute('data-y'));
+        // The covered cells of a merged range have the element of its first cell, which changes once
+        for (const element of new Set(worksheet.selection.highlighted.map((cell) => cell.element))) {
+            const x = parseInt(element.getAttribute('data-x'));
+            const y = parseInt(element.getAttribute('data-y'));
 
             const column = worksheet.options.columns[worksheet.cells.getColumnIndex(x, y)];
             if (column.type === 'checkbox' || column.type === 'radio') {

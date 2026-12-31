@@ -1081,6 +1081,9 @@ selection and the fill handle at the end of the current task.
 Delete and a cut on a merged range now give one change for its first cell. Before, `onbeforechange` and `onchange`
 occurred again for each covered cell, with the coordinates of the first cell. The value of the range is the same.
 
+Space on a checkbox or a radio in a merged range now changes it once too. Before, it changed once for each covered cell, so
+a range of two cells kept its value.
+
 ## The filters, the footers and the nested headers of frozen columns stay
 
 With `freezeColumns`, the filter cells, the footer cells and the nested headers of the frozen columns now stay at the
