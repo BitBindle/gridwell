@@ -1301,9 +1301,7 @@ export class View {
 
         const sideways = worksheet.content.scrollLeft !== worksheet.lastScrollLeft;
         worksheet.lastScrollLeft = worksheet.content.scrollLeft;
-        if (sideways && worksheet.options.freezeColumns! > 0) {
-            worksheet.columns.updateFreezePosition();
-        }
+        worksheet.columns.placeScrolled();
 
         // The fill handle hides while its cell is under the header, the row numbers, or the frozen rows or columns
         if (sideways || worksheet.content.scrollTop !== this.lastScrollTop) {

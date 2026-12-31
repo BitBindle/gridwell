@@ -681,4 +681,35 @@ describe('The cells around the rows of the frozen columns (issue #294)', () => {
             expect(row.slice(0, 3).map(({ element }) => element.style.left)).to.eql(['249px', '249px', '']);
         }
     });
+
+    it('places the frozen columns at a scroll to the start after setFreeze in a hidden worksheet', () => {
+        const worksheet = create({}, 250);
+        const { content } = worksheet;
+        const cells = () => worksheet.records[0].slice(0, 3).map(({ element }) => element.style.left);
+        content.checkVisibility = () => false;
+        Object.defineProperty(content, 'scrollLeft', { value: 0, configurable: true });
+        worksheet.setFreeze(undefined, 1);
+        expect(cells()).to.eql(['249px', '', '']);
+
+        // The worksheet shows, and its first scroll goes to the start
+        content.checkVisibility = () => true;
+        content.dispatchEvent(new window.Event('scroll'));
+        expect(cells()).to.eql(['', '', '']);
+    });
+
+    it('gives the cells of a removed merged range the place of the frozen columns after setFreeze', async () => {
+        const worksheet = create({ mergeCells: { B2: [1, 2], A4: [2, 1] } }, 250);
+        const cells = (y: number) =>
+            worksheet.records[y]
+                .slice(0, 3)
+                .map(({ element }) => [element.style.left, ...['jss_freezed', 'jss_freezed_last'].map((name) => element.classList.contains(name))]);
+        worksheet.setFreeze(undefined, 1);
+        worksheet.removeMerge('B2');
+        await Promise.resolve();
+        expect(cells(2)).to.eql(cells(0));
+        worksheet.setFreeze(undefined, 2);
+        worksheet.replaceMerges({});
+        await Promise.resolve();
+        expect(cells(3)).to.eql(cells(0));
+    });
 });

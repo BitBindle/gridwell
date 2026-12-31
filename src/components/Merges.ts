@@ -684,11 +684,6 @@ export class Merges {
 
             this.unmerge(cellName, data);
 
-            // The cells that the range covered get the place of their frozen columns again
-            if (cell[0] < worksheet.options.freezeColumns!) {
-                worksheet.columns.schedulePlace('all');
-            }
-
             // Update selection. The selection events still see the range.
             if (!keepSelection) {
                 worksheet.selection.update(
@@ -765,15 +760,27 @@ export class Merges {
         worksheet.records[cell[1]][cell[0]].element.removeAttribute('data-merged');
         // Each cell is visible when its column is visible
         worksheet.records[cell[1]][cell[0]].element.style.display = worksheet.headers[cell[0]].style.display === 'none' ? 'none' : '';
+        // A range that ended at the last frozen column had its line
+        const frozenLast = worksheet.headers[cell[0]].classList.contains('jss_freezed_last');
+        worksheet.records[cell[1]][cell[0]].element.classList.toggle('jss_freezed_last', frozenLast);
         const info = worksheet.options.mergeCells![cellName] as MergeInfo;
+        const freezeColumns = worksheet.options.freezeColumns!;
 
         let index = 0;
 
         for (let j = 0; j < info[1]; j++) {
             for (let i = 0; i < info[0]; i++) {
                 if (j > 0 || i > 0) {
-                    worksheet.records[cell[1] + j][cell[0] + i].element = info[2]![index];
-                    worksheet.records[cell[1] + j][cell[0] + i].element.style.display = worksheet.headers[cell[0] + i].style.display === 'none' ? 'none' : '';
+                    const covered = info[2]![index];
+                    const header = worksheet.headers[cell[0] + i];
+                    worksheet.records[cell[1] + j][cell[0] + i].element = covered;
+                    covered.style.display = header.style.display === 'none' ? 'none' : '';
+                    // The number of frozen columns can have changed since the merge
+                    covered.classList.toggle('jss_freezed_last', header.classList.contains('jss_freezed_last'));
+                    if (cell[0] + i >= freezeColumns) {
+                        covered.classList.remove('jss_freezed');
+                        covered.style.left = '';
+                    }
                     // Recover data
                     if (data?.[index]) {
                         worksheet.cells.update(cell[0] + i, cell[1] + j, data[index]);
@@ -781,6 +788,12 @@ export class Merges {
                     index++;
                 }
             }
+        }
+
+        // The cells that the range covered get the place of their frozen columns again. The row source mode places them with
+        // its window.
+        if (cell[0] < freezeColumns && !worksheet.rowSource) {
+            worksheet.columns.schedulePlace('all');
         }
     }
 

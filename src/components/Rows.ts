@@ -56,8 +56,6 @@ export class Rows {
             worksheet.rowSource.reset();
         }
         this.updateFreeze();
-        // The next scroll compares with the place of the frozen columns now
-        worksheet.lastScrollLeft = worksheet.content.scrollLeft;
         worksheet.columns.updateFreezePosition();
         // With lazy loading, the selected row can leave the table
         worksheet.selection.updateTabStop();
@@ -130,7 +128,7 @@ export class Rows {
                     this.placeFrozen();
                 }
             }
-            this.worksheet.columns.placeShown();
+            this.worksheet.columns.placeScrolled();
             this.worksheet.selection.placeCorner();
         });
         for (const row of rows) {

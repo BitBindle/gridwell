@@ -1132,6 +1132,7 @@ export class Columns {
         const worksheet = this.worksheet;
 
         const scrollLeft = this.readScroll();
+        this.placedAt = scrollLeft;
         // The worksheet can have fewer columns than freezeColumns, for example after deleteColumn
         const freezeColumns = Math.min(worksheet.options.freezeColumns!, worksheet.headers.length);
         // The left of the frozen headers and of the cells of the frozen rows
@@ -1328,14 +1329,14 @@ export class Columns {
      */
     private readScroll() {
         const { content } = this.worksheet;
-        if (isRendered(content)) {
-            this.placedAt = content.scrollLeft;
-        }
-        return this.placedAt;
+        return isRendered(content) ? content.scrollLeft : this.placedAt;
     }
 
-    /** Place the frozen columns when the worksheet shows with another scroll position than that of the last placement. */
-    placeShown() {
+    /**
+     * Place the frozen columns when the scroll position is not that of the last placement, after a scroll or when a hidden
+     * worksheet shows.
+     */
+    placeScrolled() {
         const { content, options } = this.worksheet;
         if (options.freezeColumns! > 0 && isRendered(content) && content.scrollLeft !== this.placedAt) {
             this.updateFreezePosition();
