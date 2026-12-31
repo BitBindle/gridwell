@@ -115,20 +115,22 @@ export class Rows {
      */
     observeHeader() {
         const rows = Array.from(this.worksheet.thead.children);
-        if (rows.length < 2) {
-            return;
-        }
+        const sticky = rows.length > 1;
         if (typeof ResizeObserver !== 'function') {
-            queueMicrotask(() => this.placeHeader());
+            if (sticky) {
+                queueMicrotask(() => this.placeHeader());
+            }
             return;
         }
         this.headerObserver?.disconnect();
         this.headerObserver = new ResizeObserver(() => {
-            this.placeHeader();
-            if (this.frozen.length) {
-                this.placeFrozen();
+            if (sticky) {
+                this.placeHeader();
+                if (this.frozen.length) {
+                    this.placeFrozen();
+                }
             }
-            this.worksheet.selection.updateCornerCover();
+            this.worksheet.selection.placeCorner();
         });
         for (const row of rows) {
             this.headerObserver.observe(row);

@@ -294,6 +294,8 @@ export class RowSource {
     private observer: ResizeObserver | null = null;
     /** The height hook gave a row another height, so the row at the top of the view must stay there. */
     private changed = false;
+    /** Whether a change of the merged ranges draws the selection again at the end of the task, not at once. */
+    private later = false;
     private measured = false;
     private focusLost = false;
     /** The focus that the table got from a cell that left the window is not lost any more when it leaves the table. */
@@ -852,6 +854,8 @@ export class RowSource {
         if (added.length) {
             this.decorate(ranges(added), selected);
         }
+        // The end of the selection can be in a new row
+        worksheet.selection.scheduleBorders();
         this.updateTabStop();
     }
 
@@ -1004,6 +1008,11 @@ export class RowSource {
             return false;
         }
         this.partsChanged = false;
+        if (this.later) {
+            worksheet.selection.scheduleBorders(true);
+            this.restoreFocus();
+            return false;
+        }
         this.selectRows();
         return true;
     }
@@ -1114,6 +1123,7 @@ export class RowSource {
             return;
         }
         const hidden = worksheet.rows[y].element.style.display === 'none';
+        const shown: typeof records = [];
         const list = columns ? columns.filter((x) => x >= left && x <= right) : this.columns ? this.columns.attachedIn(left, right) : null;
         for (const x of list || Array.from({ length: right - left + 1 }, (_, i) => left + i)) {
             const record = records[x];
@@ -1122,7 +1132,7 @@ export class RowSource {
             }
             selection.mark(record.element, 'highlight');
             record.element.setAttribute('aria-selected', 'true');
-            selection.highlighted.push(record);
+            shown.push(record);
             if (y === topRow) {
                 selection.mark(record.element, 'highlight-top');
             }
@@ -1130,6 +1140,7 @@ export class RowSource {
                 selection.mark(record.element, 'highlight-bottom');
             }
         }
+        selection.highlight(shown);
         if (!hidden) {
             selection.mark(records[left]?.element, 'highlight-left');
             selection.mark(records[right]?.element, 'highlight-right');
@@ -1376,8 +1387,10 @@ export class RowSource {
             'hidden' in values &&
             rows.some((value) => {
                 const y = Math.floor(value);
-                return this.mergesIn(y, y).length > 0;
+                return (y < this.frozenCount() || (y >= this.from && y <= this.to)) && this.mergesIn(y, y).length > 0;
             });
+        // hideRow and showRow call scheduleBorders, so a loop of calls draws the selection once
+        this.later = 'hidden' in values;
         if (parts) {
             this.clearMerges();
         }
@@ -1403,6 +1416,7 @@ export class RowSource {
             this.wantedTop += this.layout.offsetOf(this.frozenCount()) - frozenHeight;
         }
         this.render(true);
+        this.later = false;
     }
 
     /**

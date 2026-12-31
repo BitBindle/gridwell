@@ -57,7 +57,10 @@ export class MovedText {
     move(first: [number, number], x: number, y: number) {
         const worksheet = this.worksheet;
         const [fromX, fromY] = first;
-        const given = worksheet.rowSource!.values(fromY, worksheet.rowSource!.columns ? [fromX] : undefined);
+        // The table has the value of the first cell when only its row is hidden
+        const given = worksheet.records[fromY]?.[fromX]
+            ? worksheet.options.data[fromY]
+            : worksheet.rowSource!.values(fromY, worksheet.rowSource!.columns ? [fromX] : undefined);
         const value = given?.[fromX] ?? '';
         const name = getColumnNameFromId([x, y]);
         this.moved.set(name, first);

@@ -64,7 +64,13 @@ export class Selection {
     bounds: Range | null = null;
 
     /** The records of the selected cells. */
-    highlighted: WorksheetState['records'][number] = [];
+    private cells: WorksheetState['records'][number] = [];
+
+    /** Whether the cells of a row came into `cells` after cells that belong after them. */
+    private unordered = false;
+
+    /** Whether the rows of the row source mode need all classes of the selection again, at the end of the task. */
+    private repaint = false;
 
     /**
      * The elements that got a class of the selection: headers, rows and cells. A cell can have a class and not be in
@@ -97,6 +103,30 @@ export class Selection {
         this.worksheet = worksheet;
     }
 
+    /** The selected cells, column by column. In the row source mode, row by row. */
+    get highlighted() {
+        if (this.unordered) {
+            this.unordered = false;
+            const byRow = !!this.worksheet.rowSource;
+            this.cells.sort((a, b) => (byRow ? a.y - b.y || a.x - b.x : a.x - b.x || a.y - b.y));
+        }
+        return this.cells;
+    }
+
+    set highlighted(cells) {
+        this.cells = cells;
+        this.unordered = false;
+    }
+
+    /** Add cells of one row to the selected cells. The order comes with the next read, so a loop of calls sorts once. */
+    highlight(cells: WorksheetState['records'][number]) {
+        const last = this.cells[this.cells.length - 1];
+        if (last && cells.length && !(this.worksheet.rowSource && last.y < cells[0].y)) {
+            this.unordered = true;
+        }
+        this.cells.push(...cells);
+    }
+
     /** Remove the fill border from the cells that a drag of the corner was going to fill, and forget them. */
     clearFill() {
         // Remove current selection
@@ -112,6 +142,14 @@ export class Selection {
     }
 
     updateCorner() {
+        this.placeCorner();
+        if (this.worksheet.corner) {
+            this.worksheet.parent.toolbarManager.update(this.worksheet);
+        }
+    }
+
+    /** Place the fill handle at the last selected cell that shows. */
+    placeCorner() {
         const worksheet = this.worksheet;
 
         // A worksheet that loadWorksheet builds again has no corner until its table is created
@@ -119,18 +157,18 @@ export class Selection {
             return;
         }
 
-        // A hidden worksheet, for example in another tab, has no layout, so the corner stays. jsdom has no checkVisibility.
+        // A hidden worksheet, for example in another tab, has no layout. Rows.observeHeader places the corner when it shows.
+        // jsdom has no checkVisibility.
         if (typeof worksheet.content.checkVisibility === 'function' && !worksheet.content.checkVisibility()) {
             return;
         }
 
         // If any selected cells
-        if (!worksheet.selection.highlighted?.length) {
+        const last = this.lastShown();
+        if (!last) {
             worksheet.corner.style.top = '-2000px';
             worksheet.corner.style.left = '-2000px';
         } else {
-            const last = this.lastShown();
-
             const contentRect = worksheet.content.getBoundingClientRect();
             const x1 = contentRect.left;
             const y1 = contentRect.top;
@@ -154,8 +192,6 @@ export class Selection {
 
             this.showCorner(!covered);
         }
-
-        worksheet.parent.toolbarManager.update(worksheet);
     }
 
     /** Check if the sticky cells at the top or at the left of the content cover the fill handle of the cell. */
@@ -227,9 +263,11 @@ export class Selection {
 
     /**
      * Place the borders of the selection and the corner at the end of the current task, after hideRow or showRow. This reads
-     * the layout, so a loop of calls needs one layout, not one for each call.
+     * the layout, so a loop of calls needs one layout, not one for each call. With repaint, all rows of the row source mode
+     * get the classes of the selection again.
      */
-    scheduleBorders() {
+    scheduleBorders(repaint = false) {
+        this.repaint = this.repaint || repaint;
         if (this.scheduled) {
             return;
         }
@@ -249,10 +287,17 @@ export class Selection {
         const worksheet = this.worksheet;
         const { records, rows } = worksheet;
         if (worksheet.rowSource) {
-            const before = this.bounds?.join();
-            if (this.range && this.updateSourceBounds().join() !== before) {
-                worksheet.rowSource.selectRows();
+            if (this.range) {
+                const before = this.bounds?.join();
+                const [x1, y1, x2, y2] = this.range.map(Number) as Range;
+                this.bounds = this.sourceBounds(x1, y1, x2, y2);
+                if (this.repaint || this.bounds.join() !== before) {
+                    worksheet.rowSource.selectRows();
+                    // selectRows gives the tab stop to the selected cell, which can be in a hidden row
+                    this.updateTabStop();
+                }
             }
+            this.repaint = false;
             return;
         }
         const { area, bounds } = this;
@@ -293,13 +338,6 @@ export class Selection {
         this.bounds = [left, top, right, bottom];
     }
 
-    /** The bounds of the selection of the row source mode for the rows that show now. */
-    private updateSourceBounds() {
-        const [x1, y1, x2, y2] = this.range!.map(Number) as Range;
-        this.bounds = this.sourceBounds(x1, y1, x2, y2);
-        return this.bounds;
-    }
-
     /**
      * Give rows that show again the selection, after showRow. The selected range stays, and no event occurs. Only these rows
      * change, so a loop of showRow calls stays fast with a large selection.
@@ -310,10 +348,10 @@ export class Selection {
             return;
         }
         if (rowSource) {
-            if (this.range) {
-                const [, top, , bottom] = this.updateSourceBounds();
-                if (rows.some((y) => y >= top && y <= bottom)) {
-                    rowSource.selectRows();
+            for (const y of rows.map(Math.floor)) {
+                const row = this.worksheet.rows[y];
+                if (row && !this.marked.has(row.element)) {
+                    rowSource.selectRow(y);
                 }
             }
         } else if (this.area && this.bounds) {
@@ -346,25 +384,21 @@ export class Selection {
         this.mark(records[y][left].element, 'highlight-left');
         this.mark(records[y][right].element, 'highlight-right');
         this.mark(rows[y].element, 'selected');
-        // The first and the last item stay the first and the last cell of the selection
-        const { highlighted } = this;
-        let at = 1;
-        if (!highlighted.length || y < highlighted[0].y) {
-            at = 0;
-        } else if (y > highlighted[highlighted.length - 1].y) {
-            at = highlighted.length;
-        }
-        highlighted.splice(at, 0, ...cells);
+        this.highlight(cells);
     }
 
-    /** The last selected cell that shows. hideRow and hideColumn can hide the end of the selection. */
+    /** The last selected cell that shows, or null. hideRow and hideColumn can hide the end of the selection. */
     private lastShown() {
         const { highlighted } = this;
-        let index = highlighted.length - 1;
-        while (index > 0 && [highlighted[index].element, highlighted[index].element.parentElement].some((node) => node?.style.display === 'none')) {
-            index--;
+        const { rows } = this.worksheet;
+        for (let i = highlighted.length - 1; i >= 0; i--) {
+            // The record of a covered cell has the element of the first cell of its merged range, but its own row
+            const { element, y } = highlighted[i];
+            if (rows[y]?.element.style.display !== 'none' && element.style.display !== 'none') {
+                return element;
+            }
         }
-        return highlighted[index].element;
+        return null;
     }
 
     /**
@@ -374,10 +408,13 @@ export class Selection {
      */
     updateCornerCover() {
         const worksheet = this.worksheet;
-        if (!worksheet.corner || worksheet.options.selectionCopy === false || !worksheet.selection.highlighted?.length) {
+        if (!worksheet.corner || worksheet.options.selectionCopy === false) {
             return;
         }
         const last = this.lastShown();
+        if (!last) {
+            return;
+        }
         this.showCorner(!this.isCornerCovered(last, last.getBoundingClientRect()));
     }
 
@@ -1269,8 +1306,9 @@ export class Selection {
 
         let td: HTMLTableCellElement | null | undefined = null;
         if (worksheet.selection.range) {
-            const x = worksheet.selection.range[0];
-            const y = worksheet.selection.range[1];
+            const [x1, y1] = worksheet.selection.range;
+            // In the row source mode, another cell can show the merged range of the selected cell
+            const [x, y] = worksheet.rowSource?.shownCell(x1, y1) ?? [x1, y1];
             td = worksheet.records[y]?.[x] ? worksheet.records[y][x].element : null;
         }
 

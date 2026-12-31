@@ -401,6 +401,20 @@ describe('The row source mode', () => {
         expect(worksheet.rowWindow()![0]).to.equal(2);
     });
 
+    it('shows a new value of a merged range in the window when its frozen rows are hidden', () => {
+        const { worksheet } = build({}, { freezeRows: 2, mergeCells: { B2: [2, 20000] } });
+        worksheet.hideRow(1);
+        worksheet.scrollToRow(10000);
+        const from = worksheet.rowWindow()![0];
+        expect(from).to.be.above(2);
+        const first = worksheet.records[from][1].element;
+        expect(first.textContent).to.equal('b1');
+        worksheet.setValue('B2', 'new');
+        expect(first.textContent).to.equal('new');
+        worksheet.showRow(1);
+        expect(worksheet.getCell('B2').textContent).to.equal('new');
+    });
+
     it('replaces the merged ranges of the source with replaceMerges', () => {
         const { worksheet } = build({ runs: [{ first: 4, last: 4, hidden: true }] }, { mergeCells: { A2: [2, 2] } });
 
