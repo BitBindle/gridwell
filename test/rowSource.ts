@@ -441,6 +441,21 @@ describe('The row source mode', () => {
         }
     });
 
+    it('has no spacer between the frozen rows and the row after them when the browser rounds the scroll position', () => {
+        const { worksheet } = build({}, { freezeRows: 3, mergeCells: { B1: [1, 1000] } });
+        worksheet.resetRows();
+        // With a zoom, the browser can give another position than the one that was set
+        Object.defineProperty(worksheet.content, 'scrollTop', { get: () => 1, set() {} });
+        worksheet.resetRows();
+
+        const rows = Array.from(worksheet.tbody.rows).filter((row) => row.style.display !== 'none');
+        const [from, to] = worksheet.rowWindow()!;
+        expect(from).to.equal(3);
+        expect(rows[3].getAttribute('data-y')).to.equal('3');
+        // The merged range has all rows of the table, so no cell of the last row moves under another header
+        expect(worksheet.getCell('B1').rowSpan).to.equal(to + 1);
+    });
+
     it('replaces the merged ranges of the source with replaceMerges', () => {
         const { worksheet } = build({ runs: [{ first: 4, last: 4, hidden: true }] }, { mergeCells: { A2: [2, 2] } });
 
