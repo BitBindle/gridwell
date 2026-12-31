@@ -1338,7 +1338,8 @@ export class Selection {
     /**
      * A copy of the selected range, where a move of the keys starts. When the selection is one cell that does not show,
      * in a hidden row, in a hidden column or in a column of width 0, the active cell took the tab stop, and a move without Shift starts from
-     * the active cell. The selection keeps the cell that the application selected.
+     * the active cell. The selection keeps the cell that the application selected. When a merged range shows in a later row
+     * than its first row, a move without Shift starts in that row.
      */
     private moveStart(shiftKey?: boolean): Range {
         const worksheet = this.worksheet;
@@ -1355,11 +1356,25 @@ export class Selection {
                 !this.isVisibleCell(td)
             ) {
                 const x = parseInt(active.getAttribute('data-x')!);
-                const y = parseInt(active.getAttribute('data-y')!);
+                const y = this.shownRow(x, parseInt(active.getAttribute('data-y')!));
                 return [x, y, x, y];
             }
+            // The cells next to a merged range that shows in a later row are in that row
+            range[1] = this.shownRow(range[0], range[1]);
+            range[3] = range[1];
         }
         return range;
+    }
+
+    /**
+     * The row where cell (x, y) shows. The first cell of a merged range is in a later row of the range when row y is not in
+     * the table, for example with lazy loading, pagination or a filter. For all other cells, this is y.
+     */
+    private shownRow(x: number, y: number) {
+        const { records, rows, tbody } = this.worksheet;
+        const own = rows[y]?.element;
+        const row = records[y]?.[x]?.element.parentNode as HTMLElement | null | undefined;
+        return own && own.parentNode !== tbody && row?.parentNode === tbody ? parseInt(row.getAttribute('data-y')!) : y;
     }
 
     /**

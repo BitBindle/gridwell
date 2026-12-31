@@ -141,7 +141,7 @@ describe('A merged range whose first row is not in the table (issue #289)', () =
         expect(rowOf(worksheet.getCell('B7'))).to.equal(6);
         expect(misplaced(worksheet)).to.eql([]);
 
-        // The undo merges a range whose first row is not in the table
+        // The first rows of the new ranges are not in the table
         worksheet.setMerge('A10', 2, 100);
         expect(rowOf(worksheet.getCell('A10'))).to.be.above(9);
         expect(misplaced(worksheet)).to.eql([]);
@@ -181,4 +181,53 @@ describe('A merged range whose first row is not in the table (issue #289)', () =
         expect([rowOf(worksheet.getCell('B3')), worksheet.getCell('B3').rowSpan]).to.eql([2, 4]);
         expect(misplaced(worksheet)).to.eql([]);
     });
+
+    // Rows 1 to 50 are not in the table with lazy loading and pagination, and row 3 is not with the filter
+    const modes: [string, Partial<Jspreadsheet.WorksheetOptions>, (worksheet: Worksheet) => void][] = [
+        ['lazy loading', { lazyLoading: true, mergeCells: { B5: [2, 146] } }, (worksheet) => worksheet.view.loadDown()],
+        ['pagination', { pagination: 50, mergeCells: { B5: [2, 146] } }, (worksheet) => worksheet.page(1)],
+        [
+            'a filter',
+            { filters: true, mergeCells: { B3: [2, 6] } },
+            (worksheet) => {
+                worksheet.view.results = worksheet.rows.map((_, y) => y).filter((y) => y !== 2);
+                worksheet.view.updateResult();
+            },
+        ],
+    ];
+    for (const [mode, options, hideFirstRow] of modes) {
+        it(`moves with Tab and the arrow keys to the cells next to the range in the row where it shows, with ${mode}`, async () => {
+            const worksheet = build(options);
+            await new Promise((resolve) => setTimeout(resolve));
+            hideFirstRow(worksheet);
+            const cell = worksheet.getCell(Object.keys(options.mergeCells!)[0]);
+            const row = rowOf(cell);
+            const key = (name: string, keyCode: number) =>
+                document.dispatchEvent(new KeyboardEvent('keydown', { key: name, keyCode, which: keyCode, bubbles: true }));
+            const type = (text: string) => {
+                key(text[0], text.toUpperCase().charCodeAt(0));
+                (worksheet.editor.cell!.querySelector('input, textarea') as HTMLInputElement).value = text;
+            };
+            cell.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, buttons: 1 }));
+            cell.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+
+            type('one');
+            key('Tab', 9);
+            expect(worksheet.selection.range).to.eql([3, row, 3, row]);
+            expect(document.activeElement).to.equal(worksheet.records[row][3].element);
+            type('two');
+            key('Enter', 13);
+            expect([cell.textContent, worksheet.getValueFromCoords(3, row)]).to.eql(['one', 'two']);
+            expect(worksheet.editor.isOpen()).to.equal(false);
+
+            worksheet.updateSelectionFromCoords(3, row, 3, row);
+            key('ArrowLeft', 37);
+            expect(document.activeElement).to.equal(cell);
+            key('ArrowLeft', 37);
+            expect(document.activeElement).to.equal(worksheet.records[row][0].element);
+            key('ArrowRight', 39);
+            key('ArrowRight', 39);
+            expect(document.activeElement).to.equal(worksheet.records[row][3].element);
+        });
+    }
 });
