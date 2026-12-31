@@ -108,18 +108,6 @@ export class Selection {
         this.fill = [];
     }
 
-    /**
-     * Get the number of columns of the merged range that starts at x, y.
-     * The colspan attribute counts only the columns that are not hidden.
-     */
-    private getMergedColspan(element: HTMLElement, x: number, y: number) {
-        const worksheet = this.worksheet;
-
-        const merged = worksheet.options.mergeCells?.[getColumnNameFromId([x, y])];
-
-        return merged ? parseInt(merged[0]) : parseInt(element.getAttribute('colspan'));
-    }
-
     updateCorner() {
         const worksheet = this.worksheet;
 
@@ -401,8 +389,7 @@ export class Selection {
                 if (worksheet.records[j][i]?.element.getAttribute('data-merged')) {
                     const x = parseInt(worksheet.records[j][i].element.getAttribute('data-x'));
                     const y = parseInt(worksheet.records[j][i].element.getAttribute('data-y'));
-                    const colspan = this.getMergedColspan(worksheet.records[j][i].element, x, y);
-                    const rowspan = parseInt(worksheet.records[j][i].element.getAttribute('rowspan'));
+                    const [colspan, rowspan] = worksheet.merges.spanOf(x, y);
 
                     if (colspan > 1) {
                         if (x < px) {
@@ -413,7 +400,7 @@ export class Selection {
                         }
                     }
 
-                    if (rowspan) {
+                    if (rowspan > 1) {
                         if (y < py) {
                             py = y;
                         }

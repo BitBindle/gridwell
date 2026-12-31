@@ -999,3 +999,18 @@ A paste of the text that the worksheet copied gives each cell the style of its c
 style, for example after `resetStyle`, now removes the style of the cell that it is pasted on, as a cell with a style
 already replaced it. Before, the cell kept its style, and the cells after it in the paste got no style. No option keeps
 this, because the styles of the other cells were lost.
+
+## A merged range shows in its first row that is in the table
+
+With lazy loading, pagination or a filter, the first row of a merged range can be outside the table while other rows of
+the range are in it. The first cell of the range is then in the first row of the range that is in the table, and its
+`rowspan` attribute counts only the rows of the range that are in the table. Before, the first cell stayed in its own
+row, so the rows in the table had too few cells and their later cells showed under other headers.
+
+- Read the size of a range with `getMerge`, not from the `rowspan` attribute.
+- `getCell` and `records` give the first cell of the range as before. Its `data-x` and `data-y` keep the coordinates of
+  the range, but its parent can be another row. Read the row of a cell from `data-y` of the cell.
+- When a scroll, a page or a filter puts the first cell into another row, an editor that is open in it closes, as an
+  editor closes when its row leaves the table.
+
+No option keeps the old behavior, because it showed values under the headers of other columns.

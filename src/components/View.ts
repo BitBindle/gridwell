@@ -845,6 +845,8 @@ export class View {
             }
         }
 
+        worksheet.merges.place();
+
         this.attached(before);
     }
 
@@ -877,6 +879,7 @@ export class View {
                 tbody.insertBefore(row, next);
             }
         }
+        this.worksheet.merges.place();
         // An editor that was open in a row outside the body, for example after a move, detaches too
         this.worksheet.editor.settle();
     }
@@ -1166,6 +1169,7 @@ export class View {
                         }
                     }
                 }
+                worksheet.merges.place();
                 this.keepAnchor(anchor);
             }
         }
@@ -1213,6 +1217,7 @@ export class View {
                     }
                     item = item + 1;
                 }
+                worksheet.merges.place();
                 this.keepAnchor(anchor);
             }
         }

@@ -15,6 +15,15 @@ import { showAlert } from '../utils/dialogs.js';
 export class Merges {
     readonly worksheet: Worksheet;
 
+    /**
+     * The first cells that are in another row, because the first row of their range is not in the table: the covered cell
+     * whose place each one took, and the number of rows from the first row of the range to that row. See place.
+     */
+    private readonly displaced = new WeakMap<HTMLTableCellElement, { covered: HTMLTableCellElement; offset: number }>();
+
+    /** True when the last call of place found rows that were not in the table. */
+    private partial = false;
+
     constructor(worksheet: Worksheet) {
         this.worksheet = worksheet;
     }
@@ -175,6 +184,108 @@ export class Merges {
     }
 
     /**
+     * The colspan and the rowspan of the merged range whose first cell is at (x, y). The attributes of the cell count
+     * only the columns that are not hidden and the rows that are in the table.
+     */
+    spanOf(x: number, y: number): [number, number] {
+        const merge = this.worksheet.options.mergeCells?.[getColumnNameFromId([x, y])];
+        return merge ? [Number(merge[0]) || 1, Number(merge[1]) || 1] : [1, 1];
+    }
+
+    /**
+     * Put the first cell of each merged range in the first row of the range that is in the table, with the rowspan of the
+     * rows of the range from there. With lazy loading, pagination or a filter, the first row of a range can be outside the
+     * table while other rows of the range are in it. The other cells of the range are hidden, so without this, the later
+     * cells of these rows would move under other headers. The first cell changes places with the hidden cell of that row,
+     * so each row keeps all its cells. Call it after the rows in the table change, before updateTabStop, because a cell
+     * that moves loses the focus.
+     * @param added - The first cells of new ranges, when the rows in the table did not change. Without it, all ranges.
+     */
+    place(added?: string[]) {
+        const worksheet = this.worksheet;
+        const merges = worksheet.options.mergeCells;
+        // The row source mode merges the part of a range in its window
+        if (worksheet.rowSource || !merges) {
+            return;
+        }
+        // With all rows in the table, each range is in its place, unless the last call left it in another place
+        const partial = worksheet.tbody.children.length < worksheet.rows.length;
+        if (!partial && !this.partial) {
+            return;
+        }
+        this.partial = partial;
+        const names = (added || Object.keys(merges)).filter((name) => merges[name][1] > 1);
+        if (!names.length) {
+            return;
+        }
+        // The rows in the table are in the order of their numbers
+        const attached = Array.from(worksheet.tbody.children, (row) => parseInt(row.getAttribute('data-y')!));
+        // The number of attached rows before row y
+        function before(y: number) {
+            let low = 0;
+            let high = attached.length;
+            while (low < high) {
+                const middle = (low + high) >> 1;
+                if (attached[middle] < y) {
+                    low = middle + 1;
+                } else {
+                    high = middle;
+                }
+            }
+            return low;
+        }
+
+        for (const name of names) {
+            // An editor that closes for a move can change the ranges
+            const merge = worksheet.options.mergeCells![name] as MergeInfo | undefined;
+            const [x, y1] = getIdFromColumnName(name);
+            const cell = worksheet.records[y1]?.[x]?.element;
+            if (!merge?.[2] || !cell) {
+                continue;
+            }
+            const first = before(y1);
+            const end = before(y1 + merge[1]);
+            const offset = first < end ? attached[first] - y1 : 0;
+            if (offset !== (this.displaced.get(cell)?.offset ?? 0)) {
+                // The editor would lose the focus with its cell, so it closes as when its row leaves the table
+                if (worksheet.editor.isOpen() && worksheet.editor.cell === cell) {
+                    worksheet.editor.detach();
+                }
+                this.toFirstRow(cell);
+                if (offset > 0) {
+                    this.toRow(cell, merge, offset);
+                }
+            }
+            cell.setAttribute('rowspan', first < end ? end - first : merge[1]);
+        }
+    }
+
+    /** Put the first cell of a range in the place of the cell that it covers, offset rows below the first row of the range. */
+    private toRow(cell: HTMLTableCellElement, merge: MergeInfo, offset: number) {
+        // The list of the covered cells leaves out the first cell
+        const covered = merge[2]![offset * merge[0] - 1];
+        this.swap(cell, covered);
+        this.displaced.set(cell, { covered, offset });
+    }
+
+    /** Put the first cell of a range back in the first row of the range. */
+    private toFirstRow(cell: HTMLTableCellElement) {
+        const place = this.displaced.get(cell);
+        if (place) {
+            this.swap(cell, place.covered);
+            this.displaced.delete(cell);
+        }
+    }
+
+    /** Two cells of different rows change places. */
+    private swap(a: HTMLTableCellElement, b: HTMLTableCellElement) {
+        const row = a.parentNode!;
+        const next = a.nextSibling;
+        b.replaceWith(a);
+        row.insertBefore(b, next);
+    }
+
+    /**
      * Get a merged range, or all of them.
      * @param cellName - The first cell of the range. Without it, the ranges by first cell.
      */
@@ -257,6 +368,7 @@ export class Merges {
 
             // The build of a worksheet with many merged ranges would select each range and dispatch onselection for it
             if (!keepSelection) {
+                this.place([cellName]);
                 worksheet.selection.update(worksheet.records[cell[1]][cell[0]].element);
             }
 
@@ -570,6 +682,7 @@ export class Merges {
         for (const [cellName, [colspan, rowspan]] of Object.entries(removed)) {
             this.merge(cellName, colspan, rowspan, true);
         }
+        this.place(Object.keys(removed));
         this.settleSelection(removed, {});
     }
 
@@ -583,6 +696,7 @@ export class Merges {
         const worksheet = this.worksheet;
 
         const cell = getIdFromColumnName(cellName);
+        this.toFirstRow(worksheet.records[cell[1]][cell[0]].element);
         worksheet.records[cell[1]][cell[0]].element.removeAttribute('colspan');
         worksheet.records[cell[1]][cell[0]].element.removeAttribute('rowspan');
         worksheet.records[cell[1]][cell[0]].element.removeAttribute('data-merged');
@@ -722,6 +836,7 @@ export class Merges {
             this.merge(cellName, colspan, rowspan);
             added[cellName] = [colspan, rowspan];
         }
+        this.place(Object.keys(added));
 
         // The selection starts in its first selected cell, also when the user selected from the bottom right
         const range = worksheet.selection.range;
