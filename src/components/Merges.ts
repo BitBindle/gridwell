@@ -16,12 +16,12 @@ export class Merges {
     readonly worksheet: Worksheet;
 
     /**
-     * The first cells that are in another row, because the first row of their range is not in the table: the covered cell
+     * The first cells that are in another row, because the first row of their range is hidden or not in the table: the covered cell
      * whose place each one took, and the number of rows from the first row of the range to that row. See place.
      */
     private readonly displaced = new WeakMap<HTMLTableCellElement, { covered: HTMLTableCellElement; offset: number }>();
 
-    /** True when the last call of place found rows that were not in the table. */
+    /** True when the last call of place found rows that were hidden or not in the table. */
     private partial = false;
 
     constructor(worksheet: Worksheet) {

@@ -1372,7 +1372,12 @@ export class RowSource {
     setLayout(rows: number[], values: { height?: number | null; hidden?: boolean }) {
         const worksheet = this.worksheet;
         // A merged range of the table starts at its first row that shows, and spans the rows that show
-        const parts = 'hidden' in values && this.mergeList.length > 0;
+        const parts =
+            'hidden' in values &&
+            rows.some((value) => {
+                const y = Math.floor(value);
+                return this.mergesIn(y, y).length > 0;
+            });
         if (parts) {
             this.clearMerges();
         }

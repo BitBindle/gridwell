@@ -1073,7 +1073,8 @@ No option keeps the old behavior, because it showed values under the headers of 
 When `showRow` shows a row inside the selected range, its cells and its row number now get the classes of the selection
 and `aria-selected`, and `selection.highlighted` holds its cells. Before, the row looked as if it was not selected. The
 selected range stays, and no selection event occurs. When the selected cell is in the row, it is the tab stop of the grid
-again, and gets the focus when the focus is in the grid.
+again, and gets the focus when the focus is in the grid. `hideRow` and `showRow` move the top and the bottom border of the
+selection and the fill handle at the end of the current task.
 
 ## Delete clears a merged range once
 

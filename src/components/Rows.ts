@@ -1087,7 +1087,7 @@ export class Rows {
 
         if (worksheet.rowSource) {
             worksheet.rowSource.setLayout(rowNumber, { hidden: true });
-            worksheet.selection.scheduleCorner();
+            worksheet.selection.scheduleBorders();
             worksheet.selection.updateTabStop();
             worksheet.editor.settle();
             return;
@@ -1107,7 +1107,7 @@ export class Rows {
         }
 
         // The end of the selection moves with a row above it, and can be in a hidden row
-        worksheet.selection.scheduleCorner();
+        worksheet.selection.scheduleBorders();
 
         // The tab stop of the grid can be in a hidden row, and the editor of a hidden row detaches
         worksheet.selection.updateTabStop();

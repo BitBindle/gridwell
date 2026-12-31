@@ -1155,7 +1155,7 @@ describe('showRow inside the selected range (issue #295)', () => {
             expect(events).to.eql([[0, 1, 1, 3]]);
         });
 
-        it(`moves the border of the selection to a row that shows again at its edge, ${mode}`, () => {
+        it(`moves the border of the selection to a row that shows again at its edge, ${mode}`, async () => {
             const { worksheet } = create();
             worksheet.hideRow([1, 3]);
             worksheet.updateSelectionFromCoords(0, 1, 1, 3);
@@ -1165,12 +1165,22 @@ describe('showRow inside the selected range (issue #295)', () => {
             ]);
 
             worksheet.showRow([1, 3]);
+            await Promise.resolve();
 
             expect([classOf('highlight-top'), classOf('highlight-bottom')]).to.eql([
                 ['a2', 'b2'],
                 ['a4', 'b4'],
             ]);
             expect(worksheet.getSelection()).to.eql([0, 1, 1, 3]);
+
+            // hideRow moves the borders too
+            worksheet.hideRow([1, 3]);
+            await Promise.resolve();
+            const shown = (name: string) => classOf(name).filter((text) => text!.endsWith('3'));
+            expect([shown('highlight-top'), shown('highlight-bottom')]).to.eql([
+                ['a3', 'b3'],
+                ['a3', 'b3'],
+            ]);
         });
 
         it(`gives the tab stop back to the selected cell when its row shows again, ${mode}`, () => {
@@ -1186,7 +1196,7 @@ describe('showRow inside the selected range (issue #295)', () => {
         });
     }
 
-    it('draws only the rows that show again, and gives the same selection as a new selection of the range', () => {
+    it('draws only the rows that show again, and gives the same selection as a new selection of the range', async () => {
         const data = Array.from({ length: 12 }, (_, y) => ['a', 'b', 'c', 'd'].map((letter) => `${letter}${y + 1}`));
         const state = (worksheet: Worksheet) => ({
             bounds: worksheet.selection.bounds,
@@ -1212,6 +1222,7 @@ describe('showRow inside the selected range (issue #295)', () => {
             for (const y of show) {
                 worksheet.showRow(y);
             }
+            await Promise.resolve();
             const drawn = state(worksheet);
             worksheet.updateSelectionFromCoords(0, 2, 2, 8);
             expect(drawn).to.eql(state(worksheet));
@@ -1253,5 +1264,45 @@ describe('showRow inside the selected range (issue #295)', () => {
         expect(read).to.eql([]);
         await Promise.resolve();
         expect(new Set(read)).to.eql(new Set(['1,6']));
+    });
+
+    it('reads no layout in a loop of showRow with merged ranges, inside and outside the selection', async () => {
+        const mergeCells: Record<string, [number, number]> = { A1: [1, 4], B3: [2, 4] };
+        const [worksheet] = jspreadsheet(root, { worksheets: [{ minDimensions: [4, 10], mergeCells }] });
+        worksheet.updateSelectionFromCoords(1, 3, 2, 8);
+        let reads = 0;
+        worksheet.content.getBoundingClientRect = () => {
+            reads++;
+            return new DOMRect(0, 0, 100, 100);
+        };
+
+        for (const action of ['hideRow', 'showRow'] as const) {
+            for (let y = 0; y < 8; y++) {
+                worksheet[action](y);
+            }
+            expect(reads).to.equal(0);
+            await Promise.resolve();
+            expect(reads).to.be.above(0);
+            reads = 0;
+        }
+        const highlighted = worksheet.records.flat().filter((record) => record.element.classList.contains('highlight'));
+        worksheet.updateSelectionFromCoords(1, 3, 2, 8);
+        expect(highlighted).to.eql(worksheet.records.flat().filter((record) => record.element.classList.contains('highlight')));
+    });
+
+    it('keeps the corner at the last cell that shows after a scroll', async () => {
+        const [worksheet] = jspreadsheet(root, { worksheets: [{ minDimensions: [3, 8], tableOverflow: true }] });
+        await new Promise((resolve) => setTimeout(resolve));
+        worksheet.content.getBoundingClientRect = () => new DOMRect(0, 0, 400, 200);
+        for (const [y, record] of worksheet.records.entries()) {
+            // A hidden cell has no place on the screen
+            record[1].element.getBoundingClientRect = () =>
+                worksheet.rows[y].element.style.display === 'none' ? new DOMRect(0, 0, 0, 0) : new DOMRect(150, 25 + y * 20, 100, 20);
+        }
+        worksheet.updateSelectionFromCoords(0, 2, 1, 6);
+        worksheet.hideRow(6);
+        await Promise.resolve();
+        worksheet.content.dispatchEvent(new window.Event('scroll'));
+        expect(worksheet.corner.style.display).to.equal('');
     });
 });
