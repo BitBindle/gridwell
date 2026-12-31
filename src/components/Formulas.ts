@@ -1042,6 +1042,7 @@ export class Formulas {
                 worksheet.table.appendChild(worksheet.tfoot);
             }
 
+            let created = false;
             for (let j = 0; j < worksheet.options.footers.length; j++) {
                 let tr;
 
@@ -1065,6 +1066,7 @@ export class Formulas {
                     } else {
                         td = document.createElement('td');
                         tr.appendChild(td);
+                        created = true;
 
                         // Text align
                         const colAlign = worksheet.options.columns[i].align || worksheet.options.defaultColAlign || 'center';
@@ -1083,6 +1085,11 @@ export class Formulas {
                 while (worksheet.tfoot.children[j].children.length > worksheet.headers.length + 1) {
                     worksheet.tfoot.children[j].lastElementChild!.remove();
                 }
+            }
+
+            // The new cells of the frozen columns get their place
+            if (created) {
+                worksheet.columns.updateFrozenColumns();
             }
 
             // Update the size of the grid

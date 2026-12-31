@@ -1,6 +1,6 @@
 import { expect } from 'chai';
 
-import jspreadsheet, { type Worksheet } from './support/jspreadsheet';
+import jspreadsheet, { type Jspreadsheet, type Worksheet } from './support/jspreadsheet';
 
 function rect(left: number, top: number, width: number, height: number) {
     // The rectangle has no toJSON, which the code does not call
@@ -403,5 +403,313 @@ describe('Freeze columns with a large number', () => {
         });
 
         expect(worksheet.columns.getFreezeWidth()).to.equal(400);
+    });
+});
+
+describe('The cells around the rows of the frozen columns (issue #294)', () => {
+    type Options = Partial<Jspreadsheet.WorksheetOptions>;
+
+    /** Ten columns, 100 pixels wide, with the first two frozen. */
+    function create(options: Options, scrollLeft = 0) {
+        const data = Array.from({ length: 5 }, (_, y) => Array.from({ length: 10 }, (_, x) => `${x}:${y}`));
+        const worksheet = jspreadsheet(root, { worksheets: [{ data, tableOverflow: true, freezeColumns: 2, ...options }] })[0];
+        scroll(worksheet, scrollLeft);
+        return worksheet;
+    }
+    function scroll(worksheet: Worksheet, scrollLeft: number) {
+        Object.defineProperty(worksheet.content, 'scrollLeft', { value: scrollLeft, writable: true, configurable: true });
+        worksheet.content.dispatchEvent(new window.Event('scroll'));
+    }
+    const lefts = (row: Element) => Array.from(row.children, (cell) => (cell as HTMLElement).style.left).slice(1, 4);
+    const nested = (worksheet: Worksheet) => Array.from(worksheet.thead.children[0].children).slice(1) as HTMLTableCellElement[];
+
+    it('places the filters and the footers as the headers', () => {
+        const worksheet = create({ filters: true, footers: [['a', 'b', 'c'], ['d']] }, 250);
+        const rows = [worksheet.headerContainer, worksheet.filter!, ...worksheet.tfoot!.children];
+        for (const row of rows) {
+            expect(lefts(row)).to.eql(['50px', '150px', '']);
+            expect(Array.from(row.children, (cell) => cell.classList.contains('jss_freezed')).slice(1, 4)).to.eql([true, true, false]);
+            expect(row.children[2].classList.contains('jss_freezed_last')).to.equal(true);
+        }
+
+        worksheet.setFreeze(undefined, 1);
+        for (const row of rows) {
+            expect(lefts(row)).to.eql(['50px', '', '']);
+            expect(row.children[2].classList.contains('jss_freezed_last')).to.equal(false);
+        }
+
+        scroll(worksheet, 0);
+        for (const row of rows) {
+            expect(lefts(row)).to.eql(['', '', '']);
+        }
+    });
+
+    it('places the footers that setFooter adds after a scroll', () => {
+        const worksheet = create({}, 250);
+
+        worksheet.formulas.setFooter([['a', 'b', 'c']]);
+
+        expect(lefts(worksheet.tfoot!.children[0])).to.eql(['50px', '150px', '']);
+    });
+
+    it('shows a nested header over its frozen columns and over its other columns that did not scroll away', () => {
+        const worksheet = create({
+            nestedHeaders: [
+                [
+                    { title: 'One', colspan: 1 },
+                    { title: 'Four', colspan: 4 },
+                    { title: 'Rest', colspan: 5 },
+                ],
+            ],
+        });
+        const styles = () => nested(worksheet).map(({ style }) => [style.left, style.clipPath, style.paddingLeft]);
+
+        // The left border of the table, 1 pixel, scrolls away too. "Four" starts at 150 pixels, and 120 pixels of its
+        // three columns that are not frozen are under the frozen columns.
+        scroll(worksheet, 121);
+        expect(styles()).to.eql([
+            ['50px', '', ''],
+            ['30px', 'inset(0px 0px 0px 120px)', '122px'],
+            ['', '', ''],
+        ]);
+
+        // All of its columns that are not frozen scrolled away
+        scroll(worksheet, 451);
+        expect(styles()[1]).to.eql(['-150px', 'inset(0px 0px 0px 300px)', '302px']);
+
+        scroll(worksheet, 0);
+        expect(styles()).to.eql([
+            ['', '', ''],
+            ['', '', ''],
+            ['', '', ''],
+        ]);
+    });
+
+    it('gives a nested header the span of its columns that are not hidden', () => {
+        const worksheet = create({
+            freezeColumns: 0,
+            columns: [{}, { type: 'hidden' }],
+            nestedHeaders: [
+                [
+                    { title: 'First', colspan: 2 },
+                    { title: 'Rest', colspan: 7 },
+                ],
+            ],
+        });
+        const spans = () => nested(worksheet).map((cell) => (cell.style.display === 'none' ? 0 : cell.colSpan));
+        expect(spans()).to.eql([2, 7]);
+
+        // "First" is over the columns A and C, because column B has the type hidden
+        worksheet.hideColumn(2);
+        expect(spans()).to.eql([1, 7]);
+        worksheet.hideColumn(0);
+        expect(spans()).to.eql([0, 7]);
+        worksheet.hideColumn(5);
+        expect(spans()).to.eql([0, 6]);
+
+        worksheet.insertColumn(1);
+        expect(spans()).to.eql([0, 7]);
+        worksheet.undo();
+        expect(spans()).to.eql([0, 6]);
+
+        worksheet.showColumn([0, 2, 5]);
+        expect(spans()).to.eql([2, 7]);
+    });
+
+    it('places the frozen columns after a hidden column, and again after setWidth', async () => {
+        const worksheet = create({}, 250);
+
+        worksheet.setWidth(0, 60);
+        await Promise.resolve();
+        expect(lefts(worksheet.headerContainer)).to.eql(['50px', '110px', '']);
+
+        worksheet.hideColumn(0);
+        expect(worksheet.headers[1].style.left).to.equal('50px');
+        expect(worksheet.columns.getFreezeWidth()).to.equal(100);
+
+        worksheet.showColumn(0);
+        expect(worksheet.headers[1].style.left).to.equal('110px');
+    });
+
+    it('places a merged range over the frozen columns and the frozen rows at its first column', () => {
+        const worksheet = create({ freezeRows: 2, mergeCells: { A1: [2, 1], A2: [1, 3] } }, 250);
+
+        expect(worksheet.getCell('A1').style.left).to.equal('50px');
+        // The range starts in a frozen row, so it has the place of its header
+        expect(worksheet.getCell('A2').style.left).to.equal('50px');
+        expect(worksheet.getCell('B3').style.left).to.equal('249px');
+    });
+
+    for (const source of [false, true]) {
+        it(`places the cells of a range that splits after a scroll, ${source ? 'with' : 'without'} a row source`, async () => {
+            const row = (y: number) => Array.from({ length: 10 }, (_, x) => `${x}:${y}`);
+            const options: Options = source ? { data: undefined, minDimensions: [10, 1], rowSource: { count: 5, row } } : {};
+            const worksheet = create({ mergeCells: { A2: [2, 2] }, ...options }, 250);
+
+            worksheet.removeMerge('A2');
+            await Promise.resolve();
+
+            for (const name of ['A2', 'B2', 'A3', 'B3']) {
+                expect([worksheet.getCell(name).style.left, worksheet.getCell(name).classList.contains('jss_freezed')]).to.eql(['249px', true]);
+            }
+        });
+    }
+
+    it('places the cells of the rows that an insert or an undo adds after a scroll', async () => {
+        const worksheet = create({}, 250);
+        const placed = (y: number) => worksheet.records[y].slice(0, 3).map(({ element }) => [element.style.left, element.classList.contains('jss_freezed')]);
+        const expected = [
+            ['249px', true],
+            ['249px', true],
+            ['', false],
+        ];
+
+        worksheet.insertRow(1, 1);
+        await Promise.resolve();
+        expect(placed(2)).to.eql(expected);
+
+        worksheet.deleteRow(3, 1);
+        scroll(worksheet, 0);
+        scroll(worksheet, 250);
+        worksheet.undo();
+        await Promise.resolve();
+        expect(placed(3)).to.eql(expected);
+    });
+
+    it('places the frozen columns once for a loop of setWidth, and for a loop of hideColumn over other columns', async () => {
+        const nestedHeaders = [
+            [
+                { title: 'N', colspan: 4 },
+                { title: 'M', colspan: 6 },
+            ],
+        ];
+        const worksheet = create({ nestedHeaders }, 250);
+        let reads = 0;
+        Object.defineProperty(worksheet.content, 'scrollLeft', {
+            get() {
+                reads++;
+                return 250;
+            },
+            configurable: true,
+        });
+        const countReads = async (action: () => void) => {
+            reads = 0;
+            action();
+            const during = reads;
+            await Promise.resolve();
+            return [during, reads];
+        };
+        const before = nested(worksheet)[0].style.clipPath;
+
+        // The placement of the new worksheet comes first
+        await Promise.resolve();
+        // A loop reads as often as one call, and only after the loop
+        const one = await countReads(() => worksheet.setWidth(9, 60));
+        expect(one[0]).to.equal(0);
+        expect(await countReads(() => [2, 3, 4].forEach((x) => worksheet.setWidth(x, 60)))).to.eql(one);
+        // The columns C and D are narrower, so less of the nested header is under the frozen columns
+        expect([before, nested(worksheet)[0].style.clipPath]).to.eql(['inset(0px 0px 0px 200px)', 'inset(0px 0px 0px 120px)']);
+
+        const hidden = await countReads(() => worksheet.hideColumn(8));
+        expect(await countReads(() => [5, 6].forEach((x) => worksheet.hideColumn(x)))).to.eql(hidden);
+
+        const frozen = await countReads(() => worksheet.setWidth(0, 70));
+        expect(await countReads(() => [0, 1].forEach((x) => worksheet.setWidth(x, 80)))).to.eql(frozen);
+        expect(lefts(worksheet.headerContainer)).to.eql(['50px', '130px', '']);
+    });
+
+    it('draws the line of the frozen pane on the last nested header that shows', () => {
+        const nestedHeaders = [
+            [
+                { title: 'N', colspan: 1 },
+                { title: 'M', colspan: 1 },
+                { title: 'O', colspan: 8 },
+            ],
+        ];
+        const worksheet = create({ nestedHeaders }, 250);
+        const lines = () => nested(worksheet).map((cell) => cell.classList.contains('jss_freezed_last'));
+
+        expect(lines()).to.eql([false, true, false]);
+        worksheet.hideColumn(1);
+        expect(lines()).to.eql([true, false, false]);
+        worksheet.showColumn(1);
+        expect(lines()).to.eql([false, true, false]);
+    });
+
+    it('removes the place of a frozen column from a row that an undo gives back when the column is not frozen now', async () => {
+        const worksheet = create({}, 250);
+        worksheet.deleteRow(3, 1);
+        worksheet.setFreeze(0, 1);
+        worksheet.undo();
+        await Promise.resolve();
+        const cells = worksheet.records[3].slice(0, 2).map(({ element }) => [element.style.left, element.classList.contains('jss_freezed')]);
+        expect(cells).to.eql([
+            ['249px', true],
+            ['', false],
+        ]);
+    });
+
+    it('keeps the frozen columns in their place after a change in a hidden worksheet', async () => {
+        const worksheet = create({ filters: true, mergeCells: { A4: [2, 2] } }, 250);
+        const { content } = worksheet;
+        const places = () => [
+            ...lefts(worksheet.headerContainer),
+            ...lefts(worksheet.filter!),
+            ...worksheet.records.flatMap((row) => row.slice(0, 3).map(({ element }) => element.style.left)),
+        ];
+        const before = places();
+        expect(before.slice(0, 3)).to.eql(['50px', '150px', '']);
+
+        // A hidden element has the scroll position 0, and gets its position back when it shows
+        content.checkVisibility = () => false;
+        Object.defineProperty(content, 'scrollLeft', { get: () => 0, configurable: true });
+        const actions = [
+            () => worksheet.deleteRow(0, 1),
+            () => worksheet.insertRow(1, 1),
+            () => worksheet.moveRow(0, 1),
+            () => worksheet.setWidth(5, 90),
+            () => worksheet.hideColumn(5),
+        ];
+        for (const action of actions) {
+            action();
+            await Promise.resolve();
+        }
+        expect(places()).to.eql(before);
+        worksheet.removeMerge('A4');
+        await Promise.resolve();
+        for (const row of worksheet.records) {
+            expect(row.slice(0, 3).map(({ element }) => element.style.left)).to.eql(['249px', '249px', '']);
+        }
+    });
+
+    it('places the frozen columns at a scroll to the start after setFreeze in a hidden worksheet', () => {
+        const worksheet = create({}, 250);
+        const { content } = worksheet;
+        const cells = () => worksheet.records[0].slice(0, 3).map(({ element }) => element.style.left);
+        content.checkVisibility = () => false;
+        Object.defineProperty(content, 'scrollLeft', { value: 0, configurable: true });
+        worksheet.setFreeze(undefined, 1);
+        expect(cells()).to.eql(['249px', '', '']);
+
+        // The worksheet shows, and its first scroll goes to the start
+        content.checkVisibility = () => true;
+        content.dispatchEvent(new window.Event('scroll'));
+        expect(cells()).to.eql(['', '', '']);
+    });
+
+    it('gives the cells of a removed merged range the place of the frozen columns after setFreeze', async () => {
+        const worksheet = create({ mergeCells: { B2: [1, 2], A4: [2, 1] } }, 250);
+        const cells = (y: number) =>
+            worksheet.records[y]
+                .slice(0, 3)
+                .map(({ element }) => [element.style.left, ...['jss_freezed', 'jss_freezed_last'].map((name) => element.classList.contains(name))]);
+        worksheet.setFreeze(undefined, 1);
+        worksheet.removeMerge('B2');
+        await Promise.resolve();
+        expect(cells(2)).to.eql(cells(0));
+        worksheet.setFreeze(undefined, 2);
+        worksheet.replaceMerges({});
+        await Promise.resolve();
+        expect(cells(3)).to.eql(cells(0));
     });
 });

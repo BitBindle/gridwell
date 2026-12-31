@@ -1236,11 +1236,17 @@
 
 .jss_worksheet thead .jss_freezed,
 .jss_worksheet tfoot .jss_freezed {
+    position: sticky;
     left: 0px;
     z-index: 3 !important;
     box-shadow: 2px 0px 2px 0.2px #ccc !important;
     -webkit-box-shadow: 2px 0px 2px 0.2px #ccc !important;
     -moz-box-shadow: 2px 0px 2px 0.2px #ccc !important;
+}
+
+/* The footers scroll under the header */
+.jss_worksheet tfoot .jss_freezed {
+    z-index: 1 !important;
 }
 
 .jss_worksheet tbody .jss_freezed {
@@ -1313,7 +1319,8 @@
 
 /* The line of the frozen pane, also without a scroll. The cell of the last frozen column then is not frozen, so it gets
    a position for its line. A cell of a frozen row is sticky and keeps that. */
-.jss_worksheet > tbody > tr:not(.jss_frozen_row) > td.jss_freezed_last:not(.jss_freezed) {
+.jss_worksheet > tbody > tr:not(.jss_frozen_row) > td.jss_freezed_last:not(.jss_freezed),
+.jss_worksheet > tfoot > tr > td.jss_freezed_last:not(.jss_freezed) {
     position: relative;
 }
 

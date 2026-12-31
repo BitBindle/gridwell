@@ -1307,6 +1307,12 @@ export class RowSource {
      */
     reset(options?: { count?: number; runs?: jspreadsheet.RowRun[]; merges?: Record<string, [number, number]> }) {
         const worksheet = this.worksheet;
+        // setFreeze changed the number of frozen rows, and the table has the old ones. The scroll position stays, so the view
+        // starts higher or lower by the difference.
+        if (this.wantedTop !== null) {
+            const old = Array.from(worksheet.tbody.children).indexOf(this.top);
+            this.wantedTop += this.layout.offsetOf(this.frozenCount()) - this.layout.offsetOf(old);
+        }
         const view = this.viewRow();
         this.clearMerges();
         // The application takes the edit before the focus goes to the table, so the blur of the editor does not save it
@@ -1316,9 +1322,12 @@ export class RowSource {
         if (document.activeElement && worksheet.tbody.contains(document.activeElement)) {
             this.focusTable();
         }
-        for (const y of this.attachedRows()) {
-            this.keepFocus(worksheet.rows[y].element);
-            this.detachRow(y);
+        // The table can have more frozen rows than freezeRows now, so the rows come from the table
+        for (const row of Array.from(worksheet.tbody.children) as HTMLElement[]) {
+            if (row !== this.top && row !== this.bottom) {
+                this.keepFocus(row);
+                this.detachRow(parseInt(row.getAttribute('data-y')!));
+            }
         }
         worksheet.selection.forgetRemoved();
         const count = Math.max(1, Math.floor(options?.count ?? this.count) || 1);
@@ -1420,6 +1429,8 @@ export class RowSource {
         }
         if (parts) {
             this.applyMerges();
+            // Another cell can show a range in a frozen column
+            worksheet.columns.updateFrozenColumns();
         }
         // The view starts after the frozen rows, so its place moves when they get another height
         if (this.wantedTop !== null) {
@@ -1475,7 +1486,8 @@ export class RowSource {
      * @returns The first cells of the ranges that are left out.
      */
     replaceMerges(merges: Record<string, [number, number]>) {
-        const checked = checkMerges(merges, this.worksheet.headers.length, this.count, this.merges);
+        const worksheet = this.worksheet;
+        const checked = checkMerges(merges, worksheet.headers.length, this.count, this.merges);
         // The new ranges come first: a first cell in a column with the type hidden that clearMerges renders again reads
         // its range from them (Cells.getColumnIndex)
         this.merges = checked.merges;
@@ -1486,6 +1498,8 @@ export class RowSource {
             this.moveWindow(this.from, this.to);
         } else {
             this.applyMerges();
+            // The cells that a range covered have the place of their frozen columns again
+            worksheet.columns.updateFrozenColumns();
         }
         return checked.refused;
     }
