@@ -810,8 +810,8 @@ export class RowSource {
                 this.detachRow(y);
             }
         }
-        if (removed.size && worksheet.selection.highlighted.length) {
-            worksheet.selection.highlighted = worksheet.selection.highlighted.filter((record) => record.element.isConnected);
+        if (removed.size) {
+            worksheet.selection.forgetRemoved();
         }
         this.dropChain(removed);
         const added = this.missingRows(from, to);
@@ -996,8 +996,8 @@ export class RowSource {
      */
     selectRow(y: number, columns?: number[]) {
         const worksheet = this.worksheet;
-        const range = worksheet.selection.range;
-        const bounds = worksheet.selection.bounds;
+        const selection = worksheet.selection;
+        const { range, bounds } = selection;
         if (!range || !bounds) {
             return;
         }
@@ -1015,23 +1015,23 @@ export class RowSource {
             }
             record.element.classList.add('highlight');
             record.element.setAttribute('aria-selected', 'true');
-            worksheet.selection.highlighted.push(record);
+            selection.highlighted.push(record);
             if (y === topRow) {
-                record.element.classList.add('highlight-top');
+                selection.mark(record.element, 'highlight-top');
             }
             if (y === bottomRow) {
-                record.element.classList.add('highlight-bottom');
+                selection.mark(record.element, 'highlight-bottom');
             }
         }
         if (!hidden) {
-            records[left]?.element.classList.add('highlight-left');
-            records[right]?.element.classList.add('highlight-right');
-            worksheet.rows[y].element.classList.add('selected');
+            selection.mark(records[left]?.element, 'highlight-left');
+            selection.mark(records[right]?.element, 'highlight-right');
+            selection.mark(worksheet.rows[y].element, 'selected');
         }
         if (y === range[1] && records[range[0]]) {
             const td = records[range[0]].element;
-            td.classList.add('highlight-selected');
-            worksheet.selection.setActiveCell(td);
+            selection.mark(td, 'highlight-selected');
+            selection.setActiveCell(td);
         }
     }
 
@@ -1135,7 +1135,7 @@ export class RowSource {
             this.attachRow(y);
             old.replaceWith(worksheet.rows[y].element);
         }
-        worksheet.selection.highlighted = worksheet.selection.highlighted.filter((record) => record.element.isConnected);
+        worksheet.selection.forgetRemoved();
         this.applyMerges();
         this.decorate(ranges(rows));
         if (this.changed) {
@@ -1195,7 +1195,7 @@ export class RowSource {
             this.keepFocus(worksheet.rows[y].element);
             this.detachRow(y);
         }
-        worksheet.selection.highlighted = [];
+        worksheet.selection.forgetRemoved();
         const count = Math.max(1, Math.floor(options?.count ?? this.count) || 1);
         this.count = count;
         this.layout = new RowLayout(count, this.layout.givenHeight, options?.runs ?? this.layout.runs, this.layout.minHeight);

@@ -1065,3 +1065,61 @@ describe('Keys after the selection of a cell that does not show (#240)', () => {
         expect(range(worksheet)).to.eql([1, 5, 1, 6]);
     });
 });
+
+describe('The classes of a selection in a hidden row or column (issue #292)', () => {
+    const data = [
+        [1, 2],
+        [3, 4],
+        [5, 6],
+    ];
+    const headers = (worksheet: Worksheet) => worksheet.headers.filter((header) => header.classList.contains('selected')).map((header) => header.textContent);
+    const rowNumbers = () => Array.from(root.querySelectorAll('tbody tr.selected')).map((row) => Number(row.getAttribute('data-y')));
+    const marked = () => Array.from(root.querySelectorAll('tbody td[class*="highlight"]')).map((cell) => cell.textContent);
+
+    for (const source of [false, true]) {
+        const create = () =>
+            jspreadsheet(root, {
+                worksheets: [source ? { minDimensions: [2, 1], tableOverflow: true, rowSource: { count: 3, row: (y) => data[y] } } : { data }],
+            })[0];
+
+        it(`removes the class of the header after a selection in a hidden row, ${source ? 'with' : 'without'} a row source`, () => {
+            const worksheet = create();
+            worksheet.hideRow(0);
+            worksheet.updateSelectionFromCoords(0, 0, 0, 0);
+            worksheet.updateSelectionFromCoords(1, 2, 1, 2);
+
+            expect(headers(worksheet)).to.eql(['B']);
+            expect(rowNumbers()).to.eql([2]);
+
+            // The hidden cell has no class of the old selection when its row shows again
+            worksheet.showRow(0);
+            expect(marked()).to.eql(['6']);
+        });
+
+        it(`removes the class of the row number after a selection in a hidden column, ${source ? 'with' : 'without'} a row source`, () => {
+            const worksheet = create();
+            worksheet.hideColumn(0);
+            worksheet.updateSelectionFromCoords(0, 0, 0, 0);
+            worksheet.updateSelectionFromCoords(1, 2, 1, 2);
+
+            expect(headers(worksheet)).to.eql(['B']);
+            expect(rowNumbers()).to.eql([2]);
+
+            // showColumn also resets the selection
+            worksheet.showColumn(0);
+            expect(marked()).to.eql([]);
+        });
+    }
+
+    it('removes the classes from the header and the row that moved after the selection', () => {
+        const worksheet = jspreadsheet(root, { worksheets: [{ data: data.map((row) => [...row]) }] })[0];
+        worksheet.updateSelectionFromCoords(0, 0, 0, 0);
+        worksheet.moveColumn(0, 1);
+        worksheet.moveRow(0, 2);
+        worksheet.resetSelection();
+
+        expect(headers(worksheet)).to.eql([]);
+        expect(rowNumbers()).to.eql([]);
+        expect(marked()).to.eql([]);
+    });
+});

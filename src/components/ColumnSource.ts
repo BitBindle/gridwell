@@ -425,9 +425,7 @@ export class ColumnSource {
                 worksheet.headers[x].remove();
                 worksheet.cols[x].colElement.remove();
             }
-            if (worksheet.selection.highlighted.length) {
-                worksheet.selection.highlighted = worksheet.selection.highlighted.filter((record) => record.element.isConnected);
-            }
+            worksheet.selection.forgetRemoved();
             this.dropChain(new Set(removed));
         }
         // The columns left of the kept columns go after the left spacer, the others before the right spacer

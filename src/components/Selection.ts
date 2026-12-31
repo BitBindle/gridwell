@@ -69,6 +69,12 @@ export class Selection {
     /** The records of the selected cells. */
     highlighted: WorksheetState['records'][number] = [];
 
+    /**
+     * The elements that got a class of the selection: headers, rows and cells. A cell or a header can have a class and not
+     * be in highlighted, for example when its row is hidden.
+     */
+    private marked = new Set<HTMLElement>();
+
     /** The cells that a drag of the selection corner fills, while the drag goes on. */
     fill: HTMLTableCellElement[] = [];
 
@@ -220,6 +226,30 @@ export class Selection {
         this.showCorner(!this.cornerUnderColumns && !this.isCornerUnderHeader(last, last.getBoundingClientRect().bottom));
     }
 
+    /**
+     * Give a header, a row or a cell a class of the selection, which reset removes.
+     */
+    mark(element: HTMLElement | undefined, name: string) {
+        if (element) {
+            element.classList.add(name);
+            this.marked.add(element);
+        }
+    }
+
+    /**
+     * Forget the cells and the rows that the row source mode removed from the table. The headers, which have no data-y,
+     * stay, because a column window puts them back.
+     */
+    forgetRemoved() {
+        const tbody = this.worksheet.tbody;
+        this.highlighted = this.highlighted.filter((record) => tbody.contains(record.element));
+        for (const element of this.marked) {
+            if (element.hasAttribute('data-y') && !tbody.contains(element)) {
+                this.marked.delete(element);
+            }
+        }
+    }
+
     reset(blur?: boolean) {
         const worksheet = this.worksheet;
 
@@ -233,44 +263,15 @@ export class Selection {
 
             for (const cell of worksheet.selection.highlighted) {
                 cell.element.classList.remove('highlight');
-                cell.element.classList.remove('highlight-left');
-                cell.element.classList.remove('highlight-right');
-                cell.element.classList.remove('highlight-top');
-                cell.element.classList.remove('highlight-bottom');
-                cell.element.classList.remove('highlight-selected');
                 cell.element.removeAttribute('aria-selected');
-
-                const px = parseInt(cell.element.getAttribute('data-x'));
-                const py = parseInt(cell.element.getAttribute('data-y'));
-
-                // Check for merged cells
-                let ux, uy;
-
-                if (cell.element.getAttribute('data-merged')) {
-                    const colspan = this.getMergedColspan(cell.element, px, py);
-                    const rowspan = parseInt(cell.element.getAttribute('rowspan'));
-                    ux = colspan > 0 ? px + (colspan - 1) : px;
-                    uy = rowspan > 0 ? py + (rowspan - 1) : py;
-                } else {
-                    ux = px;
-                    uy = py;
-                }
-
-                // Remove selected from headers
-                for (let j = px; j <= ux; j++) {
-                    if (worksheet.headers[j]) {
-                        worksheet.headers[j].classList.remove('selected');
-                    }
-                }
-
-                // Remove selected from rows
-                for (let j = py; j <= uy; j++) {
-                    if (worksheet.rows[j]) {
-                        worksheet.rows[j].element.classList.remove('selected');
-                    }
-                }
             }
         }
+
+        // The elements tell where the classes are, because the rows and the columns can have other numbers now
+        for (const element of this.marked) {
+            element.classList.remove('selected', 'highlight-left', 'highlight-right', 'highlight-top', 'highlight-bottom', 'highlight-selected');
+        }
+        this.marked.clear();
 
         // Reset highlighted cells
         worksheet.selection.highlighted = [];
@@ -472,7 +473,7 @@ export class Selection {
 
         // Add selected cell
         if (worksheet.records[y1][x1]) {
-            worksheet.records[y1][x1].element.classList.add('highlight-selected');
+            this.mark(worksheet.records[y1][x1].element, 'highlight-selected');
         }
 
         // Redefining styles
@@ -494,25 +495,25 @@ export class Selection {
             ) {
                 // Top border
                 if (worksheet.records[borderTop]?.[i]) {
-                    worksheet.records[borderTop][i].element.classList.add('highlight-top');
+                    this.mark(worksheet.records[borderTop][i].element, 'highlight-top');
                 }
                 // Bottom border
                 if (worksheet.records[borderBottom]?.[i]) {
-                    worksheet.records[borderBottom][i].element.classList.add('highlight-bottom');
+                    this.mark(worksheet.records[borderBottom][i].element, 'highlight-bottom');
                 }
                 // Add selected from headers
-                worksheet.headers[i].classList.add('selected');
+                this.mark(worksheet.headers[i], 'selected');
             }
         }
 
         for (let j = borderTop; j <= borderBottom; j++) {
             if (worksheet.rows[j] && worksheet.rows[j].element.style.display !== 'none') {
                 // Left border
-                worksheet.records[j][borderLeft].element.classList.add('highlight-left');
+                this.mark(worksheet.records[j][borderLeft].element, 'highlight-left');
                 // Right border
-                worksheet.records[j][borderRight].element.classList.add('highlight-right');
+                this.mark(worksheet.records[j][borderRight].element, 'highlight-right');
                 // Add selected from rows
-                worksheet.rows[j].element.classList.add('selected');
+                this.mark(worksheet.rows[j].element, 'selected');
             }
         }
 
@@ -619,7 +620,7 @@ export class Selection {
 
         for (let i = borderLeft; i <= borderRight; i++) {
             if (worksheet.options.columns?.[i]?.type !== 'hidden' && worksheet.cols[i].colElement.style.display !== 'none') {
-                worksheet.headers[i].classList.add('selected');
+                this.mark(worksheet.headers[i], 'selected');
             }
         }
 
