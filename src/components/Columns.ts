@@ -112,21 +112,18 @@ export class Columns {
 
     /**
      * Remove and add cells in the row of the filters, so that each filter stays with its column. With moveTo, the removed
-     * cells go to that place. When the column of the active filter is removed, all rows show. A restored filter hides rows
-     * again.
+     * cells go to that place. The rows that show stay as they are until refreshFiltered.
      * @param index - The first column that is removed or added.
      * @param removed - The number of removed columns.
      * @param added - The number of added columns.
-     * @param options.moveTo - The new place of the removed columns.
-     * @param options.restore - The filters that a delete of the added columns gave.
-     * @returns The filters of the removed columns.
+     * @param moveTo - The new place of the removed columns.
+     * @returns The filters of the removed columns, for the history and for refreshFiltered.
      */
-    spliceFilters(index: number, removed: number, added: number, options: { moveTo?: number; restore?: ColumnFilter[] } = {}): ColumnFilter[] {
-        const { filter, headers, view, searchInput } = this.worksheet;
+    spliceFilters(index: number, removed: number, added: number, moveTo?: number): ColumnFilter[] {
+        const { filter, headers, view } = this.worksheet;
         if (!filter) {
             return [];
         }
-        const { moveTo, restore } = options;
         const cells = Array.from(filter.children).slice(1) as HTMLTableCellElement[];
         // The list of the filters is empty before the first filter, and can be shorter than the columns
         const values = cells.map((_, x) => view.filters[x] ?? null);
@@ -179,21 +176,34 @@ export class Columns {
         }
         // The new cells have a position
         this.worksheet.accessibility.updateGridSize();
-
-        // The rows of a search stay. A list that closed without a choice gives an empty filter.
-        if (!searchInput.value) {
-            const active = restore?.findIndex(({ value }) => value?.length) ?? -1;
-            if (moveTo === undefined && removedFilters.some(({ value }) => value?.length)) {
-                view.results = null;
-                view.updateResult();
-            } else if (active >= 0 && !values.some((value) => value?.length)) {
-                // Another filter since the delete stays
-                values[index + active] = restore![active].value;
-                created[active].textContent = restore![active].text;
-                view.closeFilter(index + active);
-            }
-        }
         return removedFilters;
+    }
+
+    /**
+     * Show the rows for a filter that left or came back with its column. When the column of the active filter is deleted, all
+     * rows show. A restored filter hides rows again. Call it at the end of the change: it places the selection, and it
+     * dispatches onupdateresult, so the selection, the references and the frozen columns are those of the new columns.
+     * @param index - The first column that was removed or added.
+     * @param removed - The filters of the deleted columns, from spliceFilters.
+     * @param restored - The filters that a delete of the added columns gave.
+     */
+    refreshFiltered(index: number, removed: ColumnFilter[], restored: ColumnFilter[] = []) {
+        const { filter, view, searchInput } = this.worksheet;
+        // The rows of a search stay
+        if (!filter || searchInput.value) {
+            return;
+        }
+        // A list that closed without a choice gives an empty filter
+        const active = restored.findIndex(({ value }) => value?.length);
+        if (removed.some(({ value }) => value?.length)) {
+            view.results = null;
+            view.updateResult();
+        } else if (active >= 0 && !view.filters.some((value) => value?.length)) {
+            // Another filter since the delete stays
+            view.filters[index + active] = restored[active].value;
+            filter.children[index + active + 1].textContent = restored[active].text;
+            view.closeFilter(index + active);
+        }
     }
 
     /**
@@ -596,7 +606,7 @@ export class Columns {
             newValue: d,
             ...(merges && { merges }),
         });
-        this.spliceFilters(Number(o), 1, 0, { moveTo: Number(d) });
+        this.spliceFilters(Number(o), 1, 0, Number(d));
 
         // The selection and the editor stay on their cells
         worksheet.editor.move(0, Number(o), Number(d));
@@ -810,6 +820,7 @@ export class Columns {
 
                     // The frozen columns can be other columns now
                     this.updateFrozenColumns();
+                    this.refreshFiltered(Number(columnNumber), historyRecord.filters);
 
                     // Delete
                     worksheet.dispatch('ondeletecolumn', worksheet, removedColumns);

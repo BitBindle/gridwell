@@ -96,9 +96,11 @@ export class Data {
         const added = max_i - worksheet.headers.length;
         if (added > 0) {
             const rows = worksheet.options.data;
+            // The application can have added the options of the new columns already
+            const properties = worksheet.options.columns.splice(worksheet.headers.length);
             worksheet.options.data = worksheet.records.map((record, y) => record.map((_, x) => rows[y]?.[x] ?? ''));
             try {
-                applyQuietly(worksheet, () => worksheet.columns.insert(added));
+                applyQuietly(worksheet, () => worksheet.columns.insert(added, undefined, undefined, properties));
             } finally {
                 worksheet.options.data = rows;
             }

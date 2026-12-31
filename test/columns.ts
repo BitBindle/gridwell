@@ -1401,6 +1401,106 @@ describe('Column numbers as texts', () => {
         expect(shown()).to.eql([0, 'a1', 'a3', 'a5']);
     });
 
+    /** Filter a column with its list, as a user does. */
+    const filterBy = (worksheet: Worksheet, column: number, values: string[]) => {
+        worksheet.openFilter(column);
+        const list = worksheet.filter!.children[column + 1].querySelector<HTMLElement & { dropdown: { setValue(value: string[]): void; close(): void } }>(
+            '.jdropdown'
+        )!.dropdown;
+        list.setValue(values);
+        list.close();
+    };
+    const letters = (rows: number, columns: number) =>
+        Array.from({ length: rows }, (_, y) => Array.from({ length: columns }, (_, x) => `${String.fromCharCode(97 + x)}${y + 1}`));
+
+    const modes: [string, Partial<Jspreadsheet.WorksheetOptions>][] = [
+        ['no other option', {}],
+        ['frozen columns and rows', { freezeColumns: 2, freezeRows: 1 }],
+        ['pagination', { pagination: 2 }],
+        ['lazy loading', { lazyLoading: true, tableOverflow: true }],
+    ];
+    for (const [mode, options] of modes) {
+        it(`deletes a filtered column with a selected cell, and undoes and redoes it, with ${mode}`, () => {
+            const events: string[] = [];
+            // The columns and the state that the handler of the filter sees
+            const seen: unknown[] = [];
+            const worksheet = jspreadsheet(root, {
+                onevent: (name) => {
+                    events.push(name);
+                },
+                onupdateresult: (sheet) => {
+                    seen.push([sheet.headers.map((header) => header.getAttribute('data-x')), sheet.selection.range]);
+                },
+                worksheets: [{ data: letters(4, 4), columns: [{}, {}, {}, {}], filters: true, ...options }],
+            })[0];
+            const indexes = () => worksheet.records[1].map(({ element, x }) => [element.dataset.x, x]);
+            const numbers = (count: number) => Array.from({ length: count }, (_, x) => [`${x}`, x]);
+
+            filterBy(worksheet, 1, ['b2']);
+            worksheet.updateSelectionFromCoords(1, 1, 1, 1);
+            events.length = 0;
+            seen.length = 0;
+            worksheet.deleteColumn(1, 1);
+            expect(events.filter((name) => /column$|result/.test(name))).to.eql(['onbeforedeletecolumn', 'onupdateresult', 'ondeletecolumn']);
+            expect(seen).to.eql([[['0', '1', '2'], null]]);
+            expect([indexes(), worksheet.selection.range, worksheet.view.results]).to.eql([numbers(3), null, null]);
+
+            worksheet.undo();
+            expect([indexes(), worksheet.view.results]).to.eql([numbers(4), [1]]);
+            worksheet.updateSelectionFromCoords(1, 1, 1, 1);
+            worksheet.redo();
+            expect([indexes(), worksheet.selection.range, worksheet.view.results]).to.eql([numbers(3), null, null]);
+            expect([worksheet.parent.ignoreEvents, worksheet.history.ignore]).to.eql([false, false]);
+        });
+
+        it(`undoes the insert of a column that is filtered and selected, with ${mode}`, () => {
+            const worksheet = jspreadsheet(root, { worksheets: [{ data: letters(4, 4), columns: [{}, {}, {}, {}], filters: true, ...options }] })[0];
+            worksheet.insertColumn(1, 1, true);
+            worksheet.setValueFromCoords(1, 1, 'x');
+            filterBy(worksheet, 1, ['x']);
+            worksheet.updateSelectionFromCoords(1, 1, 1, 1);
+            worksheet.undo();
+            worksheet.undo();
+            expect([worksheet.getData(), worksheet.selection.range, worksheet.view.results]).to.eql([letters(4, 4), null, null]);
+            expect([worksheet.parent.ignoreEvents, worksheet.history.ignore]).to.eql([false, false]);
+        });
+    }
+
+    it('deletes the filtered column of a selected merged range', () => {
+        const worksheet = jspreadsheet(root, { confirm: () => true, worksheets: [{ data: letters(3, 4), columns: [{}, {}, {}, {}], filters: true }] })[0];
+        filterBy(worksheet, 2, ['c1']);
+        worksheet.setMerge('B1', 2, 1);
+        worksheet.updateSelectionFromCoords(1, 0, 1, 0);
+        worksheet.deleteColumn(2, 1);
+        expect(worksheet.headers.map((header) => header.getAttribute('data-x'))).to.eql(['0', '1', '2']);
+        expect(worksheet.view.results).to.equal(null);
+    });
+
+    it('undoes the insert of selected frozen columns', () => {
+        const worksheet = jspreadsheet(root, { worksheets: [{ data: letters(3, 3), freezeColumns: 2 }] })[0];
+        worksheet.insertColumn(1, 2, false);
+        worksheet.updateSelectionFromCoords(3, 0, 3, 0);
+        worksheet.undo();
+        expect(worksheet.getData()).to.eql(letters(3, 3));
+        expect(worksheet.parent.ignoreEvents).to.equal(false);
+    });
+
+    it('shows the first page of the rows of a filter', () => {
+        const worksheet = jspreadsheet(root, { worksheets: [{ data: letters(9, 2), columns: [{}, {}], filters: true, pagination: 3 }] })[0];
+        worksheet.page(2);
+        filterBy(worksheet, 1, ['b1', 'b2', 'b3', 'b4']);
+        expect(worksheet.view.pageNumber).to.equal(0);
+        expect(worksheet.pagination.children[0].textContent).to.contain('1 of 2');
+    });
+
+    it('keeps the rows of a search in a sort after the application emptied the input', () => {
+        const worksheet = jspreadsheet(root, { worksheets: [{ data: [['b1'], ['a1'], ['a2']], search: true }] })[0];
+        worksheet.search('1');
+        worksheet.searchInput.value = '';
+        worksheet.orderBy(0, 0);
+        expect(Array.from(worksheet.tbody.children, (row) => row.children[1].textContent)).to.eql(['a1', 'b1']);
+    });
+
     it('gives the focus to the grid when the column of an open filter list is moved or deleted', () => {
         for (const change of [(sheet: Worksheet) => sheet.moveColumn(2, 0), (sheet: Worksheet) => sheet.deleteColumn(2, 1)]) {
             const worksheet = jspreadsheet(root, { worksheets: [{ data: [['a', 'b', 'c']], columns: [{}, {}, {}], filters: true }] })[0];

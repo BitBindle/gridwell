@@ -391,6 +391,14 @@ describe('Get the value of a cell that is missing or holds the text undefined', 
         expect(worksheet.getCell('D2').textContent).to.equal('z');
     });
 
+    it('adds the missing columns when the application added their options before setData', () => {
+        const worksheet = jspreadsheet(root, { worksheets: [{ data: [['a', 'b']], columns: [{}, {}] }] })[0];
+        worksheet.options.columns.push({ title: 'New', width: 70 });
+        worksheet.setData([['1', '2', '3', '4']]);
+        expect(worksheet.getData()).to.eql([['1', '2', '3', '4']]);
+        expect([worksheet.getHeader(2), worksheet.getWidth(2), worksheet.options.columns.length]).to.eql(['New', 70, 4]);
+    });
+
     it('keeps the data and the selection when setData adds columns while a cell is selected', () => {
         const data = (columns: string, rows: number) => Array.from({ length: rows }, (_, y) => [...columns].map((name) => `${name}${y + 1}`));
         for (const options of [{}, { pagination: 2 }, { lazyLoading: true, tableOverflow: true }, { freezeColumns: 1 }, { mergeCells: { A1: [2, 2] } }]) {

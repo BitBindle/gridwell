@@ -279,14 +279,11 @@ export class History {
         }
 
         const numOfColumns = historyRecord.numOfColumns;
+        const restored = type === 0 ? historyRecord.filters : undefined;
+        const removed = worksheet.columns.spliceFilters(columnIndex, type === 1 ? numOfColumns : 0, type === 1 ? 0 : numOfColumns);
         if (type === 1) {
-            historyRecord.filters = worksheet.columns.spliceFilters(columnIndex, numOfColumns, 0);
-        } else {
-            worksheet.columns.spliceFilters(columnIndex, 0, numOfColumns, { restore: historyRecord.filters });
+            historyRecord.filters = removed;
         }
-
-        // The frozen columns can be other columns now
-        worksheet.columns.updateFrozenColumns();
 
         // The selection and the editor stay on their cells. A selection with a removed cell is removed.
         const count = type === 1 ? -historyRecord.numOfColumns : historyRecord.numOfColumns;
@@ -305,6 +302,10 @@ export class History {
         if (type === 0 && historyRecord.formulas) {
             worksheet.formulas.restoreTexts(historyRecord.formulas);
         }
+
+        // The frozen columns can be other columns now
+        worksheet.columns.updateFrozenColumns();
+        worksheet.columns.refreshFiltered(columnIndex, removed, restored);
     }
 
     /**

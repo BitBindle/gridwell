@@ -653,7 +653,7 @@ export class View {
             } else if (this.filters.some((filter) => filter?.length)) {
                 this.closeFilter();
             } else {
-                // The application called search without a text in the input, so the same rows stay
+                // The application emptied the input of the search without a new search, so the same rows stay
                 const shown = new Set(this.results);
                 this.results = rows.flatMap((row, j) => (shown.has(row) ? [j] : []));
                 this.updateResult();
