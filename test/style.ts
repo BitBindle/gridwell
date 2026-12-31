@@ -187,8 +187,15 @@ describe('The option defaultAlignByClass', () => {
             worksheets: [{ data, defaultAlignByClass: true, style: { B1: 'color:red', A2: 'text-align:right' } }],
         });
 
-        worksheet.updateSelectionFromCoords(0, 0, 1, 0);
-        worksheet.copy();
+        // jsdom has no execCommand, which a copy calls
+        const execCommand = document.execCommand;
+        document.execCommand = () => true;
+        try {
+            worksheet.updateSelectionFromCoords(0, 0, 1, 0);
+            worksheet.copy();
+        } finally {
+            document.execCommand = execCommand;
+        }
         worksheet.updateSelectionFromCoords(0, 1, 0, 1);
         worksheet.paste(0, 1, worksheet.clipboard.data);
 
