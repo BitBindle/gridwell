@@ -1289,7 +1289,9 @@ describe('Column numbers as texts', () => {
         expect(columns).to.eql([1, 2]);
         expect(worksheet.getData()).to.eql([['a']]);
     });
+});
 
+describe('The filters and the columns', () => {
     it('keeps the filter cells and the filters with their columns after an insert, a move, a delete and the undo', () => {
         const data = [
             ['a1', 'b1', 'c1', 'd1'],
@@ -1465,6 +1467,27 @@ describe('Column numbers as texts', () => {
             expect([worksheet.parent.ignoreEvents, worksheet.history.ignore]).to.eql([false, false]);
         });
     }
+
+    it('deletes, undoes, redoes and sorts a filter that the user set after a search', () => {
+        const worksheet = jspreadsheet(root, { worksheets: [{ data: letters(4, 4), columns: [{}, {}, {}, {}], filters: true, search: true }] })[0];
+        const shown = () => Array.from(worksheet.tbody.children, (row) => row.children[1].textContent);
+        const texts = () => Array.from(worksheet.filter!.children, (cell) => cell.textContent!.trim());
+        worksheet.search('a');
+        filterBy(worksheet, 1, ['b2']);
+        worksheet.orderBy(0, 1);
+        expect([texts(), shown()]).to.eql([['', '', 'b2', '', ''], ['a2']]);
+        worksheet.deleteColumn(1, 1);
+        expect([texts(), worksheet.view.results, shown()]).to.eql([['', '', '', ''], null, ['a4', 'a3', 'a2', 'a1']]);
+        worksheet.undo();
+        expect([texts(), shown()]).to.eql([['', '', 'b2', '', ''], ['a2']]);
+        worksheet.redo();
+        expect([texts(), worksheet.view.results]).to.eql([['', '', '', ''], null]);
+
+        // The rows of a search since the delete stay
+        worksheet.search('a3');
+        worksheet.undo();
+        expect([texts(), shown()]).to.eql([['', '', '', '', ''], ['a3']]);
+    });
 
     it('deletes the filtered column of a selected merged range', () => {
         const worksheet = jspreadsheet(root, { confirm: () => true, worksheets: [{ data: letters(3, 4), columns: [{}, {}, {}, {}], filters: true }] })[0];

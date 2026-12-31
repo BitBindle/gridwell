@@ -367,7 +367,9 @@ describe('Get the value of a cell that is missing or holds the text undefined', 
         expect(worksheet.getValue('A5')).to.equal(null);
         expect(worksheet.getValueFromCoords(0, 4)).to.equal(null);
     });
+});
 
+describe('setData with more columns than the worksheet has', () => {
     it('adds the missing columns when setData gets more columns than the worksheet has', () => {
         const events: string[] = [];
         const worksheet = jspreadsheet(root, {

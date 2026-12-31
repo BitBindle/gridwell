@@ -648,10 +648,11 @@ export class View {
 
         // Redo search
         if (worksheet.view.results?.length) {
-            if (worksheet.searchInput.value) {
-                worksheet.search(worksheet.searchInput.value);
-            } else if (this.filters.some((filter) => filter?.length)) {
+            // A filter after a search leaves the text of the search in its input
+            if (this.filters.some((filter) => filter?.length)) {
                 this.closeFilter();
+            } else if (worksheet.searchInput.value) {
+                worksheet.search(worksheet.searchInput.value);
             } else {
                 // The application emptied the input of the search without a new search, so the same rows stay
                 const shown = new Set(this.results);
