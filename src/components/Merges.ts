@@ -199,7 +199,7 @@ export class Merges {
      * are hidden, so without this, the later cells of these rows would move under other headers. The first cell changes
      * places with the hidden cell of that row, so each row keeps all its cells. Call it after the rows in the table change
      * or after rows are hidden or shown, before updateTabStop, because a cell that moves loses the focus.
-     * @param added - The first cells of new ranges, when the rows in the table did not change. Without it, all ranges.
+     * @param added - The first cells of the ranges to place, when the other ranges cannot change. Without it, all ranges.
      */
     place(added?: string[]) {
         const worksheet = this.worksheet;
@@ -213,41 +213,18 @@ export class Merges {
         if (!partial && !this.partial) {
             return;
         }
-        this.partial = partial;
-        const names = (added || Object.keys(merges)).filter((name) => merges[name][1] > 1);
-        if (!names.length) {
-            return;
-        }
-        // The rows in the table are in the order of their numbers
-        const attached = (Array.from(worksheet.tbody.children) as HTMLElement[])
-            .filter((row) => row.style.display !== 'none')
-            .map((row) => parseInt(row.getAttribute('data-y')!));
-        // The number of rows that show before row y
-        function before(y: number) {
-            let low = 0;
-            let high = attached.length;
-            while (low < high) {
-                const middle = (low + high) >> 1;
-                if (attached[middle] < y) {
-                    low = middle + 1;
-                } else {
-                    high = middle;
-                }
-            }
-            return low;
-        }
-
-        for (const name of names) {
+        // The ranges that added leaves out keep their place
+        this.partial = partial || (!!added && this.partial);
+        for (const name of added || Object.keys(merges)) {
             // An editor that closes for a move can change the ranges
             const merge = worksheet.options.mergeCells![name] as MergeInfo | undefined;
             const [x, y1] = getIdFromColumnName(name);
             const cell = worksheet.records[y1]?.[x]?.element;
-            if (!merge?.[2] || !cell) {
+            if (!merge?.[2] || merge[1] < 2 || !cell) {
                 continue;
             }
-            const first = before(y1);
-            const end = before(y1 + merge[1]);
-            this.placeCell(cell, merge, first < end ? attached[first] - y1 : 0, end - first);
+            const { offset, count } = this.shownRows(y1, merge[1]);
+            this.placeCell(cell, merge, offset, count);
         }
     }
 
@@ -259,18 +236,44 @@ export class Merges {
         const worksheet = this.worksheet;
         const merge = worksheet.options.mergeCells![cellName] as MergeInfo;
         const [x, y1] = getIdFromColumnName(cellName);
-        let offset = -1;
+        const { offset, count } = this.shownRows(y1, merge[1]);
+        if (merge[1] > 1 && count < merge[1]) {
+            this.placeCell(worksheet.records[y1][x].element, merge, offset, count);
+        }
+        return offset > 0;
+    }
+
+    /**
+     * Place the merged ranges that have one of the rows, after these rows were hidden or shown. The other ranges stay.
+     */
+    placeRows(rows: number[]) {
+        const added = Object.entries(this.worksheet.options.mergeCells || {})
+            .filter(([name, [, rowspan]]) => {
+                const y = rowspan > 1 ? getIdFromColumnName(name)[1] : 0;
+                return rowspan > 1 && rows.some((row) => row >= y && row < y + rowspan);
+            })
+            .map(([name]) => name);
+        if (added.length) {
+            this.place(added);
+        }
+    }
+
+    /**
+     * The rows from y to y + rowspan - 1 that are in the table and not hidden: their count, and the offset of the first
+     * one, or 0 when there is none.
+     */
+    private shownRows(y: number, rowspan: number) {
+        const { rows, tbody } = this.worksheet;
+        let offset = 0;
         let count = 0;
-        for (let k = 0; k < merge[1]; k++) {
-            if (worksheet.rows[y1 + k].element.style.display !== 'none') {
-                offset = offset < 0 ? k : offset;
+        for (let k = 0; k < rowspan; k++) {
+            const row = rows[y + k]?.element;
+            if (row && row.style.display !== 'none' && (this.worksheet.rowSource || row.parentNode === tbody)) {
+                offset = count ? offset : k;
                 count++;
             }
         }
-        if (merge[1] > 1 && count < merge[1]) {
-            this.placeCell(worksheet.records[y1][x].element, merge, Math.max(0, offset), count);
-        }
-        return offset > 0;
+        return { offset, count };
     }
 
     /** Is the first cell of a range in another row than the first row of the range. */

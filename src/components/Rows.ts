@@ -1051,18 +1051,20 @@ export class Rows {
 
         // The row source mode keeps the hidden rows in its layout
         if (worksheet.rowSource) {
+            const layout = worksheet.rowSource.layout;
+            const hidden = rowNumber.filter((rowIndex) => layout.isHidden(Math.floor(rowIndex)));
             worksheet.rowSource.setLayout(rowNumber, { hidden: false });
-            worksheet.selection.redraw();
-            worksheet.selection.updateTabStop();
+            worksheet.selection.addRows(hidden);
             return;
         }
 
-        rowNumber.forEach((rowIndex) => {
+        const hidden = rowNumber.filter((rowIndex) => worksheet.rows[rowIndex].element.style.display === 'none');
+        hidden.forEach((rowIndex) => {
             worksheet.rows[rowIndex].element.style.display = '';
         });
 
         // The first row of a merged range can show again
-        worksheet.merges.place();
+        worksheet.merges.placeRows(hidden);
 
         // The rows after a frozen row move
         if (rowNumber.some((rowIndex) => rowIndex < this.getFreezeCount())) {
@@ -1070,8 +1072,7 @@ export class Rows {
         }
 
         // A row inside the selected range gets the selection
-        worksheet.selection.redraw();
-        worksheet.selection.updateTabStop();
+        worksheet.selection.addRows(hidden);
     }
 
     /**
@@ -1086,6 +1087,7 @@ export class Rows {
 
         if (worksheet.rowSource) {
             worksheet.rowSource.setLayout(rowNumber, { hidden: true });
+            worksheet.selection.scheduleCorner();
             worksheet.selection.updateTabStop();
             worksheet.editor.settle();
             return;
@@ -1097,12 +1099,15 @@ export class Rows {
         });
 
         // The first row of a merged range can be hidden now
-        worksheet.merges.place();
+        worksheet.merges.placeRows(rowNumber);
 
         // The rows after a frozen row move
         if (rowNumber.some((rowIndex) => rowIndex < this.getFreezeCount())) {
             this.schedulePlace();
         }
+
+        // The end of the selection moves with a row above it, and can be in a hidden row
+        worksheet.selection.scheduleCorner();
 
         // The tab stop of the grid can be in a hidden row, and the editor of a hidden row detaches
         worksheet.selection.updateTabStop();

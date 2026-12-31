@@ -1061,7 +1061,10 @@ cells showed under other headers. A range whose first row was hidden did not sho
 
 - `getMerge` gives the size of the range with its hidden rows. The parent of the first cell can be another row, so read
   the row of a cell from its `data-y`.
-- When `hideRow` or `showRow` puts the first cell into another row, an editor that is open in it saves and closes.
+- When `hideRow` or `showRow` puts the first cell into another row, an editor that is open in it saves and closes. In
+  the row source mode, this also occurs when the window changes while the first row of the range is hidden.
+- In the row source mode, a range whose frozen rows are all hidden shows in the window below them, but the keys, a double
+  click and Delete do not change its value there. Show one of the frozen rows to edit it, or use `setValue`.
 
 No option keeps the old behavior, because it showed values under the headers of other columns.
 

@@ -1185,4 +1185,73 @@ describe('showRow inside the selected range (issue #295)', () => {
             expect(classOf('highlight')).to.eql(['b3']);
         });
     }
+
+    it('draws only the rows that show again, and gives the same selection as a new selection of the range', () => {
+        const data = Array.from({ length: 12 }, (_, y) => ['a', 'b', 'c', 'd'].map((letter) => `${letter}${y + 1}`));
+        const state = (worksheet: Worksheet) => ({
+            bounds: worksheet.selection.bounds,
+            highlighted: worksheet.selection.highlighted.map((record) => record.element.textContent).sort(),
+            last: worksheet.selection.highlighted.at(-1)!.element.textContent,
+            classes: worksheet.records.flat().map((record) => [record.element.textContent, ...Array.from(record.element.classList).sort()].join(' ')),
+            rows: worksheet.rows.map((row) => row.element.classList.contains('selected')),
+        });
+        // The rows that hideRow hides before and after the selection of the rows 3 to 9, and the rows that show one by one
+        const cases = [
+            { before: [4, 5], after: [], show: [5, 4] },
+            { before: [2, 3, 8], after: [], show: [3, 2, 8] },
+            { before: [2, 7, 8], after: [5], show: [8, 5, 7, 2] },
+            { before: [4], after: [2, 8], show: [4, 8, 2] },
+            { before: [2, 3, 4, 5, 6, 7, 8], after: [], show: [5, 3, 8] },
+            { before: [0, 10], after: [], show: [0, 10] },
+        ];
+        for (const { before, after, show } of cases) {
+            const [worksheet] = jspreadsheet(root, { worksheets: [{ data, columns: [{}, { type: 'hidden' }] }] });
+            worksheet.hideRow(before);
+            worksheet.updateSelectionFromCoords(0, 2, 2, 8);
+            worksheet.hideRow(after);
+            for (const y of show) {
+                worksheet.showRow(y);
+            }
+            const drawn = state(worksheet);
+            worksheet.updateSelectionFromCoords(0, 2, 2, 8);
+            expect(drawn).to.eql(state(worksheet));
+            jspreadsheet.destroy(root as Jspreadsheet.JspreadsheetInstanceElement, true);
+        }
+
+        // Rows that were not hidden, or are outside the range, do not draw the selection
+        const [worksheet] = jspreadsheet(root, { worksheets: [{ data }] });
+        worksheet.hideRow(10);
+        worksheet.updateSelectionFromCoords(0, 2, 2, 8);
+        const highlighted = worksheet.selection.highlighted;
+        const items = [...highlighted];
+        worksheet.showRow([4, 10]);
+        expect(worksheet.selection.highlighted).to.equal(highlighted);
+        expect(highlighted).to.eql(items);
+    });
+
+    it('places the corner once after a loop of hideRow or showRow, at the last cell that shows', async () => {
+        const [worksheet] = jspreadsheet(root, { worksheets: [{ minDimensions: [3, 8] }] });
+        worksheet.updateSelectionFromCoords(0, 2, 1, 6);
+
+        const read: string[] = [];
+        worksheet.records.flat().forEach(({ element }) => {
+            element.getBoundingClientRect = () => {
+                read.push(`${element.getAttribute('data-x')},${element.getAttribute('data-y')}`);
+                return new DOMRect(0, 0, 10, 10);
+            };
+        });
+
+        for (const y of [0, 5, 6]) {
+            worksheet.hideRow(y);
+        }
+        await Promise.resolve();
+        expect(new Set(read)).to.eql(new Set(['1,4']));
+
+        read.length = 0;
+        worksheet.showRow(5);
+        worksheet.showRow(6);
+        expect(read).to.eql([]);
+        await Promise.resolve();
+        expect(new Set(read)).to.eql(new Set(['1,6']));
+    });
 });

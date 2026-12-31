@@ -72,6 +72,9 @@ export class Selection {
      */
     private marked = new Set<HTMLElement>();
 
+    /** Whether scheduleCorner placed the corner in the queue. */
+    private cornerScheduled = false;
+
     /** The cells that a drag of the selection corner fills, while the drag goes on. */
     fill: HTMLTableCellElement[] = [];
 
@@ -118,8 +121,13 @@ export class Selection {
             worksheet.corner.style.top = '-2000px';
             worksheet.corner.style.left = '-2000px';
         } else {
-            // Get last cell
-            const last = worksheet.selection.highlighted[worksheet.selection.highlighted.length - 1].element;
+            // The last cell that shows. hideRow and hideColumn can hide the end of the selection.
+            const { highlighted } = worksheet.selection;
+            let index = highlighted.length - 1;
+            while (index > 0 && [highlighted[index].element, highlighted[index].element.parentElement].some((node) => node?.style.display === 'none')) {
+                index--;
+            }
+            const last = highlighted[index].element;
 
             const contentRect = worksheet.content.getBoundingClientRect();
             const x1 = contentRect.left;
@@ -570,10 +578,95 @@ export class Selection {
     }
 
     /**
-     * Draw the selection again for the rows that show now, for example after showRow. The selected range stays, and no event
-     * occurs.
+     * Place the corner at the end of the current task. The placement reads the layout, so a loop of hideRow or showRow calls
+     * needs one layout, not one for each call.
      */
-    redraw() {
+    scheduleCorner() {
+        if (this.cornerScheduled) {
+            return;
+        }
+        this.cornerScheduled = true;
+        queueMicrotask(() => {
+            this.cornerScheduled = false;
+            // The worksheet can be removed or built again before the placement
+            if (this.worksheet.selection === this && this.worksheet.element.isConnected) {
+                this.updateCorner();
+            }
+        });
+    }
+
+    /**
+     * Give rows that show again the selection, after showRow. The selected range stays, and no event occurs. Only the rows
+     * inside the selected range change, so a loop of showRow calls stays fast with a large selection.
+     */
+    addRows(rows: number[]) {
+        const { merges, rowSource } = this.worksheet;
+        const range = this.range;
+        if (!rows.length) {
+            return;
+        }
+        if (range) {
+            const first = Math.min(range[1], range[3]);
+            const last = Math.max(range[1], range[3]);
+            // The selection grows over each merged range that it touches
+            function merged(y: number) {
+                return (rowSource ? rowSource.mergesIn(y, y) : merges.inRows(y, y)).length > 0;
+            }
+            const added = rows.map(Number).filter((y) => (y >= first && y <= last) || merged(y));
+            if (added.length && (rowSource || added.some(merged) || !added.every((y) => this.addRow(y, merged)))) {
+                this.redraw();
+            }
+        }
+        // A row above the selection moves the corner too
+        this.scheduleCorner();
+        // The selected cell can be in one of the rows
+        this.updateTabStop();
+    }
+
+    /**
+     * Give one row without merged ranges the classes of the selection, and move the top or the bottom border of the
+     * selection to it when it is outside the borders.
+     * @returns False when the selection must be drawn again.
+     */
+    private addRow(y: number, merged: (y: number) => boolean) {
+        const { records, rows } = this.worksheet;
+        const [left, top, right, bottom] = this.bounds!;
+        // A row that was hidden after the selection has the classes already
+        if (this.marked.has(rows[y].element)) {
+            return true;
+        }
+        const edge = y < top ? top : y > bottom ? bottom : null;
+        if (!this.highlighted.length || [top, bottom].some((j) => rows[j].element.style.display === 'none') || (edge !== null && merged(edge))) {
+            return false;
+        }
+        const cells = records[y].slice(left, right + 1).filter((record) => record.element.style.display !== 'none');
+        for (const record of cells) {
+            this.mark(record.element, 'highlight');
+            record.element.setAttribute('aria-selected', 'true');
+        }
+        this.mark(records[y][left].element, 'highlight-left');
+        this.mark(records[y][right].element, 'highlight-right');
+        this.mark(rows[y].element, 'selected');
+        if (edge !== null) {
+            const border = y < top ? 'highlight-top' : 'highlight-bottom';
+            for (const record of records[edge].slice(left, right + 1)) {
+                record.element.classList.remove(border);
+            }
+            for (const record of cells) {
+                this.mark(record.element, border);
+            }
+            this.bounds = [left, Math.min(top, y), right, Math.max(bottom, y)];
+        }
+        // The first and the last item stay the first and the last cell of the selection
+        const at = y < top ? 0 : y > bottom ? this.highlighted.length : 1;
+        this.highlighted.splice(at, 0, ...cells);
+        return true;
+    }
+
+    /**
+     * Draw the selection again for the rows that show now. The selected range stays, and no event occurs.
+     */
+    private redraw() {
         const worksheet = this.worksheet;
         const range = this.range;
         if (!range) {
