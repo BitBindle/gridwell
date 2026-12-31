@@ -1316,9 +1316,12 @@ export class RowSource {
         if (document.activeElement && worksheet.tbody.contains(document.activeElement)) {
             this.focusTable();
         }
-        for (const y of this.attachedRows()) {
-            this.keepFocus(worksheet.rows[y].element);
-            this.detachRow(y);
+        // The table can have more frozen rows than freezeRows now, so the rows come from the table
+        for (const row of Array.from(worksheet.tbody.children) as HTMLElement[]) {
+            if (row !== this.top && row !== this.bottom) {
+                this.keepFocus(row);
+                this.detachRow(parseInt(row.getAttribute('data-y')!));
+            }
         }
         worksheet.selection.forgetRemoved();
         const count = Math.max(1, Math.floor(options?.count ?? this.count) || 1);
