@@ -4,6 +4,7 @@ import { getColumnNameFromId, injectArray, toNumber } from '../utils/internalHel
 import { setHeaderRole } from './Accessibility.js';
 import type jspreadsheet from '../jspreadsheet';
 import type { Worksheet, WorksheetHistoryRecord } from '../types/internal';
+import { isRendered } from '../utils/position.js';
 import { toGrid, toScreen } from '../utils/zoom.js';
 import { forEachRecordRow } from './RowSource.js';
 import { askConfirm } from '../utils/dialogs.js';
@@ -31,6 +32,9 @@ export class Columns {
 
     /** What schedulePlace places at the end of the task: the nested headers, or also all cells of the frozen columns. */
     private scheduled: 'nested' | 'all' | null = null;
+
+    /** The scroll position to the side of the last placement of the frozen columns, in screen pixels. */
+    private placedAt = 0;
 
     constructor(worksheet: Worksheet) {
         this.worksheet = worksheet;
@@ -1127,7 +1131,7 @@ export class Columns {
     updateFreezePosition() {
         const worksheet = this.worksheet;
 
-        const scrollLeft = worksheet.content.scrollLeft;
+        const scrollLeft = this.readScroll();
         // The worksheet can have fewer columns than freezeColumns, for example after deleteColumn
         const freezeColumns = Math.min(worksheet.options.freezeColumns!, worksheet.headers.length);
         // The left of the frozen headers and of the cells of the frozen rows
@@ -1198,7 +1202,8 @@ export class Columns {
     private placeHeadAndFoot(freezeColumns: number, last: number) {
         const worksheet = this.worksheet;
         const placed = new Set<HTMLElement>();
-        const scrolled = worksheet.content.scrollLeft > 0;
+        const scrollLeft = this.readScroll();
+        const scrolled = scrollLeft > 0;
         function place(cell: HTMLElement, left: number, isLast: boolean) {
             placed.add(cell);
             cell.classList.toggle('jss_freezed', scrolled);
@@ -1218,7 +1223,7 @@ export class Columns {
                     place(row.children[i + 1] as HTMLElement, lefts[i], i === last);
                 }
             }
-            const shifted = Math.max(0, toGrid(worksheet, worksheet.content.scrollLeft) - 1);
+            const shifted = Math.max(0, toGrid(worksheet, scrollLeft) - 1);
             for (const { cell, first, end } of this.nestedHeaders()) {
                 if (first >= freezeColumns) {
                     continue;
@@ -1315,6 +1320,26 @@ export class Columns {
                 worksheet.records[j][i].element.style.left = '';
             }
         });
+    }
+
+    /**
+     * The scroll position to the side, in screen pixels. A hidden worksheet, for example in another tab, reads as 0 but gets
+     * its position back when it shows, so the frozen columns keep the position of the last placement.
+     */
+    private readScroll() {
+        const { content } = this.worksheet;
+        if (isRendered(content)) {
+            this.placedAt = content.scrollLeft;
+        }
+        return this.placedAt;
+    }
+
+    /** Place the frozen columns when the worksheet shows with another scroll position than that of the last placement. */
+    placeShown() {
+        const { content, options } = this.worksheet;
+        if (options.freezeColumns! > 0 && isRendered(content) && content.scrollLeft !== this.placedAt) {
+            this.updateFreezePosition();
+        }
     }
 
     /**

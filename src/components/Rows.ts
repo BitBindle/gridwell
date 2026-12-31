@@ -130,6 +130,7 @@ export class Rows {
                     this.placeFrozen();
                 }
             }
+            this.worksheet.columns.placeShown();
             this.worksheet.selection.placeCorner();
         });
         for (const row of rows) {

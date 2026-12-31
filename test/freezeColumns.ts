@@ -648,4 +648,37 @@ describe('The cells around the rows of the frozen columns (issue #294)', () => {
             ['', false],
         ]);
     });
+
+    it('keeps the frozen columns in their place after a change in a hidden worksheet', async () => {
+        const worksheet = create({ filters: true, mergeCells: { A4: [2, 2] } }, 250);
+        const { content } = worksheet;
+        const places = () => [
+            ...lefts(worksheet.headerContainer),
+            ...lefts(worksheet.filter!),
+            ...worksheet.records.flatMap((row) => row.slice(0, 3).map(({ element }) => element.style.left)),
+        ];
+        const before = places();
+        expect(before.slice(0, 3)).to.eql(['50px', '150px', '']);
+
+        // A hidden element has the scroll position 0, and gets its position back when it shows
+        content.checkVisibility = () => false;
+        Object.defineProperty(content, 'scrollLeft', { get: () => 0, configurable: true });
+        const actions = [
+            () => worksheet.deleteRow(0, 1),
+            () => worksheet.insertRow(1, 1),
+            () => worksheet.moveRow(0, 1),
+            () => worksheet.setWidth(5, 90),
+            () => worksheet.hideColumn(5),
+        ];
+        for (const action of actions) {
+            action();
+            await Promise.resolve();
+        }
+        expect(places()).to.eql(before);
+        worksheet.removeMerge('A4');
+        await Promise.resolve();
+        for (const row of worksheet.records) {
+            expect(row.slice(0, 3).map(({ element }) => element.style.left)).to.eql(['249px', '249px', '']);
+        }
+    });
 });
