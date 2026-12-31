@@ -268,9 +268,11 @@
     text-align: center;
 }
 
-/* The cell of a spacer row of the row source mode is as wide as the table, and would cover the frozen rows */
+/* The cell of a spacer row of the row source mode is as wide as the table. A z-index would put it over the frozen rows.
+   It keeps a position, because it holds the handles for the resize and the move of a row. */
 .jss_worksheet > tbody > tr.jss_spacer > td:first-child {
-    position: static;
+    position: relative;
+    z-index: auto;
 }
 
 .jss_worksheet > tbody.resizable > tr > td:first-child::before {
