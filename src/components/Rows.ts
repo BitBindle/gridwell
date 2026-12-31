@@ -734,13 +734,19 @@ export class Rows {
             return false;
         }
 
-        return applyQuietly(worksheet, () => {
+        const result = applyQuietly(worksheet, () => {
             if (!insert) {
                 return this.delete(at, count);
             }
             // After the last row, the rows go after it
             return at < length ? this.insert(count, at, true) : this.insert(count, length - 1, false);
         });
+        // The last row can stay after a delete, so the difference is the real change
+        const changed = Math.abs(worksheet.options.data.length - length);
+        if (result !== false && changed) {
+            worksheet.history.shift({ axis: 1, at, count: changed, insert });
+        }
+        return result;
     }
 
     /**

@@ -1126,3 +1126,11 @@ Before, the undo put cells into the table twice or into other rows, or threw an 
 
 As for all changes of an undo, no `onunmerge` occurs. An application that keeps its own list of ranges can read
 `getMerge()` in `onundo` and `onredo`.
+
+## shiftRows and shiftColumns change the undo history
+
+`shiftRows` and `shiftColumns` still add no history entry, but they now move the positions in the entries of the history, so
+an undo or a redo changes the same cells as before the call. Before, it changed the cells at the old positions.
+
+An entry leaves the history when all its cells are deleted. When an insert goes between two rows or columns that an entry
+inserted, or deletes with a redo, this entry and the entries behind it leave the history, because they cannot apply any more.

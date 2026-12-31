@@ -641,13 +641,19 @@ export class Columns {
             return false;
         }
 
-        return applyQuietly(worksheet, () => {
+        const result = applyQuietly(worksheet, () => {
             if (!insert) {
                 return this.delete(at, count);
             }
             // After the last column, the columns go after it
             return at < length ? this.insert(count, at, true) : this.insert(count, length - 1, false);
         });
+        // The last column can stay after a delete, so the difference is the real change
+        const changed = Math.abs(worksheet.headers.length - length);
+        if (result !== false && changed) {
+            worksheet.history.shift({ axis: 0, at, count: changed, insert });
+        }
+        return result;
     }
 
     /**

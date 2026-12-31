@@ -1,6 +1,6 @@
 import { expect } from 'chai';
 
-import jspreadsheet, { type Jspreadsheet } from './support/jspreadsheet';
+import jspreadsheet, { type Jspreadsheet, type Worksheet } from './support/jspreadsheet';
 
 const grid = (rows: number, columns: number) => {
     const data: string[][] = [];
@@ -323,5 +323,171 @@ describe('shiftColumns', () => {
         expect(worksheet.shiftColumns(2, 1, false)).to.equal(false);
         expect(worksheet.shiftColumns(0, 0, false)).to.equal(false);
         expect(worksheet.getData()).to.eql([['A1', 'B1']]);
+    });
+});
+
+describe('The undo history after shiftRows and shiftColumns (issue #308)', () => {
+    const all = (worksheet: Worksheet, action: 'undo' | 'redo') => {
+        while (action === 'undo' ? worksheet.history.canUndo() : worksheet.history.canRedo()) {
+            worksheet[action]();
+        }
+        return worksheet.getData();
+    };
+    /** The data without the empty first row and column that shift adds. */
+    const inner = (data: Jspreadsheet.CellValue[][]) => data.slice(1).map((row) => row.slice(1));
+    const shift = (worksheet: Worksheet) => {
+        worksheet.shiftColumns(0, 1, true);
+        worksheet.shiftRows(0, 1, true);
+    };
+
+    it('changes the same cells in the undo and the redo', () => {
+        const { worksheet } = load({ data: [['a', 'b', 'c']] });
+        worksheet.setValue('B1', 'x');
+        worksheet.shiftColumns(0, 1, true);
+        worksheet.undo();
+        expect(worksheet.getData()).to.eql([['', 'a', 'b', 'c']]);
+        worksheet.shiftColumns(1, 1, false);
+        worksheet.redo();
+        expect(worksheet.getData()).to.eql([['', 'x', 'c']]);
+    });
+
+    const actions: Record<string, (worksheet: Worksheet) => void> = {
+        insertRow: (worksheet) => worksheet.insertRow(2, 1, false),
+        deleteRow: (worksheet) => worksheet.deleteRow(1, 2),
+        moveRow: (worksheet) => worksheet.moveRow(0, 2),
+        insertColumn: (worksheet) => worksheet.insertColumn(2, 1, true),
+        deleteColumn: (worksheet) => worksheet.deleteColumn(1, 1),
+        moveColumn: (worksheet) => worksheet.moveColumn(2, 0),
+        setMerge: (worksheet) => worksheet.setMerge('B2', 2, 2),
+    };
+    for (const [name, action] of Object.entries(actions)) {
+        it(`keeps the undo and the redo of ${name} right`, () => {
+            const { worksheet } = load({ data: grid(4, 3) });
+            action(worksheet);
+            const changed = worksheet.getData();
+            shift(worksheet);
+            expect(inner(all(worksheet, 'undo'))).to.eql(grid(4, 3));
+            expect(inner(all(worksheet, 'redo'))).to.eql(changed);
+            all(worksheet, 'undo');
+            worksheet.shiftRows(0, 1, false);
+            worksheet.shiftColumns(0, 1, false);
+            expect(all(worksheet, 'redo')).to.eql(changed);
+            expect(all(worksheet, 'undo')).to.eql(grid(4, 3));
+
+            // Each row has one element for each cell, in its place
+            for (const [y, row] of worksheet.records.entries()) {
+                expect(Array.from(worksheet.rows[y].element.children).slice(1)).to.eql(row.map(({ element }) => element));
+                expect(row.map(({ element }) => element.textContent)).to.eql(worksheet.getRowData(y));
+            }
+        });
+    }
+
+    it('keeps the undo and the redo of a sort right', () => {
+        const { worksheet } = load({ data: grid(4, 2) });
+        const rows = () => worksheet.getData().filter((row) => row.some((value) => value !== ''));
+        worksheet.orderBy(0, 1);
+        const sorted = worksheet.getData();
+        worksheet.shiftRows(1, 2, true);
+        worksheet.shiftRows(3, 1, false);
+        all(worksheet, 'undo');
+        expect(rows()).to.eql(grid(4, 2).filter((_, y) => y !== 2));
+        worksheet.shiftRows(worksheet.getData().length, 1, true);
+        all(worksheet, 'redo');
+        expect(rows()).to.eql(sorted.filter((_, y) => y !== 1));
+
+        // Without the column of the sort, the undo and the redo still move the rows
+        worksheet.shiftColumns(0, 1, false);
+        all(worksheet, 'undo');
+        expect(rows()).to.eql([['B1'], ['B2'], ['B4']]);
+        all(worksheet, 'redo');
+        expect(rows()).to.eql([['B4'], ['B2'], ['B1']]);
+    });
+
+    it('keeps the texts of the formulas of a new row in the redo after a shift', () => {
+        const { worksheet } = load({ data: grid(2, 2) });
+        worksheet.insertRow(['=A1', 'x'], 0, false);
+        const text = worksheet.options.data[1][0];
+        worksheet.shiftColumns(2, 1, true);
+        worksheet.undo();
+        worksheet.redo();
+        expect(worksheet.options.data[1]).to.eql([text, 'x', '']);
+    });
+
+    it('moves widths, heights, titles, styles, comments and selections with their cells', () => {
+        const { worksheet } = load({ data: grid(4, 3), columns: [{}, {}, { width: 80, title: 'c' }] });
+        worksheet.setWidth(2, 150);
+        worksheet.setHeight(2, 60);
+        worksheet.setHeader(2, 'new');
+        worksheet.setStyle('C3', 'color', 'red');
+        worksheet.setComments('C3', 'comment');
+        shift(worksheet);
+        const state = () => [worksheet.getWidth(3), worksheet.getHeader(3), worksheet.getCell('D4').style.color, worksheet.getComments('D4')];
+        const changed = state();
+        expect(changed).to.eql([150, 'new', 'red', 'comment']);
+        all(worksheet, 'undo');
+        expect(state()).to.eql([80, 'c', '', '']);
+        all(worksheet, 'redo');
+        expect(state()).to.eql(changed);
+        expect(worksheet.rows[3].element.style.height).to.equal('60px');
+    });
+
+    it('drops the records of deleted cells and keeps the others', () => {
+        const { worksheet } = load({ data: grid(4, 2) });
+        worksheet.setValue('A1', 'x');
+        worksheet.setValue('A3', 'y');
+        worksheet.insertRow(1, 1, false);
+        worksheet.shiftRows(2, 2, false);
+        expect(worksheet.history.records.map(({ action }) => action)).to.eql(['setValue']);
+        expect(all(worksheet, 'undo')).to.eql([
+            ['A1', 'B1'],
+            ['A2', 'B2'],
+            ['A4', 'B4'],
+        ]);
+    });
+
+    it('drops the undo of an insert when another source inserts between its rows', () => {
+        const { worksheet } = load({ data: grid(2, 1) });
+        worksheet.setValue('A1', 'x');
+        worksheet.insertRow(2, 0, false);
+        worksheet.setValue('A4', 'y');
+        worksheet.shiftRows(2, 1, true);
+        expect(worksheet.history.records.map(({ action }) => action)).to.eql(['setValue']);
+        expect(all(worksheet, 'undo')).to.eql([['x'], [''], [''], [''], ['A2']]);
+    });
+
+    it('gives the values of the covered cells back after a shift splits a merged range', () => {
+        const { worksheet } = load({ data: grid(2, 2) });
+        worksheet.setMerge('A1', 2, 2);
+        worksheet.shiftColumns(1, 1, true);
+        expect(worksheet.getMerge()).to.eql({});
+        expect(all(worksheet, 'undo')).to.eql([
+            ['A1', '', 'B1'],
+            ['A2', '', 'B2'],
+        ]);
+    });
+
+    it('keeps the values of deleted cells when a shift drops the redo of an earlier merge', () => {
+        for (const remove of [(sheet: Worksheet) => sheet.deleteRow(1, 1), (sheet: Worksheet) => sheet.deleteColumn(0, 1)]) {
+            const { worksheet } = load({ data: grid(3, 3) }, { confirm: () => true });
+            worksheet.setMerge('A2', 2, 1);
+            remove(worksheet);
+            all(worksheet, 'undo');
+            worksheet.shiftColumns(1, 1, true);
+            all(worksheet, 'redo');
+            all(worksheet, 'undo');
+            expect(worksheet.getData()).to.eql(grid(3, 3).map((row) => [row[0], '', ...row.slice(1)]));
+            expect(worksheet.records[1][2].element.textContent).to.equal('B2');
+            jspreadsheet.destroy(root as Jspreadsheet.JspreadsheetInstanceElement, true);
+        }
+    });
+
+    it('gives the first value back in the undo of a call that changes a cell twice', () => {
+        const { worksheet } = load({ data: [['a']] });
+        worksheet.setValue([
+            { x: 0, y: 0, value: 'b' },
+            { x: 0, y: 0, value: 'c' },
+        ]);
+        worksheet.undo();
+        expect(worksheet.getData()).to.eql([['a']]);
     });
 });

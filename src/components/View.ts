@@ -605,11 +605,11 @@ export class View {
             header.classList.remove('arrow-down');
         }
 
-        // No order specified then toggle order
+        // No order specified then toggle order. shiftColumns can have deleted the column of a sort in the history.
         if (order) {
-            worksheet.headers[column].classList.add('arrow-up');
+            worksheet.headers[column]?.classList.add('arrow-up');
         } else {
-            worksheet.headers[column].classList.add('arrow-down');
+            worksheet.headers[column]?.classList.add('arrow-down');
         }
     }
 

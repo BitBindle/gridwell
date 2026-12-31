@@ -1,3 +1,4 @@
+import { shiftRecords, type Shift } from '../utils/historyShift.js';
 import { injectArray } from '../utils/internalHelpers.js';
 import type { WorksheetHistoryRecord, Worksheet } from '../types/internal';
 
@@ -47,6 +48,17 @@ export class History {
     clear() {
         this.records = [];
         this.index = -1;
+    }
+
+    /**
+     * Move the positions in the records after shiftRows or shiftColumns, so that undo and redo change the same cells as
+     * before. The records that cannot apply any more are dropped.
+     */
+    shift(shift: Shift) {
+        const undoable = shiftRecords(this.records.slice(0, this.index + 1).reverse(), shift, true).reverse();
+        const redoable = shiftRecords(this.records.slice(this.index + 1), shift, false);
+        this.records = [...undoable, ...redoable];
+        this.index = undoable.length - 1;
     }
 
     /** Whether there is a record to undo. */
@@ -108,10 +120,15 @@ export class History {
                     worksheet.tbody.removeChild(worksheet.rows[j].element);
                 }
             }
-            // Remove references
-            worksheet.records.splice(rowIndex, numOfRows);
-            worksheet.options.data.splice(rowIndex, numOfRows);
-            worksheet.rows.splice(rowIndex, numOfRows);
+            // Remove references. The record keeps the elements as they are now, because shiftColumns can have changed them.
+            // So does the data of a delete, because a shift can have removed the record of an earlier change of its cells. The
+            // data of an insert stays, because its redo moves the references of its formulas again.
+            historyRecord.rowRecords = worksheet.records.splice(rowIndex, numOfRows);
+            const rowData = worksheet.options.data.splice(rowIndex, numOfRows);
+            if (historyRecord.action === 'deleteRow') {
+                historyRecord.rowData = rowData;
+            }
+            historyRecord.rowNode = worksheet.rows.splice(rowIndex, numOfRows);
             // The rows that a filter shows keep their place in the results
             worksheet.view.shiftResults(rowIndex, -numOfRows);
         } else {
@@ -123,6 +140,11 @@ export class History {
             // frozen columns again. The merged ranges of the rows are split here.
             for (const row of records) {
                 for (const [x, record] of row.entries()) {
+                    // A column that shiftColumns inserted since has no cell yet
+                    if (!record) {
+                        continue;
+                    }
+                    record.x = x;
                     record.element.style.display = worksheet.headers[x]?.style.display ?? '';
                     record.element.classList.remove('jss_freezed', 'jss_freezed_last');
                     record.element.style.left = '';
@@ -136,6 +158,14 @@ export class History {
             worksheet.options.data = injectArray(worksheet.options.data, rowIndex, data);
 
             worksheet.rows = injectArray(worksheet.rows, rowIndex, historyRecord.rowNode);
+            for (let j = rowIndex; j < rowIndex + historyRecord.numOfRows; j++) {
+                for (let i = 0; i < worksheet.headers.length; i++) {
+                    if (!worksheet.records[j][i]) {
+                        const { element } = worksheet.rows[j];
+                        element.insertBefore(worksheet.rowManager.createRecord(j, i, worksheet.options.data[j][i]), element.children[i + 1]);
+                    }
+                }
+            }
             if (worksheet.view.results) {
                 // The rows that a filter shows keep their place in the results, and the rows that come back show
                 worksheet.view.shiftResults(rowIndex, historyRecord.numOfRows);
@@ -202,24 +232,32 @@ export class History {
             // An editor in a removed column closes without a save
             worksheet.editor.closeIn(0, columnIndex, columnIndex + numOfColumns - 1);
 
-            worksheet.options.columns.splice(columnIndex, numOfColumns);
+            // The record keeps the elements as they are now, because shiftRows can have changed them. Its data is as for rows.
+            const deletes = historyRecord.action === 'deleteColumn';
+            const data: typeof historyRecord.data = [];
+            historyRecord.columns = worksheet.options.columns.splice(columnIndex, numOfColumns);
             for (let i = columnIndex; i < numOfColumns + columnIndex; i++) {
                 worksheet.headers[i].parentNode!.removeChild(worksheet.headers[i]);
                 worksheet.cols[i].colElement.parentNode!.removeChild(worksheet.cols[i].colElement);
             }
-            worksheet.headers.splice(columnIndex, numOfColumns);
-            worksheet.cols.splice(columnIndex, numOfColumns);
-            for (let j = 0; j < historyRecord.data.length; j++) {
+            historyRecord.headers = worksheet.headers.splice(columnIndex, numOfColumns);
+            historyRecord.cols = worksheet.cols.splice(columnIndex, numOfColumns);
+            historyRecord.records = [];
+            for (let j = 0; j < worksheet.records.length; j++) {
                 for (let i = columnIndex; i < numOfColumns + columnIndex; i++) {
                     worksheet.records[j][i].element.parentNode!.removeChild(worksheet.records[j][i].element);
                 }
-                worksheet.records[j].splice(columnIndex, numOfColumns);
-                worksheet.options.data[j].splice(columnIndex, numOfColumns);
+                historyRecord.records[j] = worksheet.records[j].splice(columnIndex, numOfColumns);
+                data[j] = worksheet.options.data[j].splice(columnIndex, numOfColumns);
+            }
+            if (deletes) {
+                historyRecord.data = data;
             }
             // Process footers
             if (worksheet.options.footers) {
-                for (const footer of worksheet.options.footers) {
-                    footer.splice(columnIndex, numOfColumns);
+                const footers = worksheet.options.footers.map((footer) => footer.splice(columnIndex, numOfColumns));
+                if (deletes) {
+                    historyRecord.footers = footers;
                 }
             }
         } else {
@@ -241,7 +279,9 @@ export class History {
                 worksheet.records[j] = injectArray(worksheet.records[j], columnIndex, historyRecord.records[j]);
                 let index = 0;
                 for (let i = columnIndex; i < historyRecord.numOfColumns + columnIndex; i++) {
-                    worksheet.rows[j].element.insertBefore(historyRecord.records[j][index].element, worksheet.rows[j].element.children[i + 1]);
+                    // A row that shiftRows inserted since has no cell yet
+                    const cell = historyRecord.records[j][index]?.element ?? worksheet.rowManager.createRecord(j, i, historyRecord.data[j][index]);
+                    worksheet.rows[j].element.insertBefore(cell, worksheet.rows[j].element.children[i + 1]);
                     index++;
                 }
             }
@@ -257,9 +297,10 @@ export class History {
             worksheet.cols[i].x = i;
         }
 
-        for (const record of worksheet.records) {
+        for (const [y, record] of worksheet.records.entries()) {
             for (let i = columnIndex; i < record.length; i++) {
                 record[i].x = i;
+                record[i].y = y;
             }
         }
 
@@ -365,8 +406,8 @@ export class History {
                 worksheet.view.updateOrderArrow(historyRecord.column, historyRecord.order ? 0 : 1);
                 worksheet.view.updateOrder(rows);
             } else if (historyRecord.action === 'setValue') {
-                // Redo for changes in cells
-                for (const record of historyRecord.records) {
+                // The last change first, because a call of setValue can change a cell twice
+                for (const record of [...historyRecord.records].reverse()) {
                     records.push({
                         x: record.x,
                         y: record.y,

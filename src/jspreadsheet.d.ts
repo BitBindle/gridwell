@@ -3122,6 +3122,8 @@ declare namespace jspreadsheet {
          * in a deleted column closes without a save. Use it to show a change that another source made, for example a
          * server that the worksheet shows. A worksheet in the row source mode does not support it: change the rows of
          * the source and call {@link WorksheetInstance.resetRows}.
+         * Undo and redo change the same cells as before the call. When an older action cannot be undone any more, for example
+         * because a new column is between two columns that it inserted, it and the actions before it leave the history.
          * @param at - The first new column, or the first deleted column. To insert columns after the last one, give the
          *   number of columns.
          * @param count - The number of columns, 1 or more.
@@ -3141,6 +3143,8 @@ declare namespace jspreadsheet {
          * deleted row closes without a save. Use it to show a change that another source made, for example a server
          * that the worksheet shows. A worksheet in the row source mode does not support it: change the rows of the
          * source and call {@link WorksheetInstance.resetRows}.
+         * Undo and redo change the same cells as before the call. When an older action cannot be undone any more, for example
+         * because a new row is between two rows that it inserted, it and the actions before it leave the history.
          * @param at - The first new row, or the first deleted row. To insert rows after the last one, give the number
          *   of rows.
          * @param count - The number of rows, 1 or more.
