@@ -115,6 +115,12 @@ export class History {
             const records = historyRecord.rowRecords.map((row) => {
                 return [...row];
             });
+            // A column can be hidden or shown since the rows left. The merged ranges of the rows are split here.
+            for (const row of records) {
+                for (const [x, record] of row.entries()) {
+                    record.element.style.display = worksheet.headers[x].style.display;
+                }
+            }
             worksheet.records = injectArray(worksheet.records, rowIndex, records);
 
             const data = historyRecord.rowData.map((row) => {

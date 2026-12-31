@@ -558,3 +558,23 @@ describe('Row numbers as texts (#235, #236)', () => {
         expect(firstColumn(worksheet)).to.equal('0,1,2,3,,4,5,6,7,8');
     });
 });
+
+describe('Undo and redo of rows with a hidden column', () => {
+    const cells = (worksheet: Worksheet, y: number) => worksheet.records[y].map((record) => record.element.style.display);
+
+    it('hides the cells of the rows that an undo or a redo gives back when their column was hidden since', () => {
+        const worksheet = jspreadsheet(root, { worksheets: [{ minDimensions: [3, 4] }] })[0];
+
+        worksheet.deleteRow(1, 1);
+        worksheet.hideColumn(1);
+        worksheet.undo();
+        expect(cells(worksheet, 1)).to.eql(['', 'none', '']);
+
+        worksheet.insertRow(1, 3);
+        worksheet.undo();
+        worksheet.showColumn(1);
+        worksheet.hideColumn(2);
+        worksheet.redo();
+        expect(cells(worksheet, 4)).to.eql(['', '', 'none']);
+    });
+});
