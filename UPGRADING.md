@@ -1080,3 +1080,18 @@ selection and the fill handle at the end of the current task.
 
 Delete and a cut on a merged range now give one change for its first cell. Before, `onbeforechange` and `onchange`
 occurred again for each covered cell, with the coordinates of the first cell. The value of the range is the same.
+
+## The filters, the footers and the nested headers of frozen columns stay
+
+With `freezeColumns`, the filter cells, the footer cells and the nested headers of the frozen columns now stay at the
+left with their columns. They get the classes `jss_freezed` and `jss_freezed_last`, as the headers do. Before, they
+scrolled away, so a frozen column showed the filter and the footer of another column.
+
+- A nested header over frozen and other columns shows over its frozen columns and over its other columns that are in the
+  view. It has a `clip-path` and a `padding-left` while a part of it is under the frozen columns.
+- `hideColumn` and `showColumn` change the `colspan` attribute of a nested header, so that it stays over its own columns.
+  A nested header hides when all its columns are hidden. Before, it kept its width and covered the columns after it. The
+  `colspan` in the options does not change.
+- `getFreezeWidth` does not count hidden columns.
+
+No option keeps the old behavior, because it showed filters, footers and titles over the wrong columns.

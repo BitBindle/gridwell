@@ -684,6 +684,9 @@ export class Merges {
 
             this.unmerge(cellName, data);
 
+            // The cells that the range covered have the place of their frozen columns again
+            worksheet.columns.updateFrozenColumns();
+
             // Update selection. The selection events still see the range.
             if (!keepSelection) {
                 worksheet.selection.update(

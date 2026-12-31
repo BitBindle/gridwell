@@ -158,6 +158,11 @@ export class Rows {
     updateFreeze() {
         const worksheet = this.worksheet;
 
+        // The cells of new rows get the place of their frozen columns
+        if (worksheet.options.freezeColumns! > 0) {
+            this.schedulePlace();
+        }
+
         const count = this.getFreezeCount();
         // A worksheet without frozen rows does no work, also no layout
         if (!count && !this.frozen.length) {

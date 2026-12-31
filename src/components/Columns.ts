@@ -26,6 +26,9 @@ function given<T>(width: T | undefined | null | ''): width is T {
 export class Columns {
     readonly worksheet: Worksheet;
 
+    /** The cells of the nested headers, the filters and the footers that placeHeadAndFoot placed. */
+    private placed = new Set<HTMLElement>();
+
     constructor(worksheet: Worksheet) {
         this.worksheet = worksheet;
     }
@@ -809,6 +812,9 @@ export class Columns {
             // The column window reads the widths again
             worksheet.rowSource?.columns?.refresh();
 
+            // The columns after a frozen column move
+            this.updateFrozenColumns();
+
             // On resize column
             worksheet.dispatch('onresizecolumn', worksheet, column, width, oldWidth);
 
@@ -859,10 +865,8 @@ export class Columns {
             worksheet.formulas.setFooter();
         }
 
-        // The line of the frozen pane moves when a frozen column is shown or hidden
-        if (colNumber.some((columnIndex) => columnIndex < worksheet.options.freezeColumns!)) {
-            this.updateFreezePosition();
-        }
+        // The frozen columns, and the nested headers over them, get other places
+        this.updateFrozenColumns();
 
         worksheet.resetSelection();
     }
@@ -902,10 +906,8 @@ export class Columns {
             worksheet.formulas.setFooter();
         }
 
-        // The line of the frozen pane moves when a frozen column is shown or hidden
-        if (colNumber.some((columnIndex) => columnIndex < worksheet.options.freezeColumns!)) {
-            this.updateFreezePosition();
-        }
+        // The frozen columns, and the nested headers over them, get other places
+        this.updateFrozenColumns();
 
         worksheet.resetSelection();
 
@@ -1101,17 +1103,19 @@ export class Columns {
         if (worksheet.options.freezeColumns! > 0) {
             const freezeColumns = Math.min(worksheet.options.freezeColumns!, worksheet.headers.length);
             for (let i = 0; i < freezeColumns; i++) {
-                let columnWidth;
-                if (worksheet.options.columns?.[i]?.width !== undefined) {
-                    columnWidth = parseInt(worksheet.options.columns[i].width);
-                } else {
-                    columnWidth = worksheet.options.defaultColWidth !== undefined ? parseInt(worksheet.options.defaultColWidth) : 100;
-                }
-
-                width += columnWidth;
+                width += this.shownWidth(i);
             }
         }
         return width;
+    }
+
+    /** The width of a column in the options, or 0 when the column is hidden. */
+    private shownWidth(i: number) {
+        const { headers, options } = this.worksheet;
+        if (headers[i].style.display === 'none') {
+            return 0;
+        }
+        return parseInt(options.columns?.[i]?.width ?? options.defaultColWidth ?? 100);
     }
 
     /**
@@ -1128,20 +1132,11 @@ export class Columns {
         // The scroll position is in screen pixels, and the widths and the left of a cell in grid pixels
         // The last frozen column that is not hidden shows the line of the frozen pane, also without a scroll
         const last = this.lastFrozenColumn(freezeColumns);
+        this.placeHeadAndFoot(freezeColumns, last);
         if (scrollLeft > 0) {
             for (let i = 0; i < freezeColumns; i++) {
                 if (i > 0) {
-                    // Must check if the previous column is hidden or not to determin whether the width shoule be added or not!
-                    if (worksheet.options.columns?.[i - 1]?.type !== 'hidden') {
-                        let columnWidth;
-                        if (worksheet.options.columns?.[i - 1]?.width !== undefined) {
-                            columnWidth = parseInt(worksheet.options.columns[i - 1].width);
-                        } else {
-                            columnWidth = worksheet.options.defaultColWidth !== undefined ? parseInt(worksheet.options.defaultColWidth) : 100;
-                        }
-
-                        width += parseInt(columnWidth);
-                    }
+                    width += this.shownWidth(i - 1);
                 }
                 // Only the cells of the last column, or of a column that was the last before, get a change of the line
                 const isLast = i === last;
@@ -1155,12 +1150,17 @@ export class Columns {
                 const shifted = `${Math.max(0, toGrid(worksheet, scrollLeft) - 1)}px`;
                 const frozenRows = worksheet.rowManager.getFreezeCount();
                 forEachRecordRow(worksheet, (j) => {
-                    if (worksheet.rows[j] && worksheet.records[j][i]) {
-                        worksheet.records[j][i].element.classList.add('jss_freezed');
+                    const cell = worksheet.rows[j] && worksheet.records[j][i]?.element;
+                    if (cell) {
+                        cell.classList.add('jss_freezed');
                         if (isLast || wasLast) {
-                            worksheet.records[j][i].element.classList.toggle('jss_freezed_last', isLast);
+                            cell.classList.toggle('jss_freezed_last', isLast);
                         }
-                        worksheet.records[j][i].element.style.left = j < frozenRows ? `${width}px` : shifted;
+                        // The record of each cell of a merged range has the element of the first cell, which is in one row
+                        // and starts in one column
+                        if (cell.parentNode === worksheet.rows[j].element && parseInt(cell.getAttribute('data-x')!) === i) {
+                            cell.style.left = j < frozenRows ? `${width}px` : shifted;
+                        }
                     }
                 });
             }
@@ -1180,6 +1180,102 @@ export class Columns {
 
         // Place the corner in the correct place
         worksheet.selection.updateCorner();
+    }
+
+    /**
+     * Place the cells of the nested headers, the filters and the footers of the frozen columns, as updateFreezePosition
+     * places the headers.
+     * @param freezeColumns - The number of frozen columns.
+     * @param last - The last frozen column that shows.
+     */
+    private placeHeadAndFoot(freezeColumns: number, last: number) {
+        const worksheet = this.worksheet;
+        const placed = new Set<HTMLElement>();
+        const scrolled = worksheet.content.scrollLeft > 0;
+        function place(cell: HTMLElement, left: number, isLast: boolean) {
+            placed.add(cell);
+            cell.classList.toggle('jss_freezed', scrolled);
+            cell.classList.toggle('jss_freezed_last', isLast);
+            cell.style.left = scrolled ? `${left}px` : '';
+        }
+
+        if (freezeColumns > 0) {
+            // The left of each frozen column
+            const lefts = [this.getIndexWidth()];
+            for (let i = 1; i < freezeColumns; i++) {
+                lefts.push(lefts[i - 1] + this.shownWidth(i - 1));
+            }
+            // The cells of the filters and the footers, after the row number
+            for (const row of [worksheet.filter, ...(worksheet.tfoot?.children ?? [])]) {
+                for (let i = 0; i < freezeColumns && row?.children[i + 1]; i++) {
+                    place(row.children[i + 1] as HTMLElement, lefts[i], i === last);
+                }
+            }
+            const shifted = Math.max(0, toGrid(worksheet, worksheet.content.scrollLeft) - 1);
+            for (const { cell, first, end } of this.nestedHeaders()) {
+                if (first >= freezeColumns) {
+                    continue;
+                }
+                // The columns of a nested header that are not frozen scroll under the frozen columns. The left part of the
+                // header, as wide as the columns that scrolled away, does not show, so the header shows over its other
+                // columns, with its title in the middle of them. A sticky cell cannot go past the end of the table, so a
+                // header of the last columns cannot stay in its place and lose its right part.
+                let rest = 0;
+                for (let i = freezeColumns; i < end; i++) {
+                    rest += this.shownWidth(i);
+                }
+                const hidden = Math.min(shifted, rest);
+                place(cell, lefts[first] - hidden, end === freezeColumns);
+                cell.style.clipPath = hidden ? `inset(0px 0px 0px ${hidden}px)` : '';
+                // The cells of the header have a padding of 2 pixels
+                cell.style.paddingLeft = hidden ? `${hidden + 2}px` : '';
+            }
+        }
+
+        // The cells of the columns that are not frozen any more
+        for (const cell of this.placed) {
+            if (!placed.has(cell)) {
+                cell.classList.remove('jss_freezed', 'jss_freezed_last');
+                cell.style.left = '';
+                cell.style.clipPath = '';
+                cell.style.paddingLeft = '';
+            }
+        }
+        this.placed = placed;
+    }
+
+    /**
+     * The cells of the nested headers, each with its first column and the column after its last column. The colspan of a
+     * nested header in the options does not count the columns with the type hidden.
+     */
+    private *nestedHeaders() {
+        const worksheet = this.worksheet;
+        for (const [j, headers] of (worksheet.options.nestedHeaders ?? []).entries()) {
+            const row = worksheet.thead.children[j];
+            if (!row?.classList.contains('jss_nested')) {
+                return;
+            }
+            let end = 0;
+            for (const [k, header] of headers.entries()) {
+                const first = end;
+                for (let count = Number(header.colspan) || 1; count > 0 && end < worksheet.headers.length; end++) {
+                    if (worksheet.options.columns?.[end]?.type !== 'hidden') {
+                        count--;
+                    }
+                }
+                yield { cell: row.children[k + 1] as HTMLElement, first, end };
+            }
+        }
+    }
+
+    /** Give each nested header a colspan of its columns that are not hidden. A nested header without such a column hides. */
+    private updateNestedSpans() {
+        const headers = this.worksheet.headers;
+        for (const { cell, first, end } of this.nestedHeaders()) {
+            const count = headers.slice(first, end).filter((header) => header.style.display !== 'none').length;
+            cell.style.display = count ? '' : 'none';
+            cell.setAttribute('colspan', count || 1);
+        }
     }
 
     /**
@@ -1215,9 +1311,10 @@ export class Columns {
     }
 
     /**
-     * Place the frozen columns again after the columns changed, when the worksheet has frozen columns.
+     * Place the nested headers after the columns changed, and the frozen columns when the worksheet has them.
      */
     updateFrozenColumns() {
+        this.updateNestedSpans();
         if (this.worksheet.options.freezeColumns! > 0) {
             this.updateFreezePosition();
         }

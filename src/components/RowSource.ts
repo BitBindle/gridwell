@@ -1420,6 +1420,8 @@ export class RowSource {
         }
         if (parts) {
             this.applyMerges();
+            // Another cell can show a range in a frozen column
+            worksheet.columns.updateFrozenColumns();
         }
         // The view starts after the frozen rows, so its place moves when they get another height
         if (this.wantedTop !== null) {
@@ -1475,7 +1477,8 @@ export class RowSource {
      * @returns The first cells of the ranges that are left out.
      */
     replaceMerges(merges: Record<string, [number, number]>) {
-        const checked = checkMerges(merges, this.worksheet.headers.length, this.count, this.merges);
+        const worksheet = this.worksheet;
+        const checked = checkMerges(merges, worksheet.headers.length, this.count, this.merges);
         // The new ranges come first: a first cell in a column with the type hidden that clearMerges renders again reads
         // its range from them (Cells.getColumnIndex)
         this.merges = checked.merges;
@@ -1486,6 +1489,8 @@ export class RowSource {
             this.moveWindow(this.from, this.to);
         } else {
             this.applyMerges();
+            // The cells that a range covered have the place of their frozen columns again
+            worksheet.columns.updateFrozenColumns();
         }
         return checked.refused;
     }
