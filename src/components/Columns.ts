@@ -816,7 +816,7 @@ export class Columns {
             worksheet.rowSource?.columns?.refresh();
 
             // The columns after a frozen column move
-            this.updateFrozenColumns([column].flat());
+            this.schedulePlace([column].flat().some((x) => x < worksheet.options.freezeColumns!) ? 'all' : 'nested');
 
             // On resize column
             worksheet.dispatch('onresizecolumn', worksheet, column, width, oldWidth);
@@ -1319,7 +1319,7 @@ export class Columns {
 
     /**
      * Place the nested headers after the columns changed, and the frozen columns when the worksheet has them.
-     * @param changed - The columns that got another width, or were hidden or shown. Without it, all columns. When none of
+     * @param changed - The columns that were hidden or shown. Without it, all columns. When none of
      * them is frozen, the frozen columns keep their place, and only a nested header over frozen and other columns moves.
      */
     updateFrozenColumns(changed?: number[]) {
@@ -1330,7 +1330,7 @@ export class Columns {
         }
         if (!changed || changed.some((x) => x < freezeColumns)) {
             this.updateFreezePosition();
-        } else if (this.worksheet.options.nestedHeaders?.length) {
+        } else {
             this.schedulePlace('nested');
         }
     }
@@ -1341,6 +1341,10 @@ export class Columns {
      * @param what - The nested headers, with the filters and the footers, or also all cells of the frozen columns.
      */
     schedulePlace(what: 'nested' | 'all') {
+        const { freezeColumns, nestedHeaders } = this.worksheet.options;
+        if (!(freezeColumns! > 0) || (what === 'nested' && !nestedHeaders?.length)) {
+            return;
+        }
         const waits = this.scheduled !== null;
         this.scheduled = what === 'all' ? what : (this.scheduled ?? what);
         if (waits) {

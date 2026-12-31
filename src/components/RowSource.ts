@@ -1307,6 +1307,12 @@ export class RowSource {
      */
     reset(options?: { count?: number; runs?: jspreadsheet.RowRun[]; merges?: Record<string, [number, number]> }) {
         const worksheet = this.worksheet;
+        // setFreeze changed the number of frozen rows, and the table has the old ones. The scroll position stays, so the view
+        // starts higher or lower by the difference.
+        if (this.wantedTop !== null) {
+            const old = Array.from(worksheet.tbody.children).indexOf(this.top);
+            this.wantedTop += this.layout.offsetOf(this.frozenCount()) - this.layout.offsetOf(old);
+        }
         const view = this.viewRow();
         this.clearMerges();
         // The application takes the edit before the focus goes to the table, so the blur of the editor does not save it

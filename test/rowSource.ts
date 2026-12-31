@@ -430,6 +430,17 @@ describe('The row source mode', () => {
         expect(first()).to.eql([0, 1, 2, 3, 4]);
     });
 
+    it('has the rows after the frozen rows when setFreeze changes their number and the content cannot scroll', () => {
+        for (const rows of [3, 0, 1]) {
+            const { worksheet } = build({ count: 8 }, { freezeRows: 3 });
+            Object.defineProperty(worksheet.content, 'scrollTop', { get: () => 0, set() {} });
+            worksheet.setFreeze(rows);
+            const attached = Array.from(worksheet.tbody.querySelectorAll('tr[data-y]'), (row) => Number(row.getAttribute('data-y')));
+            expect(attached).to.eql([0, 1, 2, 3, 4, 5, 6, 7]);
+            jspreadsheet.destroy(root as Jspreadsheet.JspreadsheetInstanceElement, true);
+        }
+    });
+
     it('replaces the merged ranges of the source with replaceMerges', () => {
         const { worksheet } = build({ runs: [{ first: 4, last: 4, hidden: true }] }, { mergeCells: { A2: [2, 2] } });
 

@@ -516,10 +516,11 @@ describe('The cells around the rows of the frozen columns (issue #294)', () => {
         expect(spans()).to.eql([2, 7]);
     });
 
-    it('places the frozen columns after a hidden column, and again after setWidth', () => {
+    it('places the frozen columns after a hidden column, and again after setWidth', async () => {
         const worksheet = create({}, 250);
 
         worksheet.setWidth(0, 60);
+        await Promise.resolve();
         expect(lefts(worksheet.headerContainer)).to.eql(['50px', '110px', '']);
 
         worksheet.hideColumn(0);
@@ -575,7 +576,7 @@ describe('The cells around the rows of the frozen columns (issue #294)', () => {
         expect(placed(3)).to.eql(expected);
     });
 
-    it('reads the layout at most once for a loop over columns that are not frozen', async () => {
+    it('places the frozen columns once for a loop of setWidth, and for a loop of hideColumn over other columns', async () => {
         const nestedHeaders = [
             [
                 { title: 'N', colspan: 4 },
@@ -596,16 +597,25 @@ describe('The cells around the rows of the frozen columns (issue #294)', () => {
             action();
             const during = reads;
             await Promise.resolve();
-            return [during, reads > 0];
+            return [during, reads];
         };
         const before = nested(worksheet)[0].style.clipPath;
 
-        const setWidths = () => [2, 3, 4].forEach((x) => worksheet.setWidth(x, 60));
-        expect(await countReads(setWidths)).to.eql([0, true]);
+        // The placement of the new worksheet comes first
+        await Promise.resolve();
+        // A loop reads as often as one call, and only after the loop
+        const one = await countReads(() => worksheet.setWidth(9, 60));
+        expect(one[0]).to.equal(0);
+        expect(await countReads(() => [2, 3, 4].forEach((x) => worksheet.setWidth(x, 60)))).to.eql(one);
         // The columns C and D are narrower, so less of the nested header is under the frozen columns
         expect([before, nested(worksheet)[0].style.clipPath]).to.eql(['inset(0px 0px 0px 200px)', 'inset(0px 0px 0px 120px)']);
 
-        expect(await countReads(() => [5, 6].forEach((x) => worksheet.hideColumn(x)))).to.eql([0, true]);
+        const hidden = await countReads(() => worksheet.hideColumn(8));
+        expect(await countReads(() => [5, 6].forEach((x) => worksheet.hideColumn(x)))).to.eql(hidden);
+
+        const frozen = await countReads(() => worksheet.setWidth(0, 70));
+        expect(await countReads(() => [0, 1].forEach((x) => worksheet.setWidth(x, 80)))).to.eql(frozen);
+        expect(lefts(worksheet.headerContainer)).to.eql(['50px', '130px', '']);
     });
 
     it('draws the line of the frozen pane on the last nested header that shows', () => {
@@ -624,5 +634,18 @@ describe('The cells around the rows of the frozen columns (issue #294)', () => {
         expect(lines()).to.eql([true, false, false]);
         worksheet.showColumn(1);
         expect(lines()).to.eql([false, true, false]);
+    });
+
+    it('removes the place of a frozen column from a row that an undo gives back when the column is not frozen now', async () => {
+        const worksheet = create({}, 250);
+        worksheet.deleteRow(3, 1);
+        worksheet.setFreeze(0, 1);
+        worksheet.undo();
+        await Promise.resolve();
+        const cells = worksheet.records[3].slice(0, 2).map(({ element }) => [element.style.left, element.classList.contains('jss_freezed')]);
+        expect(cells).to.eql([
+            ['249px', true],
+            ['', false],
+        ]);
     });
 });
