@@ -193,23 +193,23 @@ export class Merges {
     }
 
     /**
-     * Put the first cell of each merged range in the first row of the range that is in the table, with the rowspan of the
-     * rows of the range from there. With lazy loading, pagination or a filter, the first row of a range can be outside the
-     * table while other rows of the range are in it. The other cells of the range are hidden, so without this, the later
-     * cells of these rows would move under other headers. The first cell changes places with the hidden cell of that row,
-     * so each row keeps all its cells. Call it after the rows in the table change, before updateTabStop, because a cell
-     * that moves loses the focus.
+     * Put the first cell of each merged range in the first row of the range that shows, with the number of rows of the
+     * range that show as its rowspan. With lazy loading, pagination or a filter, the first row of a range can be outside
+     * the table while other rows of the range are in it, and hideRow can hide rows of a range. The other cells of the range
+     * are hidden, so without this, the later cells of these rows would move under other headers. The first cell changes
+     * places with the hidden cell of that row, so each row keeps all its cells. Call it after the rows in the table change
+     * or after rows are hidden or shown, before updateTabStop, because a cell that moves loses the focus.
      * @param added - The first cells of new ranges, when the rows in the table did not change. Without it, all ranges.
      */
     place(added?: string[]) {
         const worksheet = this.worksheet;
         const merges = worksheet.options.mergeCells;
-        // The row source mode merges the part of a range in its window
+        // The row source mode merges the part of a range in its window, and calls placeWindow
         if (worksheet.rowSource || !merges) {
             return;
         }
-        // With all rows in the table, each range is in its place, unless the last call left it in another place
-        const partial = worksheet.tbody.children.length < worksheet.rows.length;
+        // When all rows show, each range is in its place, unless the last call left it in another place
+        const partial = worksheet.tbody.children.length < worksheet.rows.length || worksheet.rowManager.hides;
         if (!partial && !this.partial) {
             return;
         }
@@ -219,8 +219,10 @@ export class Merges {
             return;
         }
         // The rows in the table are in the order of their numbers
-        const attached = Array.from(worksheet.tbody.children, (row) => parseInt(row.getAttribute('data-y')!));
-        // The number of attached rows before row y
+        const attached = (Array.from(worksheet.tbody.children) as HTMLElement[])
+            .filter((row) => row.style.display !== 'none')
+            .map((row) => parseInt(row.getAttribute('data-y')!));
+        // The number of rows that show before row y
         function before(y: number) {
             let low = 0;
             let high = attached.length;
@@ -245,19 +247,54 @@ export class Merges {
             }
             const first = before(y1);
             const end = before(y1 + merge[1]);
-            const offset = first < end ? attached[first] - y1 : 0;
-            if (offset !== (this.displaced.get(cell)?.offset ?? 0)) {
-                // The editor would lose the focus with its cell, so it closes as when its row leaves the table
-                if (worksheet.editor.isOpen() && worksheet.editor.cell === cell) {
-                    worksheet.editor.detach();
-                }
-                this.toFirstRow(cell);
-                if (offset > 0) {
-                    this.toRow(cell, merge, offset);
-                }
-            }
-            cell.setAttribute('rowspan', first < end ? end - first : merge[1]);
+            this.placeCell(cell, merge, first < end ? attached[first] - y1 : 0, end - first);
         }
+    }
+
+    /**
+     * As place, for a range that mergeWindow merged in the row source mode, when rows of the range are hidden.
+     * @returns True when the first cell of the range is in another row now.
+     */
+    placeWindow(cellName: string) {
+        const worksheet = this.worksheet;
+        const merge = worksheet.options.mergeCells![cellName] as MergeInfo;
+        const [x, y1] = getIdFromColumnName(cellName);
+        let offset = -1;
+        let count = 0;
+        for (let k = 0; k < merge[1]; k++) {
+            if (worksheet.rows[y1 + k].element.style.display !== 'none') {
+                offset = offset < 0 ? k : offset;
+                count++;
+            }
+        }
+        if (merge[1] > 1 && count < merge[1]) {
+            this.placeCell(worksheet.records[y1][x].element, merge, Math.max(0, offset), count);
+        }
+        return offset > 0;
+    }
+
+    /** Is the first cell of a range in another row than the first row of the range. */
+    isDisplaced(cell: HTMLTableCellElement) {
+        return this.displaced.has(cell);
+    }
+
+    /**
+     * Put the first cell of a range offset rows below the first row of the range, with count rows as its rowspan. When no
+     * row of the range shows, count is 0, and the cell gets all rows of the range.
+     */
+    private placeCell(cell: HTMLTableCellElement, merge: MergeInfo, offset: number, count: number) {
+        const worksheet = this.worksheet;
+        if (offset !== (this.displaced.get(cell)?.offset ?? 0)) {
+            // The editor would lose the focus with its cell, so it closes as when its row leaves the table
+            if (worksheet.editor.isOpen() && worksheet.editor.cell === cell) {
+                worksheet.editor.detach();
+            }
+            this.toFirstRow(cell);
+            if (offset > 0) {
+                this.toRow(cell, merge, offset);
+            }
+        }
+        cell.setAttribute('rowspan', count || merge[1]);
     }
 
     /** Put the first cell of a range in the place of the cell that it covers, offset rows below the first row of the range. */

@@ -394,32 +394,55 @@ export class Selection {
             y2 = worksheet.rows.length - 1;
         }
 
+        const { area, bounds } = this.areaOf(x1, y1, x2, y2);
+        const [borderLeft, borderTop, borderRight, borderBottom] = bounds;
+
+        const ret = worksheet.dispatch('onbeforeselection', worksheet, borderLeft, borderTop, borderRight, borderBottom, origin);
+        if (ret === false) {
+            return false;
+        }
+
+        // Reset Selection
+        const previousState = worksheet.resetSelection();
+
+        // Keep selected cell
+        worksheet.selection.range = [x1, y1, x2, y2];
+
+        this.paint(area, bounds);
+
+        // The selected cell is the tab stop of the grid
+        this.updateActiveCell(x1, y1, origin);
+
+        // Handle events
+        if (previousState === 0) {
+            worksheet.dispatch('onfocus', worksheet);
+
+            worksheet.clipboard.clearBorder();
+        }
+
+        worksheet.dispatch('onselection', worksheet, borderLeft, borderTop, borderRight, borderBottom, origin);
+
+        // Find corner cell
+        this.updateCorner();
+    }
+
+    /**
+     * The area of a selection between two cells, which grows over the merged ranges that it touches, and its bounds: the
+     * first and the last column and row of the area that show. Both are [left, top, right, bottom].
+     */
+    private areaOf(x1: number, y1: number, x2: number, y2: number): { area: Range; bounds: Range } {
+        const worksheet = this.worksheet;
+
         // Limits
         let borderLeft = null;
         let borderRight = null;
         let borderTop = null;
         let borderBottom = null;
 
-        // Origin & Destination
-        let px: number, ux: number;
-
-        if (parseInt(x1) < parseInt(x2)) {
-            px = parseInt(x1);
-            ux = parseInt(x2);
-        } else {
-            px = parseInt(x2);
-            ux = parseInt(x1);
-        }
-
-        let py: number, uy: number;
-
-        if (parseInt(y1) < parseInt(y2)) {
-            py = parseInt(y1);
-            uy = parseInt(y2);
-        } else {
-            py = parseInt(y2);
-            uy = parseInt(y1);
-        }
+        let px = Math.min(x1, x2);
+        let ux = Math.max(x1, x2);
+        let py = Math.min(y1, y2);
+        let uy = Math.max(y1, y2);
 
         // Verify merged columns
         for (let i = px; i <= ux; i++) {
@@ -485,16 +508,15 @@ export class Selection {
             borderBottom = uy;
         }
 
-        const ret = worksheet.dispatch('onbeforeselection', worksheet, borderLeft, borderTop, borderRight, borderBottom, origin);
-        if (ret === false) {
-            return false;
-        }
+        return { area: [px, py, ux, uy], bounds: [borderLeft, borderTop, borderRight, borderBottom] };
+    }
 
-        // Reset Selection
-        const previousState = worksheet.resetSelection();
-
-        // Keep selected cell
-        worksheet.selection.range = [x1, y1, x2, y2];
+    /** Give the selected cell, the cells of the area that show, their headers and their rows the classes of the selection. */
+    private paint(area: Range, bounds: Range) {
+        const worksheet = this.worksheet;
+        const [px, py, ux, uy] = area;
+        const [borderLeft, borderTop, borderRight, borderBottom] = bounds;
+        const [x1, y1] = this.range!;
 
         // Add selected cell
         if (worksheet.records[y1][x1]) {
@@ -542,58 +564,39 @@ export class Selection {
             }
         }
 
-        worksheet.selection.bounds = [borderLeft, borderTop, borderRight, borderBottom];
-
-        // The selected cell is the tab stop of the grid
-        this.updateActiveCell(x1, y1, origin);
-
-        // Handle events
-        if (previousState === 0) {
-            worksheet.dispatch('onfocus', worksheet);
-
-            worksheet.clipboard.clearBorder();
-        }
-
-        worksheet.dispatch('onselection', worksheet, borderLeft, borderTop, borderRight, borderBottom, origin);
-
-        // Find corner cell
-        this.updateCorner();
+        this.bounds = bounds;
     }
 
     /**
-     * The selection of the row source mode. It can hold rows outside the window. Only the rows with a record get the
-     * classes now. A row that the window adds later gets them from the row source.
+     * Draw the selection again for the rows that show now, for example after showRow. The selected range stays, and no event
+     * occurs.
      */
-    private updateInRowSource(x1: number | null, y1: number | null, x2: number | null | undefined, y2: number | null | undefined, origin?: Event) {
+    redraw() {
+        const worksheet = this.worksheet;
+        const range = this.range;
+        if (!range) {
+            return;
+        }
+        const [x1, y1, x2, y2] = range.map(Number) as Range;
+        if (worksheet.rowSource) {
+            this.bounds = this.sourceBounds(x1, y1, x2, y2);
+            worksheet.rowSource.selectRows();
+        } else if (worksheet.records[y1]?.[x1] && worksheet.records[y2]?.[x2]) {
+            this.clearCells();
+            const { area, bounds } = this.areaOf(x1, y1, x2, y2);
+            this.paint(area, bounds);
+        }
+        this.updateCorner();
+    }
+
+    /** The bounds of a selection between two cells in the row source mode, as areaOf gives them. */
+    private sourceBounds(x1: number, y1: number, x2: number, y2: number): Range {
         const worksheet = this.worksheet;
         const source = worksheet.rowSource!;
-        const lastColumn = worksheet.headers.length - 1;
-        const lastRow = source.count - 1;
-        if (y1 == null) {
-            if (x1 == null) {
-                return;
-            }
-            y1 = 0;
-            y2 = lastRow;
-        } else if (x1 == null) {
-            x1 = 0;
-            x2 = lastColumn;
-        }
-        let a = Math.min(parseInt(x1), lastColumn);
-        let b = Math.min(parseInt(y1), lastRow);
-        let c = Math.min(parseInt(x2 ?? x1), lastColumn);
-        let d = Math.min(parseInt(y2 ?? y1), lastRow);
-        // A selection inside one merged range, from a cell that the range hides, goes to the first cell of the range. With a
-        // column window, a part of a range in the window starts with such a cell. A larger selection stays as given.
-        const first = source.firstCellOf(a, b);
-        if (first && source.firstCellOf(c, d)?.join() === first.join()) {
-            a = c = first[0];
-            b = d = first[1];
-        }
-        let px = Math.min(a, c);
-        let ux = Math.max(a, c);
-        let py = Math.min(b, d);
-        let uy = Math.max(b, d);
+        let px = Math.min(x1, x2);
+        let ux = Math.max(x1, x2);
+        let py = Math.min(y1, y2);
+        let uy = Math.max(y1, y2);
 
         // The selection grows until it holds each merged range that it touches
         let grown = true;
@@ -630,10 +633,41 @@ export class Selection {
                 borderRight = i;
             }
         }
-        borderLeft = borderLeft ?? 0;
-        borderRight = borderRight ?? 0;
-        const top = borderTop ?? py;
-        const bottom = borderBottom ?? uy;
+        return [borderLeft ?? 0, borderTop ?? py, borderRight ?? 0, borderBottom ?? uy];
+    }
+
+    /**
+     * The selection of the row source mode. It can hold rows outside the window. Only the rows with a record get the
+     * classes now. A row that the window adds later gets them from the row source.
+     */
+    private updateInRowSource(x1: number | null, y1: number | null, x2: number | null | undefined, y2: number | null | undefined, origin?: Event) {
+        const worksheet = this.worksheet;
+        const source = worksheet.rowSource!;
+        const lastColumn = worksheet.headers.length - 1;
+        const lastRow = source.count - 1;
+        if (y1 == null) {
+            if (x1 == null) {
+                return;
+            }
+            y1 = 0;
+            y2 = lastRow;
+        } else if (x1 == null) {
+            x1 = 0;
+            x2 = lastColumn;
+        }
+        let a = Math.min(parseInt(x1), lastColumn);
+        let b = Math.min(parseInt(y1), lastRow);
+        let c = Math.min(parseInt(x2 ?? x1), lastColumn);
+        let d = Math.min(parseInt(y2 ?? y1), lastRow);
+        // A selection inside one merged range, from a cell that the range hides, goes to the first cell of the range. With a
+        // column window, a part of a range in the window starts with such a cell. A larger selection stays as given.
+        const first = source.firstCellOf(a, b);
+        if (first && source.firstCellOf(c, d)?.join() === first.join()) {
+            a = c = first[0];
+            b = d = first[1];
+        }
+        const bounds = this.sourceBounds(a, b, c, d);
+        const [borderLeft, top, borderRight, bottom] = bounds;
 
         if (worksheet.dispatch('onbeforeselection', worksheet, borderLeft, top, borderRight, bottom, origin) === false) {
             return false;
@@ -641,7 +675,7 @@ export class Selection {
 
         const previousState = worksheet.resetSelection();
         worksheet.selection.range = [a, b, c, d];
-        worksheet.selection.bounds = [borderLeft, top, borderRight, bottom];
+        worksheet.selection.bounds = bounds;
 
         for (let i = borderLeft; i <= borderRight; i++) {
             if (worksheet.options.columns?.[i]?.type !== 'hidden' && worksheet.cols[i].colElement.style.display !== 'none') {
@@ -1339,6 +1373,18 @@ export class Selection {
         return row;
     }
 
+    /** The row that shows the merged range whose first cell is (x, y) when row y is hidden, else y. */
+    private shownRow(x: number, y: number) {
+        const { records, rows, rowSource } = this.worksheet;
+        if (rowSource ? !rowSource.layout.isHidden(y) : rows[y]?.element.style.display !== 'none') {
+            return y;
+        }
+        // The first cell is in the row that shows it. In the row source mode, another cell can show the range.
+        const shown = rowSource ? rowSource.shownCell(x, y) : [x, y];
+        const row = records[shown[1]]?.[shown[0]]?.element.parentNode as HTMLElement | undefined;
+        return row ? parseInt(row.getAttribute('data-y')!) : y;
+    }
+
     /**
      * A copy of the selected range, where a move of the keys starts. When the selection is one cell that does not show,
      * in a hidden row, in a hidden column or in a column of width 0, the active cell took the tab stop, and a move without Shift starts from
@@ -1351,6 +1397,12 @@ export class Selection {
         const active = worksheet.selection.activeCell;
         if (!shiftKey && active && range[0] === range[2] && range[1] === range[3]) {
             const td = worksheet.records[range[1]]?.[range[0]]?.element;
+            // The first cell of a merged range whose first row is hidden is in the first row of the range that shows. The
+            // cells next to it in the hidden row do not show, so the move starts in the row of the cell.
+            const y = this.shownRow(range[0], range[1]);
+            if (y !== range[1]) {
+                return [range[0], y, range[0], y];
+            }
             if (
                 td &&
                 td !== active &&

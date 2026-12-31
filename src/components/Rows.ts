@@ -27,6 +27,9 @@ export class Rows {
     /** Places the header rows again when a header row changes its height. Only a header of more than one row has it. */
     private headerObserver: ResizeObserver | null = null;
 
+    /** True after the first hideRow. A row keeps its display when it moves or leaves, so this never goes back to false. */
+    hides = false;
+
     constructor(worksheet: Worksheet) {
         this.worksheet = worksheet;
     }
@@ -1049,6 +1052,8 @@ export class Rows {
         // The row source mode keeps the hidden rows in its layout
         if (worksheet.rowSource) {
             worksheet.rowSource.setLayout(rowNumber, { hidden: false });
+            worksheet.selection.redraw();
+            worksheet.selection.updateTabStop();
             return;
         }
 
@@ -1056,10 +1061,17 @@ export class Rows {
             worksheet.rows[rowIndex].element.style.display = '';
         });
 
+        // The first row of a merged range can show again
+        worksheet.merges.place();
+
         // The rows after a frozen row move
         if (rowNumber.some((rowIndex) => rowIndex < this.getFreezeCount())) {
             this.schedulePlace();
         }
+
+        // A row inside the selected range gets the selection
+        worksheet.selection.redraw();
+        worksheet.selection.updateTabStop();
     }
 
     /**
@@ -1079,9 +1091,13 @@ export class Rows {
             return;
         }
 
+        this.hides = true;
         rowNumber.forEach((rowIndex) => {
             worksheet.rows[rowIndex].element.style.display = 'none';
         });
+
+        // The first row of a merged range can be hidden now
+        worksheet.merges.place();
 
         // The rows after a frozen row move
         if (rowNumber.some((rowIndex) => rowIndex < this.getFreezeCount())) {

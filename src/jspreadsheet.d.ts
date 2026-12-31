@@ -2547,7 +2547,7 @@ declare namespace jspreadsheet {
         hideIndex: () => void;
 
         /**
-         * Hide Row.
+         * Hide Row. A merged range shows in its rows that are not hidden, with the value of its first cell.
          * @param rowNumber - Row indexes.
          */
         hideRow: (rowNumber: number | number[]) => void;
@@ -3160,7 +3160,7 @@ declare namespace jspreadsheet {
         showIndex: () => void;
 
         /**
-         * Show hidden row.
+         * Show hidden row. When the row is inside the selected range, its cells are selected again, without an event.
          * @param rowNumber - Row index.
          */
         showRow: (rowNumber: number | number[]) => void;

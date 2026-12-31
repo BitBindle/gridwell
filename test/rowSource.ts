@@ -377,10 +377,28 @@ describe('The row source mode', () => {
 
         // The window would start at row 59985, and the range starts at row 59899
         expect(worksheet.rowWindow()![0]).to.equal(59899);
-        expect(Number(worksheet.getCell('A59900').getAttribute('rowspan'))).to.equal(worksheet.rowWindow()![1] - 59899 + 1);
+        // The hidden rows 60011 and 60012 do not count
+        expect(Number(worksheet.getCell('A59900').getAttribute('rowspan'))).to.equal(worksheet.rowWindow()![1] - 59899 + 1 - 2);
         expect(worksheet.rows[60010].element).to.not.equal(undefined);
         expect(worksheet.rows[60011].element.style.display).to.equal('none');
-        expect(worksheet.getCell('B60010').getAttribute('rowspan')).to.equal('5');
+        expect(worksheet.getCell('B60010').getAttribute('rowspan')).to.equal('3');
+    });
+
+    it('keeps the first row after the frozen rows in the window when a frozen row is hidden, shown or gets another height', () => {
+        const { worksheet } = build({}, { freezeRows: 2 });
+        worksheet.scrollToRow(500);
+        worksheet.scrollToRow(2);
+        expect(worksheet.rowWindow()![0]).to.equal(2);
+
+        worksheet.hideRow(1);
+        expect(worksheet.rowWindow()![0]).to.equal(2);
+        expect(worksheet.rows[2].element.isConnected).to.equal(true);
+
+        worksheet.showRow(1);
+        expect(worksheet.rowWindow()![0]).to.equal(2);
+
+        worksheet.setHeight(1, 5);
+        expect(worksheet.rowWindow()![0]).to.equal(2);
     });
 
     it('replaces the merged ranges of the source with replaceMerges', () => {
@@ -389,7 +407,7 @@ describe('The row source mode', () => {
         expect(worksheet.replaceMerges({ B3: [1, 3] })).to.eql([]);
 
         expect(worksheet.getCell('A2').getAttribute('colspan')).to.equal(null);
-        expect(worksheet.getCell('B3').getAttribute('rowspan')).to.equal('3');
+        expect(worksheet.getCell('B3').getAttribute('rowspan')).to.equal('2');
         expect(worksheet.rows[4].element.style.display).to.equal('none');
     });
 

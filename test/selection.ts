@@ -1123,3 +1123,66 @@ describe('The classes of a selection in a hidden row or column (issue #292)', ()
         expect(marked()).to.eql([]);
     });
 });
+
+describe('showRow inside the selected range (issue #295)', () => {
+    for (const source of [false, true]) {
+        const mode = source ? 'with a row source' : 'without a row source';
+        const create = () => {
+            const row = (y: number) => ['a', 'b', 'c'].map((letter) => `${letter}${y + 1}`);
+            const data = Array.from({ length: 6 }, (_, y) => row(y));
+            const events: unknown[][] = [];
+            const worksheet = jspreadsheet(root, {
+                onselection: (_, ...args) => events.push(args.slice(0, 4)),
+                worksheets: [source ? { minDimensions: [3, 1], tableOverflow: true, rowSource: { count: 6, row } } : { data }],
+            })[0];
+            return { worksheet, events };
+        };
+        const classOf = (name: string) => Array.from(root.querySelectorAll(`tbody td.${name}`)).map((cell) => cell.textContent);
+
+        it(`selects the row that shows again, ${mode}`, () => {
+            const { worksheet, events } = create();
+            worksheet.hideRow(2);
+            worksheet.updateSelectionFromCoords(0, 1, 1, 3);
+            expect(classOf('highlight')).to.eql(['a2', 'b2', 'a4', 'b4']);
+
+            worksheet.showRow(2);
+
+            expect(classOf('highlight')).to.eql(['a2', 'b2', 'a3', 'b3', 'a4', 'b4']);
+            expect(worksheet.getCell('A3').getAttribute('aria-selected')).to.equal('true');
+            expect(worksheet.rows[2].element.classList.contains('selected')).to.equal(true);
+            expect(worksheet.selection.highlighted.length).to.equal(6);
+            // The selection is the same, so it has no event
+            expect(events).to.eql([[0, 1, 1, 3]]);
+        });
+
+        it(`moves the border of the selection to a row that shows again at its edge, ${mode}`, () => {
+            const { worksheet } = create();
+            worksheet.hideRow([1, 3]);
+            worksheet.updateSelectionFromCoords(0, 1, 1, 3);
+            expect([classOf('highlight-top'), classOf('highlight-bottom')]).to.eql([
+                ['a3', 'b3'],
+                ['a3', 'b3'],
+            ]);
+
+            worksheet.showRow([1, 3]);
+
+            expect([classOf('highlight-top'), classOf('highlight-bottom')]).to.eql([
+                ['a2', 'b2'],
+                ['a4', 'b4'],
+            ]);
+            expect(worksheet.getSelection()).to.eql([0, 1, 1, 3]);
+        });
+
+        it(`gives the tab stop back to the selected cell when its row shows again, ${mode}`, () => {
+            const { worksheet } = create();
+            worksheet.hideRow(2);
+            worksheet.updateSelectionFromCoords(1, 2, 1, 2);
+            expect(worksheet.selection.activeCell!.textContent).to.equal('b4');
+
+            worksheet.showRow(2);
+
+            expect(worksheet.selection.activeCell!.textContent).to.equal('b3');
+            expect(classOf('highlight')).to.eql(['b3']);
+        });
+    }
+});

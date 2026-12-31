@@ -17,7 +17,11 @@ function misplaced(worksheet: Worksheet) {
     const result: string[] = [];
     // The rows that the cell above still takes, by column
     let taken: number[] = [];
-    for (const row of worksheet.tbody.children) {
+    for (const row of worksheet.tbody.querySelectorAll<HTMLElement>('tr:not(.jss_spacer)')) {
+        // The browser gives a hidden row no place, so a rowspan does not count it
+        if (row.style.display === 'none') {
+            continue;
+        }
         const next = taken.map((rows) => Math.max(0, rows - 1));
         let column = 0;
         for (const cell of Array.from(row.children).slice(1) as HTMLTableCellElement[]) {
@@ -259,4 +263,144 @@ describe('A merged range whose first row is not in the table (issue #289)', () =
             }
         });
     }
+});
+
+describe('Hidden rows in a merged range (issue #293)', () => {
+    /** Rows 3 to 6 of the columns B and C are merged. */
+    function create(source: boolean, options: Partial<Jspreadsheet.WorksheetOptions> = {}) {
+        const mergeCells: Record<string, [number, number]> = { B3: [2, 4] };
+        if (!source) {
+            return build({ mergeCells, ...options }, {}, 12);
+        }
+        const row = (y: number) => letters.map((letter) => `${letter}${y + 1}`);
+        return jspreadsheet(root, { worksheets: [{ minDimensions: [4, 1], tableOverflow: true, rowSource: { count: 12, row }, mergeCells, ...options }] })[0];
+    }
+    const place = (worksheet: Worksheet) => {
+        const cell = worksheet.getCell('B3') as HTMLTableCellElement;
+        return [rowOf(cell), cell.rowSpan, cell.textContent];
+    };
+
+    for (const source of [false, true]) {
+        const mode = source ? 'with a row source' : 'without a row source';
+
+        it(`spans only the rows that show, and starts in the first of them, ${mode}`, () => {
+            const worksheet = create(source);
+            const cell = worksheet.getCell('B3');
+
+            worksheet.hideRow(3);
+            expect(place(worksheet)).to.eql([2, 3, 'b3']);
+            expect(misplaced(worksheet)).to.eql([]);
+
+            worksheet.hideRow(2);
+            expect(place(worksheet)).to.eql([4, 2, 'b3']);
+            expect(misplaced(worksheet)).to.eql([]);
+
+            worksheet.showRow(3);
+            expect(place(worksheet)).to.eql([3, 3, 'b3']);
+            expect(misplaced(worksheet)).to.eql([]);
+
+            worksheet.hideRow([3, 4, 5]);
+            expect(misplaced(worksheet)).to.eql([]);
+
+            worksheet.showRow([2, 3, 4, 5]);
+            expect(place(worksheet)).to.eql([2, 4, 'b3']);
+            expect(worksheet.getCell('B3')).to.equal(cell);
+            expect(misplaced(worksheet)).to.eql([]);
+            expect(worksheet.getMerge('B3')).to.eql([2, 4]);
+        });
+
+        it(`places a range that is merged over hidden rows, and splits it again, ${mode}`, () => {
+            const worksheet = create(source, { mergeCells: {} });
+            worksheet.hideRow([2, 4]);
+
+            worksheet.setMerge('B3', 2, 4);
+            expect(place(worksheet)).to.eql([3, 2, 'b3']);
+            expect(misplaced(worksheet)).to.eql([]);
+
+            worksheet.removeMerge('B3');
+            expect(rowOf(worksheet.getCell('B3'))).to.equal(2);
+            expect(misplaced(worksheet)).to.eql([]);
+            worksheet.showRow([2, 4]);
+            expect(misplaced(worksheet)).to.eql([]);
+        });
+
+        it(`moves with the keys over a range whose first row is hidden, and edits its first cell, ${mode}`, () => {
+            const worksheet = create(source);
+            worksheet.hideRow(2);
+            const active = () => worksheet.selection.activeCell!.textContent;
+
+            worksheet.updateSelectionFromCoords(1, 1, 1, 1);
+            worksheet.down();
+            expect(active()).to.equal('b3');
+            expect(worksheet.selection.range).to.eql([1, 2, 1, 2]);
+
+            // The cell next to it in the first row that shows
+            worksheet.right();
+            expect(active()).to.equal('d4');
+            worksheet.left();
+            worksheet.left();
+            expect(active()).to.equal('a4');
+            worksheet.right();
+            worksheet.down();
+            expect(active()).to.equal('b7');
+            worksheet.up();
+            worksheet.up();
+            expect(active()).to.equal('b2');
+
+            const cell = worksheet.getCell('B3');
+            worksheet.openEditor(cell);
+            (cell.querySelector('input, textarea') as HTMLInputElement).value = 'new';
+            worksheet.closeEditor(cell, true);
+            expect(worksheet.getValue('B3')).to.equal('new');
+            expect(cell.textContent).to.equal('new');
+        });
+    }
+
+    it('keeps the focus on the range when its first row is hidden and shown', async () => {
+        for (const source of [false, true]) {
+            const worksheet = create(source);
+            await new Promise((resolve) => setTimeout(resolve));
+            const cell = worksheet.getCell('B3');
+            cell.dispatchEvent(new window.MouseEvent('mousedown', { bubbles: true, buttons: 1 }));
+            cell.dispatchEvent(new window.MouseEvent('mouseup', { bubbles: true }));
+            expect(document.activeElement).to.equal(cell);
+
+            worksheet.hideRow(2);
+            expect([document.activeElement, worksheet.selection.activeCell]).to.eql([cell, cell]);
+            worksheet.showRow(2);
+            expect([document.activeElement, worksheet.selection.activeCell]).to.eql([cell, cell]);
+            jspreadsheet.destroy(root as Jspreadsheet.JspreadsheetInstanceElement, true);
+        }
+    });
+
+    it('saves and closes the editor of a range when hideRow hides its first row', () => {
+        const worksheet = create(false);
+        const cell = worksheet.getCell('B3');
+        worksheet.openEditor(cell);
+        (cell.querySelector('input, textarea') as HTMLInputElement).value = 'edit';
+
+        worksheet.hideRow(2);
+
+        expect(worksheet.editor.isOpen()).to.equal(false);
+        expect(place(worksheet)).to.eql([3, 3, 'edit']);
+    });
+
+    it('shows a range in the window when all its frozen rows are hidden', () => {
+        const row = (y: number) => letters.map((letter) => `${letter}${y + 1}`);
+        const worksheet = jspreadsheet(root, {
+            worksheets: [
+                { minDimensions: [4, 1], tableOverflow: true, freezeRows: 2, rowSource: { count: 5000, buffer: 10, row }, mergeCells: { B2: [2, 3000] } },
+            ],
+        })[0];
+        worksheet.scrollToRow(2000);
+        worksheet.hideRow(1);
+
+        const [from] = worksheet.rowWindow()!;
+        expect(worksheet.records[from][1].element.textContent).to.equal('b2');
+        expect(misplaced(worksheet)).to.eql([]);
+
+        worksheet.showRow(1);
+        expect(worksheet.records[from][1].element.textContent).to.equal('');
+        expect(misplaced(worksheet)).to.eql([]);
+    });
 });
