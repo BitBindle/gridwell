@@ -247,10 +247,25 @@ export class Merges {
      * Place the merged ranges that have one of the rows, after these rows were hidden or shown. The other ranges stay.
      */
     placeRows(rows: number[]) {
+        const sorted = [...rows].sort((a, b) => a - b);
         const added = Object.entries(this.worksheet.options.mergeCells || {})
             .filter(([name, [, rowspan]]) => {
-                const y = rowspan > 1 ? getIdFromColumnName(name)[1] : 0;
-                return rowspan > 1 && rows.some((row) => row >= y && row < y + rowspan);
+                if (!(rowspan > 1)) {
+                    return false;
+                }
+                // The first of the rows from the first row of the range on
+                const y = getIdFromColumnName(name)[1];
+                let low = 0;
+                let high = sorted.length;
+                while (low < high) {
+                    const middle = (low + high) >> 1;
+                    if (sorted[middle] < y) {
+                        low = middle + 1;
+                    } else {
+                        high = middle;
+                    }
+                }
+                return sorted[low] < y + rowspan;
             })
             .map(([name]) => name);
         if (added.length) {

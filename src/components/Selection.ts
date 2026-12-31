@@ -1,6 +1,7 @@
 import { getCellNameFromCoords } from '../utils/helpers.js';
 import { getColumnNameFromId, movedIndex } from '../utils/internalHelpers.js';
 import libraryBase from '../utils/libraryBase.js';
+import { isRendered } from '../utils/position.js';
 import { toGrid, toScreen } from '../utils/zoom.js';
 import type { WorksheetState, Worksheet, SelectedWorksheet } from '../types/internal';
 
@@ -158,8 +159,7 @@ export class Selection {
         }
 
         // A hidden worksheet, for example in another tab, has no layout. Rows.observeHeader places the corner when it shows.
-        // jsdom has no checkVisibility.
-        if (typeof worksheet.content.checkVisibility === 'function' && !worksheet.content.checkVisibility()) {
+        if (!isRendered(worksheet.content)) {
             return;
         }
 
@@ -274,10 +274,10 @@ export class Selection {
         this.scheduled = true;
         queueMicrotask(() => {
             this.scheduled = false;
-            // The worksheet can be removed or built again before the placement
-            if (this.worksheet.selection === this && this.worksheet.element.isConnected) {
+            // The worksheet can be built again before the placement
+            if (this.worksheet.selection === this) {
                 this.placeBorders();
-                this.updateCorner();
+                this.placeCorner();
             }
         });
     }

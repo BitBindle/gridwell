@@ -41,3 +41,12 @@ export function getPopupSide(anchor: HTMLElement, popup: HTMLElement, fixed: boo
     const above = height > below && over > below;
     return { above, room: Math.max(0, above ? over : below) };
 }
+
+/**
+ * Whether an element has a layout. An element in a hidden container, for example in another tab, has no size and no scroll
+ * position. The content of a closed details element does not show, but has a layout. True without checkVisibility, for
+ * example in jsdom.
+ */
+export function isRendered(element: HTMLElement) {
+    return typeof element.checkVisibility !== 'function' || element.checkVisibility() || element.getClientRects().length > 0;
+}

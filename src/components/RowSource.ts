@@ -1391,6 +1391,16 @@ export class RowSource {
             });
         // hideRow and showRow call scheduleBorders, so a loop of calls draws the selection once
         this.later = 'hidden' in values;
+        try {
+            this.changeLayout(rows, values, parts);
+        } finally {
+            this.later = false;
+        }
+    }
+
+    /** Change the layout for setLayout. With parts, one of the rows is in a merged range of the table. */
+    private changeLayout(rows: number[], values: { height?: number | null; hidden?: boolean }, parts: boolean) {
+        const worksheet = this.worksheet;
         if (parts) {
             this.clearMerges();
         }
@@ -1416,7 +1426,6 @@ export class RowSource {
             this.wantedTop += this.layout.offsetOf(this.frozenCount()) - frozenHeight;
         }
         this.render(true);
-        this.later = false;
     }
 
     /**

@@ -1441,4 +1441,23 @@ describe('showRow inside the selected range (issue #295)', () => {
         worksheet.selection.placeCorner();
         expect([...new Set(read)]).to.eql(['C8']);
     });
+
+    it('moves the borders of the selection in a worksheet outside the document, and does not update the toolbar', async () => {
+        const updates: unknown[] = [];
+        const element = document.createElement('div');
+        const [worksheet] = jspreadsheet(element as Jspreadsheet.JspreadsheetInstanceElement, {
+            toolbar: { items: [{ type: 'i', content: 'add', updateState: () => updates.push(1) }] },
+            worksheets: [{ minDimensions: [2, 5] }],
+        });
+        await new Promise((resolve) => setTimeout(resolve));
+        worksheet.updateSelectionFromCoords(0, 1, 1, 3);
+        updates.length = 0;
+        worksheet.hideRow([1, 3]);
+        await Promise.resolve();
+        const { classList } = worksheet.getCell('A3');
+        expect([classList.contains('highlight-top'), classList.contains('highlight-bottom')]).to.eql([true, true]);
+        expect(worksheet.selection.bounds).to.eql([0, 2, 1, 2]);
+        expect(updates).to.eql([]);
+        jspreadsheet.destroy(element as Jspreadsheet.JspreadsheetInstanceElement, true);
+    });
 });
