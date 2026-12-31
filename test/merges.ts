@@ -1234,9 +1234,51 @@ describe('An action that removes a merged range keeps the selection of the user 
 
     it('keeps a range of replaceMerges in the place of a range that an undo gives back', () => {
         const worksheet = jspreadsheet(root, { worksheets: [{ minDimensions: [4, 6], mergeCells: { A2: [2, 2] } }] })[0];
-        worksheet.deleteRow(2, 1);
+        const confirm = global.confirm;
+        global.confirm = () => true;
+        try {
+            worksheet.deleteRow(2, 1);
+        } finally {
+            global.confirm = confirm;
+        }
+        expect(worksheet.getData()).to.have.length(5);
         worksheet.replaceMerges({ A1: [2, 2] });
         worksheet.undo();
+        expect(worksheet.getData()).to.have.length(6);
         expect(Object.keys(worksheet.getMerge() as object)).to.eql(['A1']);
+    });
+
+    it('splits the ranges of replaceMerges in the undo and the redo of a sort', () => {
+        const data = Array.from({ length: 4 }, (_, y) => ['a', 'b', 'c'].map((name) => `${name}${y + 1}`));
+        const worksheet = jspreadsheet(root, { worksheets: [{ data }] })[0];
+        const rows = () => Array.from(worksheet.tbody.children, (row) => Array.from(row.children, (cell) => cell.textContent).slice(1));
+        worksheet.orderBy(0, 1);
+        worksheet.replaceMerges({ B2: [2, 2] });
+        worksheet.undo();
+        // The merge emptied the cells that the range covered: C3, B2 and C2 of the start
+        const start = [
+            ['a1', 'b1', 'c1'],
+            ['a2', '', ''],
+            ['a3', 'b3', ''],
+            ['a4', 'b4', 'c4'],
+        ];
+        expect([rows(), worksheet.getMerge()]).to.eql([start, {}]);
+        worksheet.replaceMerges({ B2: [2, 2] });
+        worksheet.redo();
+        expect([rows(), worksheet.getMerge()]).to.eql([[start[3], ['a3', '', ''], ['a2', '', ''], start[0]], {}]);
+    });
+
+    it('calls updateCell of a custom column with the own element of a covered cell', () => {
+        const type = {
+            updateCell: (td: HTMLTableCellElement, value: unknown) => {
+                td.textContent = `${value}`;
+                return value;
+            },
+        } as unknown as Jspreadsheet.CustomEditor;
+        const worksheet = jspreadsheet(root, { worksheets: [{ data: [['a1', 'b1']], columns: [{}, { type }], mergeCells: { A1: [2, 1] } }] })[0];
+        worksheet.setValue('B1', 'x');
+        expect(worksheet.getCell('A1').textContent).to.equal('a1');
+        worksheet.removeMerge('A1');
+        expect([worksheet.getCell('A1').textContent, worksheet.getCell('B1').textContent]).to.eql(['a1', 'x']);
     });
 });

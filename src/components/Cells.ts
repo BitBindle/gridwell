@@ -210,15 +210,20 @@ export class Cells {
         c: number,
         column: Worksheet['options']['columns'][number] | undefined
     ) {
+        return this.inOwnElement(x, y, () => this.show(x, y, value, write, c, column));
+    }
+
+    /** Call an action on the cell (x, y). For a cell that a merged range covers, the record has the cell's own element meanwhile. */
+    private inOwnElement<T>(x: number, y: number, action: () => T) {
         const own = this.worksheet.merges.ownElement(Number(x), Number(y));
         if (!own) {
-            return this.show(x, y, value, write, c, column);
+            return action();
         }
         const record = this.worksheet.records[y][x];
         const shown = record.element;
         record.element = own;
         try {
-            return this.show(x, y, value, write, c, column);
+            return action();
         } finally {
             record.element = shown;
         }
@@ -654,8 +659,11 @@ export class Cells {
                 value = val;
             }
 
-            if (column && typeof column.type === 'object' && typeof column.type.updateCell === 'function') {
-                const result = column.type.updateCell(worksheet.records[y][x].element, value, parseInt(x), parseInt(y), worksheet, column);
+            const editor = column && typeof column.type === 'object' ? column.type : null;
+            if (column && typeof editor?.updateCell === 'function') {
+                const result = this.inOwnElement(x, y, () =>
+                    editor.updateCell!(worksheet.records[y][x].element, value, parseInt(x), parseInt(y), worksheet, column)
+                );
 
                 if (result !== undefined) {
                     value = result;

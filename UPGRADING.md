@@ -1103,8 +1103,10 @@ No option keeps the old behavior, because it showed filters, footers and titles 
 
 With `filters: true`, `insertColumn`, `moveColumn`, `deleteColumn` and their undo now change the row of the filters and
 `view.filters` too, so each filter stays with its column. Before, the cells kept their places, so a filter showed over
-another column, and a new column had no filter. `deleteColumn` of the column of a filter keeps the rows that the filter
-shows, until the filters are reset.
+another column, and a new column had no filter. `deleteColumn` of the column of a filter also removes the filter, so all
+rows show, and the undo gives the filter back, unless another column has a filter then.
+
+An open list of a filter closes without a change when its column is moved or deleted.
 
 ## A change of a covered cell does not change the text of the merged range
 
@@ -1115,4 +1117,8 @@ of the last covered cell that changed.
 ## An undo splits a range of replaceMerges in its way
 
 `replaceMerges` adds no history entry. When an undo or a redo of an insert or a delete goes through a range that it made,
-the range is now split, as the action itself does. Before, the undo put cells into the table twice, or threw an error.
+the range is now split, as the action itself does. An undo or a redo of a sort splits all ranges, as the sort does.
+Before, the undo put cells into the table twice or into other rows, or threw an error.
+
+As for all changes of an undo, no `onunmerge` occurs. An application that keeps its own list of ranges can read
+`getMerge()` in `onundo` and `onredo`.

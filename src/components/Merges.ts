@@ -804,18 +804,15 @@ export class Merges {
      * has the first cell of the range. Null for all other cells.
      */
     ownElement(x: number, y: number) {
+        // The record of a covered cell has the element of the first cell of its range
         const shown = this.worksheet.records[y][x].element;
-        if (Number(shown.getAttribute('data-x')) === x && Number(shown.getAttribute('data-y')) === y) {
+        const x1 = Number(shown.getAttribute('data-x'));
+        const y1 = Number(shown.getAttribute('data-y'));
+        if (x1 === x && y1 === y) {
             return null;
         }
-        for (const [name, merge] of Object.entries((this.worksheet.options.mergeCells || {}) as Record<string, MergeInfo>)) {
-            const [x1, y1] = getIdFromColumnName(name);
-            const index = (y - y1) * merge[0] + x - x1 - 1;
-            if (merge[2] && x >= x1 && x < x1 + merge[0] && y >= y1 && y < y1 + merge[1] && index >= 0) {
-                return merge[2][index];
-            }
-        }
-        return null;
+        const merge = (this.worksheet.options.mergeCells as Record<string, MergeInfo> | undefined)?.[getColumnNameFromId([x1, y1])];
+        return merge?.[2]?.[(y - y1) * merge[0] + x - x1 - 1] ?? null;
     }
 
     /**

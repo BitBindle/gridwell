@@ -216,10 +216,12 @@ export class View {
                 width: '100%',
                 position: worksheet.options.tableOverflow === true || worksheet.parent.config.fullscreen === true,
                 onclose: () => {
+                    // An insert or a delete can have moved the column since the list opened
+                    const x = Number(filterCell.getAttribute('data-x'));
                     worksheet.view.resetFilters();
-                    worksheet.view.filters[columnId] = dropdown.getValue(true);
+                    worksheet.view.filters[x] = dropdown.getValue(true);
                     restore(dropdown.getText());
-                    worksheet.view.closeFilter(columnId);
+                    worksheet.view.closeFilter(x);
                     worksheet.selection.refresh();
                 },
                 // Escape leaves the filters as they were
@@ -237,7 +239,7 @@ export class View {
 
         if (!columnId) {
             for (let i = 0; i < worksheet.filter!.children.length; i++) {
-                if (worksheet.view.filters[i]) {
+                if (worksheet.view.filters[i]?.length) {
                     columnId = i;
                 }
             }
@@ -255,9 +257,8 @@ export class View {
             return false;
         }
 
-        // The column has a filter: openFilter passes its column, and orderBy calls this only while a filter gives results
         const query = worksheet.view.filters[columnId!];
-        // deleteColumn can delete the column of the filter. Its results stay until the filters are reset.
+        // An application can call this without a filter
         if (!query) {
             this.updateResult();
             return;
@@ -648,8 +649,13 @@ export class View {
         if (worksheet.view.results?.length) {
             if (worksheet.searchInput.value) {
                 worksheet.search(worksheet.searchInput.value);
-            } else {
+            } else if (this.filters.some((filter) => filter?.length)) {
                 this.closeFilter();
+            } else {
+                // The application called search without a text in the input, so the same rows stay
+                const shown = new Set(this.results);
+                this.results = rows.flatMap((row, j) => (shown.has(row) ? [j] : []));
+                this.updateResult();
             }
         } else {
             // Create page

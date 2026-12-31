@@ -1324,11 +1324,55 @@ describe('Column numbers as texts', () => {
         worksheet.deleteColumn(0, 1);
         expect(state()).to.eql([cell(0, undefined, 'none'), cell(1, 'c2'), cell(2)]);
 
-        // The results stay after a delete of the column of the filter
-        worksheet.deleteColumn(1, 1);
-        expect(state()).to.eql([cell(0, undefined, 'none'), cell(1)]);
-        worksheet.orderBy(1, 0);
-        expect(worksheet.view.results).to.eql([1]);
+        // Without its column, the filter hides no row. The undo gives both back.
+        const shown = () => Array.from(worksheet.tbody.children, (row) => row.children[3].textContent);
+        worksheet.undo();
+        expect([state(), worksheet.view.results]).to.eql([start, [1]]);
+        worksheet.deleteColumn(2, 1);
+        expect(state()).to.eql([cell(0), cell(1, undefined, 'none'), cell(2)]);
+        worksheet.orderBy(0, 1);
+        expect(shown()).to.eql(['d2', 'd1']);
+        worksheet.undo();
+        worksheet.undo();
+        expect([state(), worksheet.view.results, shown()]).to.eql([start, [1], ['c2']]);
+        worksheet.redo();
+        expect([worksheet.view.results, shown()]).to.eql([null, ['d1', 'd2']]);
+    });
+
+    it('keeps the open list of a filter with its column during changes of other columns', () => {
+        const data = [
+            ['q', 'x', 'x'],
+            ['q', 'x', 'y'],
+            ['q', 'y', 'x'],
+        ];
+        type List = HTMLElement & { dropdown: { setValue(value: string[]): void; close(): void; isOpened(): boolean } };
+        const worksheet = jspreadsheet(root, { worksheets: [{ data, columns: [{}, {}, {}], filters: true }] })[0];
+        const open = (x: number) => {
+            worksheet.openFilter(x);
+            return worksheet.filter!.querySelector<List>('.jdropdown')!;
+        };
+        const texts = () => Array.from(worksheet.filter!.children, (cell) => cell.textContent!.trim()).slice(1);
+
+        const list = open(1);
+        const focused = document.activeElement;
+        expect(list.contains(focused)).to.equal(true);
+        worksheet.shiftColumns(3, 1, true);
+        expect(document.activeElement).to.equal(focused);
+        list.dropdown.setValue(['x']);
+        worksheet.shiftColumns(0, 1, false);
+        list.dropdown.close();
+        expect(texts()).to.eql(['x', '', '']);
+        expect(worksheet.view.filters.slice(0, 3)).to.eql([['x'], null, null]);
+        expect(worksheet.view.results).to.eql([0, 1]);
+
+        // The list of a deleted column closes without a filter
+        worksheet.resetFilters();
+        const deleted = open(0);
+        deleted.dropdown.setValue(['x']);
+        worksheet.shiftColumns(0, 1, false);
+        expect(deleted.dropdown.isOpened()).to.equal(false);
+        deleted.dropdown.close();
+        expect([texts(), worksheet.view.results]).to.eql([['', ''], null]);
     });
 
     it('shows the new cells of a column of the type hidden after showColumn', () => {
@@ -1338,5 +1382,7 @@ describe('Column numbers as texts', () => {
         worksheet.showColumn(1);
         worksheet.insertRow(1, 1);
         expect(worksheet.records.map((record) => record[1].element.style.display)).to.eql(['', '', '']);
+        worksheet.setData([['1', '2', '3']]);
+        expect(worksheet.records[0][1].element.style.display).to.equal('');
     });
 });

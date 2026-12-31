@@ -279,7 +279,11 @@ export class History {
         }
 
         const numOfColumns = historyRecord.numOfColumns;
-        worksheet.columns.spliceFilters(columnIndex, type === 1 ? numOfColumns : 0, type === 1 ? 0 : numOfColumns);
+        if (type === 1) {
+            historyRecord.filters = worksheet.columns.spliceFilters(columnIndex, numOfColumns, 0);
+        } else {
+            worksheet.columns.spliceFilters(columnIndex, 0, numOfColumns, { restore: historyRecord.filters });
+        }
 
         // The frozen columns can be other columns now
         worksheet.columns.updateFrozenColumns();
@@ -355,6 +359,8 @@ export class History {
                 for (let j = 0; j < historyRecord.rows.length; j++) {
                     rows[historyRecord.rows[j]] = j;
                 }
+                // The sort split all merged ranges, and replaceMerges can have made new ones
+                worksheet.merges.removeCrossed(Object.keys(worksheet.options.mergeCells || {}));
                 worksheet.view.updateOrderArrow(historyRecord.column, historyRecord.order ? 0 : 1);
                 worksheet.view.updateOrder(rows);
             } else if (historyRecord.action === 'setValue') {
@@ -447,6 +453,7 @@ export class History {
             } else if (historyRecord.action === 'setComments') {
                 worksheet.setComments(historyRecord.newValue);
             } else if (historyRecord.action === 'orderBy') {
+                worksheet.merges.removeCrossed(Object.keys(worksheet.options.mergeCells || {}));
                 worksheet.view.updateOrderArrow(historyRecord.column, historyRecord.order);
                 worksheet.view.updateOrder(historyRecord.rows);
             } else if (historyRecord.action === 'setValue') {
