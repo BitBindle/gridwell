@@ -284,8 +284,10 @@ export class Selection {
      */
     cellsToClear() {
         const source = this.worksheet.rowSource;
+        // Each cell of a merged range has the element of the first cell, which clears once
+        const cells = () => [...new Set(this.highlighted.map((record) => record.element as HTMLTableCellElement))];
         if (!source) {
-            return this.highlighted.map((record) => record.element as HTMLTableCellElement);
+            return cells();
         }
         function covered(element: HTMLElement) {
             return source!.firstCellOf(parseInt(element.getAttribute('data-x')!), parseInt(element.getAttribute('data-y')!));
@@ -294,7 +296,7 @@ export class Selection {
         if (range && range[0] === range[2] && range[1] === range[3] && this.highlighted.some((record) => covered(record.element))) {
             source.reveal(range[0], range[1]);
         }
-        return this.highlighted.map((record) => record.element as HTMLTableCellElement).filter((element) => !covered(element));
+        return cells().filter((element) => !covered(element));
     }
 
     reset(blur?: boolean) {
@@ -1373,18 +1375,6 @@ export class Selection {
         return row;
     }
 
-    /** The row that shows the merged range whose first cell is (x, y) when row y is hidden, else y. */
-    private shownRow(x: number, y: number) {
-        const { records, rows, rowSource } = this.worksheet;
-        if (rowSource ? !rowSource.layout.isHidden(y) : rows[y]?.element.style.display !== 'none') {
-            return y;
-        }
-        // The first cell is in the row that shows it. In the row source mode, another cell can show the range.
-        const shown = rowSource ? rowSource.shownCell(x, y) : [x, y];
-        const row = records[shown[1]]?.[shown[0]]?.element.parentNode as HTMLElement | undefined;
-        return row ? parseInt(row.getAttribute('data-y')!) : y;
-    }
-
     /**
      * A copy of the selected range, where a move of the keys starts. When the selection is one cell that does not show,
      * in a hidden row, in a hidden column or in a column of width 0, the active cell took the tab stop, and a move without Shift starts from
@@ -1397,12 +1387,6 @@ export class Selection {
         const active = worksheet.selection.activeCell;
         if (!shiftKey && active && range[0] === range[2] && range[1] === range[3]) {
             const td = worksheet.records[range[1]]?.[range[0]]?.element;
-            // The first cell of a merged range whose first row is hidden is in the first row of the range that shows. The
-            // cells next to it in the hidden row do not show, so the move starts in the row of the cell.
-            const y = this.shownRow(range[0], range[1]);
-            if (y !== range[1]) {
-                return [range[0], y, range[0], y];
-            }
             if (
                 td &&
                 td !== active &&
@@ -1423,13 +1407,14 @@ export class Selection {
     }
 
     /**
-     * The row where cell (x, y) shows. The first cell of a merged range is in a later row of the range when row y is not in
-     * the table, for example with lazy loading, pagination or a filter. In the row source mode, another cell shows the
-     * range then. For all other cells, this is y.
+     * The row where cell (x, y) shows. The first cell of a merged range is in a later row of the range when row y is hidden
+     * or not in the table, for example with lazy loading, pagination or a filter. In the row source mode, another cell can
+     * show the range. For all other cells, this is y.
      */
     private shownRow(x: number, y: number) {
         const { records, rows, rowSource, tbody } = this.worksheet;
-        if (rows[y]?.element.parentNode === tbody) {
+        const own = rows[y]?.element;
+        if (own?.parentNode === tbody && own.style.display !== 'none') {
             return y;
         }
         const [shownX, shownY] = rowSource ? rowSource.shownCell(x, y) : [x, y];

@@ -1071,3 +1071,8 @@ When `showRow` shows a row inside the selected range, its cells and its row numb
 and `aria-selected`, and `selection.highlighted` holds its cells. Before, the row looked as if it was not selected. The
 selected range stays, and no selection event occurs. When the selected cell is in the row, it is the tab stop of the grid
 again, and gets the focus when the focus is in the grid.
+
+## Delete clears a merged range once
+
+Delete and a cut on a merged range now give one change for its first cell. Before, `onbeforechange` and `onchange`
+occurred again for each covered cell, with the coordinates of the first cell. The value of the range is the same.

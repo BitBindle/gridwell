@@ -404,3 +404,27 @@ describe('Hidden rows in a merged range (issue #293)', () => {
         expect(misplaced(worksheet)).to.eql([]);
     });
 });
+
+describe('Delete in a merged range', () => {
+    it('clears the first cell once, with one change', () => {
+        const changes: unknown[][] = [];
+        const [worksheet] = jspreadsheet(root, {
+            onchange: (_, __, ...args) => changes.push(args),
+            worksheets: [{ data: [['a', 'b', 'c'], ['d'], ['e']], minDimensions: [3, 3], mergeCells: { A1: [2, 3] } }],
+        });
+        jspreadsheet.current = worksheet;
+        worksheet.updateSelectionFromCoords(0, 0, 2, 0);
+        changes.length = 0;
+
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', keyCode: 46, which: 46, bubbles: true }));
+
+        // The range, and the cells C1 to C3, because the selection grows over the range
+        expect(changes.map((change) => change.slice(0, 3).map(String))).to.eql([
+            ['0', '0', ''],
+            ['2', '0', ''],
+            ['2', '1', ''],
+            ['2', '2', ''],
+        ]);
+        expect(worksheet.getData()[0]).to.eql(['', '', '']);
+    });
+});
