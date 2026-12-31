@@ -1051,3 +1051,32 @@ scrolls. So:
 
 No option keeps the old behavior, because without the row numbers the user cannot see the number of a row. `hideIndex`
 still hides them.
+
+## A merged range shows in its rows that are not hidden
+
+When `hideRow` hides rows of a merged range, or the runs of the row source mode do, the range now shows in its other
+rows. Its first cell is in the first row of the range that shows, and its `rowspan` attribute counts only the rows that
+show. Before, the attribute also counted the hidden rows, so the range covered cells of the rows after it, and those
+cells showed under other headers. A range whose first row was hidden did not show at all.
+
+- `getMerge` gives the size of the range with its hidden rows. The parent of the first cell can be another row, so read
+  the row of a cell from its `data-y`.
+- When `hideRow` or `showRow` puts the first cell into another row, an editor that is open in it saves and closes. In
+  the row source mode, this also occurs when the window changes while the first row of the range is hidden.
+- In the row source mode, a range whose frozen rows are all hidden shows in the window below them, but the keys, a double
+  click and Delete do not change its value there. Show one of the frozen rows to edit it, or use `setValue`.
+
+No option keeps the old behavior, because it showed values under the headers of other columns.
+
+## showRow draws the selection again
+
+When `showRow` shows a row inside the selected range, its cells and its row number now get the classes of the selection
+and `aria-selected`, and `selection.highlighted` holds its cells. Before, the row looked as if it was not selected. The
+selected range stays, and no selection event occurs. When the selected cell is in the row, it is the tab stop of the grid
+again, and gets the focus when the focus is in the grid. `hideRow` and `showRow` move the top and the bottom border of the
+selection and the fill handle at the end of the current task.
+
+## Delete clears a merged range once
+
+Delete and a cut on a merged range now give one change for its first cell. Before, `onbeforechange` and `onchange`
+occurred again for each covered cell, with the coordinates of the first cell. The value of the range is the same.

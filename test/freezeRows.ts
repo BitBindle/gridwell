@@ -138,20 +138,18 @@ describe('Frozen rows', () => {
     });
 
     it('places the rows again when the size observer sees a change, and destroy stops the observer', async () => {
-        const observed: Element[] = [];
-        let disconnects = 0;
-        let callback: (() => void) | null = null;
+        const observers: { observed: Element[]; callback: () => void }[] = [];
         const original = (globalThis as { ResizeObserver?: unknown }).ResizeObserver;
         (globalThis as { ResizeObserver?: unknown }).ResizeObserver = class {
-            constructor(cb: () => void) {
-                callback = cb;
+            observed: Element[] = [];
+            constructor(readonly callback: () => void) {
+                observers.push(this);
             }
             observe(element: Element) {
-                observed.push(element);
+                this.observed.push(element);
             }
             disconnect() {
-                disconnects++;
-                observed.length = 0;
+                this.observed = [];
             }
         };
 
@@ -160,21 +158,20 @@ describe('Frozen rows', () => {
             const [worksheet] = jspreadsheet(element, { worksheets: [{ data: rows(5), freezeRows: 2 }] });
             await new Promise((resolve) => setTimeout(resolve));
 
-            expect(observed).to.eql([worksheet.thead, worksheet.rows[0].element, worksheet.rows[1].element]);
+            const observer = observers.find(({ observed }) => observed.includes(worksheet.thead))!;
+            expect(observer.observed).to.eql([worksheet.thead, worksheet.rows[0].element, worksheet.rows[1].element]);
 
             // A web font makes the rows 30 pixels high
             Object.defineProperty(window.HTMLTableRowElement.prototype, 'offsetHeight', { configurable: true, get: () => 30 });
             try {
-                callback!();
+                observer.callback();
             } finally {
                 delete (window.HTMLTableRowElement.prototype as { offsetHeight?: number }).offsetHeight;
             }
             expect(frozen(worksheet).map(([, top]) => top)).to.eql(['30px', '60px']);
 
-            const before = disconnects;
             jspreadsheet.destroy(element as never);
-            expect(disconnects).to.equal(before + 1);
-            expect(observed).to.eql([]);
+            expect(observers.flatMap(({ observed }) => observed)).to.eql([]);
         } finally {
             (globalThis as { ResizeObserver?: unknown }).ResizeObserver = original;
             element.remove();

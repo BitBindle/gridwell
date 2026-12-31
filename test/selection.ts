@@ -1123,3 +1123,341 @@ describe('The classes of a selection in a hidden row or column (issue #292)', ()
         expect(marked()).to.eql([]);
     });
 });
+
+describe('showRow inside the selected range (issue #295)', () => {
+    for (const source of [false, true]) {
+        const mode = source ? 'with a row source' : 'without a row source';
+        const create = () => {
+            const row = (y: number) => ['a', 'b', 'c'].map((letter) => `${letter}${y + 1}`);
+            const data = Array.from({ length: 6 }, (_, y) => row(y));
+            const events: unknown[][] = [];
+            const worksheet = jspreadsheet(root, {
+                onselection: (_, ...args) => events.push(args.slice(0, 4)),
+                worksheets: [source ? { minDimensions: [3, 1], tableOverflow: true, rowSource: { count: 6, row } } : { data }],
+            })[0];
+            return { worksheet, events };
+        };
+        const classOf = (name: string) => Array.from(root.querySelectorAll(`tbody td.${name}`)).map((cell) => cell.textContent);
+
+        it(`selects the row that shows again, ${mode}`, () => {
+            const { worksheet, events } = create();
+            worksheet.hideRow(2);
+            worksheet.updateSelectionFromCoords(0, 1, 1, 3);
+            expect(classOf('highlight')).to.eql(['a2', 'b2', 'a4', 'b4']);
+
+            worksheet.showRow(2);
+
+            expect(classOf('highlight')).to.eql(['a2', 'b2', 'a3', 'b3', 'a4', 'b4']);
+            expect(worksheet.getCell('A3').getAttribute('aria-selected')).to.equal('true');
+            expect(worksheet.rows[2].element.classList.contains('selected')).to.equal(true);
+            expect(worksheet.selection.highlighted.length).to.equal(6);
+            // The selection is the same, so it has no event
+            expect(events).to.eql([[0, 1, 1, 3]]);
+        });
+
+        it(`moves the border of the selection to a row that shows again at its edge, ${mode}`, async () => {
+            const { worksheet } = create();
+            worksheet.hideRow([1, 3]);
+            worksheet.updateSelectionFromCoords(0, 1, 1, 3);
+            expect([classOf('highlight-top'), classOf('highlight-bottom')]).to.eql([
+                ['a3', 'b3'],
+                ['a3', 'b3'],
+            ]);
+
+            worksheet.showRow([1, 3]);
+            await Promise.resolve();
+
+            expect([classOf('highlight-top'), classOf('highlight-bottom')]).to.eql([
+                ['a2', 'b2'],
+                ['a4', 'b4'],
+            ]);
+            expect(worksheet.getSelection()).to.eql([0, 1, 1, 3]);
+
+            // hideRow moves the borders too
+            worksheet.hideRow([1, 3]);
+            await Promise.resolve();
+            const shown = (name: string) => classOf(name).filter((text) => text!.endsWith('3'));
+            expect([shown('highlight-top'), shown('highlight-bottom')]).to.eql([
+                ['a3', 'b3'],
+                ['a3', 'b3'],
+            ]);
+        });
+
+        it(`gives the tab stop back to the selected cell when its row shows again, ${mode}`, () => {
+            const { worksheet } = create();
+            worksheet.hideRow(2);
+            worksheet.updateSelectionFromCoords(1, 2, 1, 2);
+            expect(worksheet.selection.activeCell!.textContent).to.equal('b4');
+
+            worksheet.showRow(2);
+
+            expect(worksheet.selection.activeCell!.textContent).to.equal('b3');
+            expect(classOf('highlight')).to.eql(['b3']);
+        });
+    }
+
+    it('draws only the rows that show again, and gives the same selection as a new selection of the range', async () => {
+        const data = Array.from({ length: 12 }, (_, y) => ['a', 'b', 'c', 'd'].map((letter) => `${letter}${y + 1}`));
+        const state = (worksheet: Worksheet) => ({
+            bounds: worksheet.selection.bounds,
+            highlighted: worksheet.selection.highlighted.map((record) => record.element.textContent).sort(),
+            last: worksheet.selection.highlighted.at(-1)!.element.textContent,
+            classes: worksheet.records.flat().map((record) => [record.element.textContent, ...Array.from(record.element.classList).sort()].join(' ')),
+            rows: worksheet.rows.map((row) => row.element.classList.contains('selected')),
+        });
+        // The rows that hideRow hides before and after the selection of the rows 3 to 9, and the rows that show one by one
+        const cases = [
+            { before: [4, 5], after: [], show: [5, 4] },
+            { before: [2, 3, 8], after: [], show: [3, 2, 8] },
+            { before: [2, 7, 8], after: [5], show: [8, 5, 7, 2] },
+            { before: [4], after: [2, 8], show: [4, 8, 2] },
+            { before: [2, 3, 4, 5, 6, 7, 8], after: [], show: [5, 3, 8] },
+            { before: [0, 10], after: [], show: [0, 10] },
+        ];
+        for (const { before, after, show } of cases) {
+            const [worksheet] = jspreadsheet(root, { worksheets: [{ data, columns: [{}, { type: 'hidden' }] }] });
+            worksheet.hideRow(before);
+            worksheet.updateSelectionFromCoords(0, 2, 2, 8);
+            worksheet.hideRow(after);
+            for (const y of show) {
+                worksheet.showRow(y);
+            }
+            await Promise.resolve();
+            const drawn = state(worksheet);
+            worksheet.updateSelectionFromCoords(0, 2, 2, 8);
+            expect(drawn).to.eql(state(worksheet));
+            jspreadsheet.destroy(root as Jspreadsheet.JspreadsheetInstanceElement, true);
+        }
+
+        // Rows that were not hidden, or are outside the range, do not draw the selection
+        const [worksheet] = jspreadsheet(root, { worksheets: [{ data }] });
+        worksheet.hideRow(10);
+        worksheet.updateSelectionFromCoords(0, 2, 2, 8);
+        const highlighted = worksheet.selection.highlighted;
+        const items = [...highlighted];
+        worksheet.showRow([4, 10]);
+        expect(worksheet.selection.highlighted).to.equal(highlighted);
+        expect(highlighted).to.eql(items);
+    });
+
+    it('places the corner once after a loop of hideRow or showRow, at the last cell that shows', async () => {
+        const [worksheet] = jspreadsheet(root, { worksheets: [{ minDimensions: [3, 8] }] });
+        worksheet.updateSelectionFromCoords(0, 2, 1, 6);
+
+        const read: string[] = [];
+        worksheet.records.flat().forEach(({ element }) => {
+            element.getBoundingClientRect = () => {
+                read.push(`${element.getAttribute('data-x')},${element.getAttribute('data-y')}`);
+                return new DOMRect(0, 0, 10, 10);
+            };
+        });
+
+        for (const y of [0, 5, 6]) {
+            worksheet.hideRow(y);
+        }
+        await Promise.resolve();
+        expect(new Set(read)).to.eql(new Set(['1,4']));
+
+        read.length = 0;
+        worksheet.showRow(5);
+        worksheet.showRow(6);
+        expect(read).to.eql([]);
+        await Promise.resolve();
+        expect(new Set(read)).to.eql(new Set(['1,6']));
+    });
+
+    it('reads no layout in a loop of showRow with merged ranges, inside and outside the selection', async () => {
+        const mergeCells: Record<string, [number, number]> = { A1: [1, 4], B3: [2, 4] };
+        const [worksheet] = jspreadsheet(root, { worksheets: [{ minDimensions: [4, 10], mergeCells }] });
+        worksheet.updateSelectionFromCoords(1, 3, 2, 8);
+        let reads = 0;
+        worksheet.content.getBoundingClientRect = () => {
+            reads++;
+            return new DOMRect(0, 0, 100, 100);
+        };
+
+        for (const action of ['hideRow', 'showRow'] as const) {
+            for (let y = 0; y < 8; y++) {
+                worksheet[action](y);
+            }
+            expect(reads).to.equal(0);
+            await Promise.resolve();
+            expect(reads).to.be.above(0);
+            reads = 0;
+        }
+        const highlighted = worksheet.records.flat().filter((record) => record.element.classList.contains('highlight'));
+        worksheet.updateSelectionFromCoords(1, 3, 2, 8);
+        expect(highlighted).to.eql(worksheet.records.flat().filter((record) => record.element.classList.contains('highlight')));
+    });
+
+    it('keeps the corner at the last cell that shows after a scroll', async () => {
+        const [worksheet] = jspreadsheet(root, { worksheets: [{ minDimensions: [3, 8], tableOverflow: true }] });
+        await new Promise((resolve) => setTimeout(resolve));
+        worksheet.content.getBoundingClientRect = () => new DOMRect(0, 0, 400, 200);
+        for (const [y, record] of worksheet.records.entries()) {
+            // A hidden cell has no place on the screen
+            record[1].element.getBoundingClientRect = () =>
+                worksheet.rows[y].element.style.display === 'none' ? new DOMRect(0, 0, 0, 0) : new DOMRect(150, 25 + y * 20, 100, 20);
+        }
+        worksheet.updateSelectionFromCoords(0, 2, 1, 6);
+        worksheet.hideRow(6);
+        await Promise.resolve();
+        worksheet.content.dispatchEvent(new window.Event('scroll'));
+        expect(worksheet.corner.style.display).to.equal('');
+    });
+
+    it('keeps the order of the selected cells when a row shows again, so the corner stays at the end of the selection', async () => {
+        for (const source of [false, true]) {
+            const row = (y: number) => ['a', 'b', 'c'].map((letter) => `${letter}${y + 1}`);
+            const data = Array.from({ length: 8 }, (_, y) => row(y));
+            const options = source ? { minDimensions: [3, 1] as [number, number], tableOverflow: true, rowSource: { count: 8, row } } : { data };
+            const [worksheet] = jspreadsheet(root, { worksheets: [options] });
+            const texts = () => worksheet.selection.highlighted.map((record) => record.element.textContent);
+            worksheet.hideRow([2, 4]);
+            worksheet.updateSelectionFromCoords(0, 1, 2, 7);
+            worksheet.showRow(4);
+            worksheet.showRow(2);
+            await Promise.resolve();
+            const shown = texts();
+
+            // The corner is at the last cell that shows, whose place it reads
+            const read = new Set<string | null>();
+            for (const { element } of worksheet.records.flat()) {
+                element.getBoundingClientRect = () => {
+                    read.add(element.textContent);
+                    return new DOMRect(0, 0, 0, 0);
+                };
+            }
+            worksheet.hideRow([5, 6, 7]);
+            await Promise.resolve();
+            expect([...read]).to.eql(['c5']);
+
+            worksheet.showRow([5, 6, 7]);
+            await Promise.resolve();
+            worksheet.updateSelectionFromCoords(0, 1, 2, 7);
+            expect(shown).to.eql(texts());
+            jspreadsheet.destroy(root as Jspreadsheet.JspreadsheetInstanceElement, true);
+        }
+    });
+
+    it('draws the selection once for a loop of hideRow and showRow in the row source mode', async () => {
+        const row = (y: number) => ['a', 'b', 'c'].map((letter) => `${letter}${y + 1}`);
+        const mergeCells: Record<string, [number, number]> = { A1: [1, 5], B2: [2, 3] };
+        const [worksheet] = jspreadsheet(root, {
+            worksheets: [{ minDimensions: [3, 1], tableOverflow: true, rowSource: { count: 1000, row }, mergeCells }],
+        });
+        worksheet.updateSelectionFromCoords(0, 0, 2, 999);
+        await Promise.resolve();
+        let draws = 0;
+        const { rowSource } = worksheet;
+        const selectRows = rowSource!.selectRows.bind(rowSource);
+        rowSource!.selectRows = () => {
+            draws++;
+            selectRows();
+        };
+        for (const action of ['hideRow', 'showRow'] as const) {
+            for (const y of [0, 1, 2, 3, 600, 601]) {
+                worksheet[action](y);
+            }
+            expect(draws).to.equal(0);
+            await Promise.resolve();
+            expect(draws).to.equal(1);
+            draws = 0;
+        }
+        const state = () => Array.from(worksheet.tbody.querySelectorAll('td'), (cell) => [cell.className, cell.getAttribute('aria-selected')]);
+        const drawn = state();
+        worksheet.updateSelectionFromCoords(0, 0, 2, 999);
+        expect(drawn).to.eql(state());
+    });
+
+    it('updates the toolbar for a selection in a hidden worksheet, and places the corner when the worksheet shows', async () => {
+        const observers: (() => void)[] = [];
+        const original = (globalThis as { ResizeObserver?: unknown }).ResizeObserver;
+        (globalThis as { ResizeObserver?: unknown }).ResizeObserver = class {
+            constructor(callback: () => void) {
+                observers.push(callback);
+            }
+            observe() {}
+            disconnect() {}
+        };
+        try {
+            const updates: unknown[] = [];
+            const [worksheet] = jspreadsheet(root, {
+                toolbar: { items: [{ type: 'i', content: 'add', updateState: (_a, _b, _c, instance) => updates.push(instance.getSelection()) }] },
+                worksheets: [{ minDimensions: [3, 4] }],
+            });
+            await new Promise((resolve) => setTimeout(resolve));
+            let visible = false;
+            worksheet.content.checkVisibility = () => visible;
+            updates.length = 0;
+            worksheet.updateSelectionFromCoords(1, 1, 1, 1);
+            expect([worksheet.corner.style.top, updates.at(-1)]).to.eql(['-2000px', [1, 1, 1, 1]]);
+
+            visible = true;
+            observers.forEach((callback) => callback());
+            expect(worksheet.corner.style.top).to.equal('-4px');
+        } finally {
+            (globalThis as { ResizeObserver?: unknown }).ResizeObserver = original;
+        }
+    });
+
+    it('keeps the tab stop on a cell that shows, and moves the corner with the window, in the row source mode', async () => {
+        const row = (y: number) => ['a', 'b', 'c'].map((letter) => `${letter}${y + 1}`);
+        const [worksheet] = jspreadsheet(root, { worksheets: [{ minDimensions: [3, 1], tableOverflow: true, rowSource: { count: 5000, row } }] });
+        worksheet.updateSelectionFromCoords(1, 1, 1, 0);
+        worksheet.hideRow([0, 1]);
+        await Promise.resolve();
+        worksheet.showRow(0);
+        await Promise.resolve();
+        expect(worksheet.rows[worksheet.records.flat().find(({ element }) => element === worksheet.selection.activeCell)!.y].element.style.display).to.equal(
+            ''
+        );
+
+        // Without a selected cell that shows, the corner is outside the view
+        worksheet.updateSelectionFromCoords(1, 1, 1, 1);
+        expect(worksheet.corner.style.top).to.equal('-2000px');
+        worksheet.updateSelectionFromCoords(0, 4000, 1, 4000);
+        expect(worksheet.corner.style.top).to.equal('-2000px');
+        worksheet.scrollToRow(4000);
+        await Promise.resolve();
+        expect(worksheet.corner.style.top).to.not.equal('-2000px');
+    });
+
+    it('places the corner at the last row that shows, not at a merged range whose last rows are hidden', async () => {
+        const rowSource = { count: 60, buffer: 9, row: (y: number) => ['a', 'b', 'c', 'd'].map((letter) => `${letter}${y + 1}`) };
+        const [worksheet] = jspreadsheet(root, { worksheets: [{ minDimensions: [4, 1], tableOverflow: true, rowSource, mergeCells: { A8: [2, 3] } }] });
+        // The end of the selection is after the window, so the borders do not move
+        worksheet.updateSelectionFromCoords(0, 7, 2, 50);
+        const last = worksheet.rowWindow()![1];
+        expect(last).to.be.within(8, 49);
+        worksheet.hideRow(Array.from({ length: 42 }, (_, i) => i + 8));
+        const read: string[] = [];
+        for (const name of ['A8', 'C8']) {
+            worksheet.getCell(name).getBoundingClientRect = () => {
+                read.push(name);
+                return new DOMRect(0, 0, 0, 0);
+            };
+        }
+        worksheet.selection.placeCorner();
+        expect([...new Set(read)]).to.eql(['C8']);
+    });
+
+    it('moves the borders of the selection in a worksheet outside the document, and does not update the toolbar', async () => {
+        const updates: unknown[] = [];
+        const element = document.createElement('div');
+        const [worksheet] = jspreadsheet(element as Jspreadsheet.JspreadsheetInstanceElement, {
+            toolbar: { items: [{ type: 'i', content: 'add', updateState: () => updates.push(1) }] },
+            worksheets: [{ minDimensions: [2, 5] }],
+        });
+        await new Promise((resolve) => setTimeout(resolve));
+        worksheet.updateSelectionFromCoords(0, 1, 1, 3);
+        updates.length = 0;
+        worksheet.hideRow([1, 3]);
+        await Promise.resolve();
+        const { classList } = worksheet.getCell('A3');
+        expect([classList.contains('highlight-top'), classList.contains('highlight-bottom')]).to.eql([true, true]);
+        expect(worksheet.selection.bounds).to.eql([0, 2, 1, 2]);
+        expect(updates).to.eql([]);
+        jspreadsheet.destroy(element as Jspreadsheet.JspreadsheetInstanceElement, true);
+    });
+});

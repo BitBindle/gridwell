@@ -27,6 +27,9 @@ export class Rows {
     /** Places the header rows again when a header row changes its height. Only a header of more than one row has it. */
     private headerObserver: ResizeObserver | null = null;
 
+    /** True after the first hideRow. A row keeps its display when it moves or leaves, so this never goes back to false. */
+    hides = false;
+
     constructor(worksheet: Worksheet) {
         this.worksheet = worksheet;
     }
@@ -112,20 +115,22 @@ export class Rows {
      */
     observeHeader() {
         const rows = Array.from(this.worksheet.thead.children);
-        if (rows.length < 2) {
-            return;
-        }
+        const sticky = rows.length > 1;
         if (typeof ResizeObserver !== 'function') {
-            queueMicrotask(() => this.placeHeader());
+            if (sticky) {
+                queueMicrotask(() => this.placeHeader());
+            }
             return;
         }
         this.headerObserver?.disconnect();
         this.headerObserver = new ResizeObserver(() => {
-            this.placeHeader();
-            if (this.frozen.length) {
-                this.placeFrozen();
+            if (sticky) {
+                this.placeHeader();
+                if (this.frozen.length) {
+                    this.placeFrozen();
+                }
             }
-            this.worksheet.selection.updateCornerCover();
+            this.worksheet.selection.placeCorner();
         });
         for (const row of rows) {
             this.headerObserver.observe(row);
@@ -1048,18 +1053,28 @@ export class Rows {
 
         // The row source mode keeps the hidden rows in its layout
         if (worksheet.rowSource) {
+            const layout = worksheet.rowSource.layout;
+            const hidden = rowNumber.filter((rowIndex) => layout.isHidden(Math.floor(rowIndex)));
             worksheet.rowSource.setLayout(rowNumber, { hidden: false });
+            worksheet.selection.addRows(hidden);
             return;
         }
 
-        rowNumber.forEach((rowIndex) => {
+        const hidden = rowNumber.filter((rowIndex) => worksheet.rows[rowIndex].element.style.display === 'none');
+        hidden.forEach((rowIndex) => {
             worksheet.rows[rowIndex].element.style.display = '';
         });
+
+        // The first row of a merged range can show again
+        worksheet.merges.placeRows(hidden);
 
         // The rows after a frozen row move
         if (rowNumber.some((rowIndex) => rowIndex < this.getFreezeCount())) {
             this.schedulePlace();
         }
+
+        // A row inside the selected range gets the selection
+        worksheet.selection.addRows(hidden);
     }
 
     /**
@@ -1074,19 +1089,27 @@ export class Rows {
 
         if (worksheet.rowSource) {
             worksheet.rowSource.setLayout(rowNumber, { hidden: true });
+            worksheet.selection.scheduleBorders();
             worksheet.selection.updateTabStop();
             worksheet.editor.settle();
             return;
         }
 
+        this.hides = true;
         rowNumber.forEach((rowIndex) => {
             worksheet.rows[rowIndex].element.style.display = 'none';
         });
+
+        // The first row of a merged range can be hidden now
+        worksheet.merges.placeRows(rowNumber);
 
         // The rows after a frozen row move
         if (rowNumber.some((rowIndex) => rowIndex < this.getFreezeCount())) {
             this.schedulePlace();
         }
+
+        // The end of the selection moves with a row above it, and can be in a hidden row
+        worksheet.selection.scheduleBorders();
 
         // The tab stop of the grid can be in a hidden row, and the editor of a hidden row detaches
         worksheet.selection.updateTabStop();

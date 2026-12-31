@@ -294,6 +294,8 @@ export class RowSource {
     private observer: ResizeObserver | null = null;
     /** The height hook gave a row another height, so the row at the top of the view must stay there. */
     private changed = false;
+    /** Whether a change of the merged ranges draws the selection again at the end of the task, not at once. */
+    private later = false;
     private measured = false;
     private focusLost = false;
     /** The focus that the table got from a cell that left the window is not lost any more when it leaves the table. */
@@ -852,6 +854,8 @@ export class RowSource {
         if (added.length) {
             this.decorate(ranges(added), selected);
         }
+        // The end of the selection can be in a new row
+        worksheet.selection.scheduleBorders();
         this.updateTabStop();
     }
 
@@ -934,8 +938,20 @@ export class RowSource {
 
     /** Remove the merged ranges of the window from the table. */
     clearMerges() {
+        const { merges, editor, records } = this.worksheet;
         for (const name of Object.keys(this.worksheet.options.mergeCells || {})) {
-            this.worksheet.merges.unmergeWindow(name);
+            const [x, y] = getIdFromColumnName(name);
+            const cell = records[y]?.[x]?.element;
+            if (cell && merges.isDisplaced(cell)) {
+                // The cell goes back to its hidden row for now. The editor would lose the focus with it, so it closes as
+                // when its row leaves the window.
+                if (editor.isOpen() && editor.cell === cell) {
+                    editor.detach();
+                }
+                this.keepFocus(cell);
+                this.partsChanged = true;
+            }
+            merges.unmergeWindow(name);
         }
         this.texts.restore();
         for (const [x, y] of this.parts.values()) {
@@ -972,14 +988,17 @@ export class RowSource {
             const { x1, y1, y2 } = range;
             // The frozen rows and the window are one block when no row is between them
             const above = y1 < this.from && !(y1 < frozen && this.from <= frozen);
+            let shown = false;
             if (worksheet.rows[y1]) {
-                this.mergeRows(range, y1, Math.min(y2, y1 < frozen && (above || !filled) ? frozen - 1 : this.to), true);
+                const end = Math.min(y2, y1 < frozen && (above || !filled) ? frozen - 1 : this.to);
+                this.mergeRows(range, y1, end, true);
+                shown = this.firstShown(y1, end) !== null;
             }
             if (filled && above && y2 >= this.from) {
                 const start = this.firstShown(this.from, Math.min(y2, this.to));
                 if (start !== null) {
-                    const first = this.mergeRows(range, start, Math.min(y2, this.to), !worksheet.rows[y1]);
-                    if (first !== null && !worksheet.rows[y1]) {
+                    const first = this.mergeRows(range, start, Math.min(y2, this.to), !shown);
+                    if (first !== null && !shown) {
                         this.parts.set(getColumnNameFromId([x1, y1]), [first, start]);
                     }
                 }
@@ -989,6 +1008,11 @@ export class RowSource {
             return false;
         }
         this.partsChanged = false;
+        if (this.later) {
+            worksheet.selection.scheduleBorders(true);
+            this.restoreFocus();
+            return false;
+        }
         this.selectRows();
         return true;
     }
@@ -1039,8 +1063,12 @@ export class RowSource {
         for (const [k, [left, right]] of parts.entries()) {
             const colspan = right - left + 1;
             // A part can be one cell, which needs no merge
-            if ((colspan > 1 || rowspan > 1) && !worksheet.merges.mergeWindow(getColumnNameFromId([left, y]), colspan, rowspan)) {
-                continue;
+            const name = getColumnNameFromId([left, y]);
+            if (colspan > 1 || rowspan > 1) {
+                if (!worksheet.merges.mergeWindow(name, colspan, rowspan)) {
+                    continue;
+                }
+                this.partsChanged = worksheet.merges.placeWindow(name) || this.partsChanged;
             }
             if (k > 0 || !text) {
                 this.texts.clear(left, y);
@@ -1070,7 +1098,7 @@ export class RowSource {
     }
 
     /** Give all rows the classes of the selection again, after the cells that show the merged ranges changed. */
-    private selectRows() {
+    selectRows() {
         this.worksheet.selection.clearCells();
         for (const y of this.attachedRows()) {
             this.selectRow(y);
@@ -1095,6 +1123,7 @@ export class RowSource {
             return;
         }
         const hidden = worksheet.rows[y].element.style.display === 'none';
+        const shown: typeof records = [];
         const list = columns ? columns.filter((x) => x >= left && x <= right) : this.columns ? this.columns.attachedIn(left, right) : null;
         for (const x of list || Array.from({ length: right - left + 1 }, (_, i) => left + i)) {
             const record = records[x];
@@ -1103,7 +1132,7 @@ export class RowSource {
             }
             selection.mark(record.element, 'highlight');
             record.element.setAttribute('aria-selected', 'true');
-            selection.highlighted.push(record);
+            shown.push(record);
             if (y === topRow) {
                 selection.mark(record.element, 'highlight-top');
             }
@@ -1111,6 +1140,7 @@ export class RowSource {
                 selection.mark(record.element, 'highlight-bottom');
             }
         }
+        selection.highlight(shown);
         if (!hidden) {
             selection.mark(records[left]?.element, 'highlight-left');
             selection.mark(records[right]?.element, 'highlight-right');
@@ -1352,11 +1382,29 @@ export class RowSource {
     /** Set the height (pixels) or the hidden state of rows in the layout and in their records. */
     setLayout(rows: number[], values: { height?: number | null; hidden?: boolean }) {
         const worksheet = this.worksheet;
-        // The part of a merged range in the window starts at its first row that shows
-        const parts = 'hidden' in values && this.to >= this.from && this.mergesIn(this.from, this.from).some((range) => range.y1 < this.from);
+        // A merged range of the table starts at its first row that shows, and spans the rows that show
+        const parts =
+            'hidden' in values &&
+            rows.some((value) => {
+                const y = Math.floor(value);
+                return (y < this.frozenCount() || (y >= this.from && y <= this.to)) && this.mergesIn(y, y).length > 0;
+            });
+        // hideRow and showRow call scheduleBorders, so a loop of calls draws the selection once
+        this.later = 'hidden' in values;
+        try {
+            this.changeLayout(rows, values, parts);
+        } finally {
+            this.later = false;
+        }
+    }
+
+    /** Change the layout for setLayout. With parts, one of the rows is in a merged range of the table. */
+    private changeLayout(rows: number[], values: { height?: number | null; hidden?: boolean }, parts: boolean) {
+        const worksheet = this.worksheet;
         if (parts) {
             this.clearMerges();
         }
+        const frozenHeight = this.layout.offsetOf(this.frozenCount());
         for (const value of rows) {
             const y = Math.floor(value);
             this.layout.set(y, y, values);
@@ -1373,17 +1421,25 @@ export class RowSource {
         if (parts) {
             this.applyMerges();
         }
+        // The view starts after the frozen rows, so its place moves when they get another height
+        if (this.wantedTop !== null) {
+            this.wantedTop += this.layout.offsetOf(this.frozenCount()) - frozenHeight;
+        }
         this.render(true);
     }
 
     /**
      * The element of the cell (x, y). When its row or its column has no record, the windows scroll to it first. Null when
-     * the cell has no record after the scroll, for example in a hidden row.
+     * the cell has no record after the scroll, for example in a hidden row, or when another cell shows its merged range.
      */
     reveal(x: number, y: number) {
         const worksheet = this.worksheet;
         if (!worksheet.records[y]) {
             this.scrollToRow(y);
+        }
+        // All frozen rows of a merged range are hidden, and the window shows the range. Its first cell does not show.
+        if (worksheet.records[y] && this.parts.has(getColumnNameFromId([x, y]))) {
+            return null;
         }
         if (worksheet.records[y] && !worksheet.records[y][x]) {
             this.columns?.scrollToColumn(x);

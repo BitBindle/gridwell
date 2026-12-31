@@ -327,6 +327,8 @@ export class Cells {
 
         // A part of a merged range in the windows shows the text of its range, or no text, after the render
         worksheet.rowSource?.texts.keep(x, y);
+        // Another cell can show the text of the range of this cell
+        worksheet.rowSource?.texts.refresh(x, y);
 
         // Accessible name of the active cell
         if (worksheet.selection.activeCell && worksheet.records[y]?.[x]?.element === worksheet.selection.activeCell) {
