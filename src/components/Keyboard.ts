@@ -110,12 +110,7 @@ export class Keyboard {
                 }
             } else {
                 // Change value
-                worksheet.setValue(
-                    worksheet.selection.highlighted.map((record) => {
-                        return record.element;
-                    }),
-                    ''
-                );
+                worksheet.setValue(worksheet.selection.cellsToClear(), '');
             }
         }
     }

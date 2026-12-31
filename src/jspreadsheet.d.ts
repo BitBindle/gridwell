@@ -1553,7 +1553,9 @@ declare namespace jspreadsheet {
         /**
          * The values of row `y` from 0, for the columns of the worksheet. A value that is undefined or null shows empty.
          * The grid calls it when the window shows the row, and keeps the values while the row is in the window. With
-         * `columnWindow`, `columns` holds the columns that need a value, and the other items can be empty.
+         * `columnWindow`, `columns` holds the columns that need a value, and the other items can be empty. The grid also
+         * calls it for the first row of a merged range when the window shows only later rows of the range, because the first
+         * row in the window then shows the text of the first cell. `refreshRows` of the first row shows a new text.
          */
         row: (y: number, columns?: number[]) => CellValue[] | null | undefined;
 

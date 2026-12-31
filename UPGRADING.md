@@ -1014,3 +1014,19 @@ row, so the rows in the table had too few cells and their later cells showed und
   editor closes when its row leaves the table.
 
 No option keeps the old behavior, because it showed values under the headers of other columns.
+
+## The row source mode shows a merged range whose first row is far above the window
+
+In the row source mode, the window reaches at most 1,000 rows up to the first row of a merged range. When the first row
+was further up, the rows in the window showed as if they were not merged. Now the first row of the range in the window
+shows the range, with the text of its first cell. The part of a range that starts in a frozen row shows no text in the
+window. So:
+
+- A press on this part, and `updateSelectionFromCoords` with one of its cells, select the first cell of the range.
+  `openEditor` scrolls to the first cell and opens its editor. Before, they used the covered cell.
+- The grid calls `row` for the first row of the range, also when this row is outside the window. When the application
+  loads the values of this row later, `refreshRows` of the row shows them.
+- Delete and a cut do not clear a cell that a merged range covers in the windows of rows or columns. When the selection is
+  a merged range whose first cell is outside the windows, they scroll to the first cell and clear it.
+
+No option keeps the old behavior, because the rows showed the values of cells that the range covers.

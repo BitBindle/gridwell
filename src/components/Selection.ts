@@ -70,8 +70,8 @@ export class Selection {
     highlighted: WorksheetState['records'][number] = [];
 
     /**
-     * The elements that got a class of the selection: headers, rows and cells. A cell or a header can have a class and not
-     * be in highlighted, for example when its row is hidden.
+     * The elements that got a class of the selection: headers, rows and cells. A cell can have a class and not be in
+     * highlighted, for example when its row is hidden or when a merged range now covers it.
      */
     private marked = new Set<HTMLElement>();
 
@@ -238,35 +238,58 @@ export class Selection {
         }
     }
 
-    reset(blur?: boolean) {
-        const worksheet = this.worksheet;
+    /**
+     * Remove the classes of the selection from the cells and the rows. The selected range and the headers stay.
+     */
+    clearCells() {
+        this.highlighted = [];
 
-        let previousStatus: 0 | 1;
-
-        // Remove style
-        if (!worksheet.selection.highlighted?.length) {
-            previousStatus = 0;
-        } else {
-            previousStatus = 1;
-
-            for (const cell of worksheet.selection.highlighted) {
-                cell.element.classList.remove('highlight');
-                cell.element.removeAttribute('aria-selected');
+        // The elements tell where the classes are, because the rows and the columns can have other numbers now, and the
+        // record of a cell that a merged range covers has the element of the first cell
+        for (const element of this.marked) {
+            if (element.hasAttribute('data-y')) {
+                this.unmark(element);
             }
         }
 
-        // The elements tell where the classes are, because the rows and the columns can have other numbers now
-        for (const element of this.marked) {
-            element.classList.remove('selected', 'highlight-left', 'highlight-right', 'highlight-top', 'highlight-bottom', 'highlight-selected');
-        }
-        this.marked.clear();
-
-        // Reset highlighted cells
-        worksheet.selection.highlighted = [];
-
         // The tab stop of the grid stays on the active cell, which is not selected now
-        if (worksheet.selection.activeCell) {
-            worksheet.selection.activeCell.setAttribute('aria-selected', 'false');
+        this.activeCell?.setAttribute('aria-selected', 'false');
+    }
+
+    private unmark(element: HTMLElement) {
+        element.classList.remove('selected', 'highlight', 'highlight-left', 'highlight-right', 'highlight-top', 'highlight-bottom', 'highlight-selected');
+        element.removeAttribute('aria-selected');
+        this.marked.delete(element);
+    }
+
+    /**
+     * The cells that Delete and a cut clear: the selected cells of the table. In the row source mode, a part of a merged
+     * range whose first cell is outside the windows shows the first cell. When the selection is that range, its first cell
+     * scrolls into the windows, as it does for an editor. The part itself is a cell that the range covers, so its value stays.
+     */
+    cellsToClear() {
+        const source = this.worksheet.rowSource;
+        if (!source) {
+            return this.highlighted.map((record) => record.element as HTMLTableCellElement);
+        }
+        function covered(element: HTMLElement) {
+            return source!.firstCellOf(parseInt(element.getAttribute('data-x')!), parseInt(element.getAttribute('data-y')!));
+        }
+        const range = this.range;
+        if (range && range[0] === range[2] && range[1] === range[3] && this.highlighted.some((record) => covered(record.element))) {
+            source.reveal(range[0], range[1]);
+        }
+        return this.highlighted.map((record) => record.element as HTMLTableCellElement).filter((element) => !covered(element));
+    }
+
+    reset(blur?: boolean) {
+        const worksheet = this.worksheet;
+
+        const previousStatus: 0 | 1 = this.highlighted?.length ? 1 : 0;
+
+        this.clearCells();
+        for (const element of this.marked) {
+            this.unmark(element);
         }
 
         // Reset
@@ -467,7 +490,7 @@ export class Selection {
         for (let i = px; i <= ux; i++) {
             for (let j = py; j <= uy; j++) {
                 if (worksheet.rows[j].element.style.display !== 'none' && worksheet.records[j][i].element.style.display !== 'none') {
-                    worksheet.records[j][i].element.classList.add('highlight');
+                    this.mark(worksheet.records[j][i].element, 'highlight');
                     worksheet.records[j][i].element.setAttribute('aria-selected', 'true');
                     worksheet.selection.highlighted.push(worksheet.records[j][i]);
                 }
@@ -616,9 +639,10 @@ export class Selection {
             source.selectRow(y);
         }
 
-        // The selected cell is the tab stop when its row has a record
-        if (worksheet.records[b]?.[a]) {
-            this.updateActiveCell(a, b, origin);
+        // The selected cell is the tab stop when its row has a record, or the cell that shows it
+        const [activeX, activeY] = source.shownCell(a, b);
+        if (worksheet.records[activeY]?.[activeX]) {
+            this.updateActiveCell(activeX, activeY, origin);
         }
 
         if (previousState === 0) {

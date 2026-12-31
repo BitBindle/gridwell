@@ -447,8 +447,10 @@ export class Formulas {
 
                 for (let i = 0; i < worksheet.formulas.chain[cellId].length; i++) {
                     const cell = getIdFromColumnName(worksheet.formulas.chain[cellId][i]);
-                    // A cell outside the window of the row source mode has no record, and calculates when it shows
+                    // A cell outside the window of the row source mode has no record, and calculates when it shows. The first
+                    // cell of a merged range can show its text in another cell.
                     if (worksheet.rowSource && !worksheet.records[cell[1]]?.[cell[0]]) {
+                        worksheet.rowSource.texts.refresh(cell[0], cell[1]);
                         continue;
                     }
                     // Update cell
