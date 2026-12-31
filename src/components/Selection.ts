@@ -170,7 +170,9 @@ export class Selection {
             return false;
         }
         const left = index.width ? index.right : worksheet.content.getBoundingClientRect().left;
-        return right < left + toScreen(worksheet, worksheet.columns.getFreezeWidth());
+        // The frozen columns stay for a scroll of the content only. For a scroll of the page, only the row numbers stay.
+        const frozen = worksheet.content.scrollLeft > 0 ? toScreen(worksheet, worksheet.columns.getFreezeWidth()) : 0;
+        return right < left + frozen;
     }
 
     /**
@@ -707,6 +709,8 @@ export class Selection {
                 worksheet.selection.range[2],
                 worksheet.selection.range[3]
             );
+            // The selected cell can be in a row outside the table, which cannot be the tab stop
+            this.updateTabStop();
         }
     }
 
@@ -1368,13 +1372,17 @@ export class Selection {
 
     /**
      * The row where cell (x, y) shows. The first cell of a merged range is in a later row of the range when row y is not in
-     * the table, for example with lazy loading, pagination or a filter. For all other cells, this is y.
+     * the table, for example with lazy loading, pagination or a filter. In the row source mode, another cell shows the
+     * range then. For all other cells, this is y.
      */
     private shownRow(x: number, y: number) {
-        const { records, rows, tbody } = this.worksheet;
-        const own = rows[y]?.element;
-        const row = records[y]?.[x]?.element.parentNode as HTMLElement | null | undefined;
-        return own && own.parentNode !== tbody && row?.parentNode === tbody ? parseInt(row.getAttribute('data-y')!) : y;
+        const { records, rows, rowSource, tbody } = this.worksheet;
+        if (rows[y]?.element.parentNode === tbody) {
+            return y;
+        }
+        const [shownX, shownY] = rowSource ? rowSource.shownCell(x, y) : [x, y];
+        const row = records[shownY]?.[shownX]?.element.parentNode as HTMLElement | null | undefined;
+        return row?.parentNode === tbody ? parseInt(row.getAttribute('data-y')!) : y;
     }
 
     /**

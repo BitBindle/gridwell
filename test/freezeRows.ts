@@ -888,7 +888,9 @@ describe('The fill handle under the header and the frozen rows (issue #185)', ()
             const [worksheet] = jspreadsheet(root, { worksheets: [{ data: rows(40), tableOverflow: true, freezeColumns: 1 }] });
             await placed();
 
-            // The frozen column is 100 pixels wide, and the cell ends 50 pixels from the left of the content
+            // The frozen column is 100 pixels wide, and after a scroll to the right the cell ends 50 pixels from the left of
+            // the content
+            Object.defineProperty(worksheet.content, 'scrollLeft', { value: 100, writable: true, configurable: true });
             worksheet.content.getBoundingClientRect = rect(0, 0, 400, 300);
             worksheet.records[10][1].element.getBoundingClientRect = rect(0, 180, 50, 20);
             worksheet.updateSelectionFromCoords(1, 10, 1, 10);

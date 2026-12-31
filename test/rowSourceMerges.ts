@@ -47,6 +47,22 @@ function key(keyCode: number, name: string) {
 }
 
 describe('A merged range whose first row is far above the window of the row source mode (issue #290)', () => {
+    it('moves with Tab and the arrow keys left and right along the row that shows the range', async () => {
+        const worksheet = build();
+        await new Promise((resolve) => setTimeout(resolve));
+        for (const [keyCode, name, x] of [
+            [9, 'Tab', 3],
+            [39, 'ArrowRight', 3],
+            [37, 'ArrowLeft', 0],
+        ] as const) {
+            worksheet.scrollToRow(1500);
+            press(td(worksheet, 1, 1480));
+            expect(worksheet.getSelection()).to.eql([1, 4, 1, 4]);
+            key(keyCode, name);
+            expect(worksheet.getSelection()).to.eql([x, 1480, x, 1480]);
+        }
+    });
+
     it('shows the range in its first row in the window', () => {
         const worksheet = build();
 

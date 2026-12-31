@@ -639,6 +639,9 @@ export class Merges {
 
             this.forget(cellName, keepOptions);
 
+            // The first cell goes back to its first row, which can be outside the table, so it loses the focus
+            worksheet.selection.updateTabStop();
+
             worksheet.dispatch('onunmerge', worksheet, cellName, beforeMerges);
         }
     }
@@ -844,7 +847,6 @@ export class Merges {
             const [left, top] = getIdFromColumnName(cellName);
             return x >= left && x < left + colspan && y >= top && y < top + rowspan;
         }
-        let selected: boolean | undefined;
         if (range) {
             const [x, y] = [Number(range[0]), Number(range[1])];
             const hiding = Object.entries(added).find(
@@ -853,16 +855,17 @@ export class Merges {
             if (hiding) {
                 // A new range that hides the selected cell selects its first cell, as setMerge does
                 const [left, top] = getIdFromColumnName(hiding[0]);
-                selected = worksheet.selection.updateFromCoords(left, top, left, top) !== false;
+                worksheet.selection.updateFromCoords(left, top, left, top);
             } else if (
                 beforeMerges.some((before) => Object.entries(before).some(([cellName, [colspan, rowspan]]) => contains(cellName, colspan, rowspan, x, y)))
             ) {
                 // A removed range shows its cells again, so the selection is set again on the cells that show
-                selected = worksheet.selection.updateFromCoords(range[0], range[1], range[2], range[3]) !== false;
+                worksheet.selection.updateFromCoords(range[0], range[1], range[2], range[3]);
             }
         }
-        // The tab stop can be in a cell that a new range hides, also when a handler cancels the selection
-        if (!selected && (removed.length || Object.keys(added).length)) {
+        // The tab stop can be in a cell that a new range hides, also when a handler cancels the selection, or in a row outside
+        // the table
+        if (removed.length || Object.keys(added).length) {
             worksheet.selection.updateTabStop();
         }
 

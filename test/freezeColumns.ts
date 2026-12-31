@@ -320,6 +320,20 @@ describe('The row numbers at the left edge of the content (issue #291)', () => {
         worksheet.updateSelectionFromCoords(0, 1, 0, 1);
         expect(worksheet.corner.style.display).to.equal('');
     });
+
+    it('shows the fill handle next to the row numbers when the page scrolls, because the frozen columns scroll away', () => {
+        const worksheet = create(0, 1);
+        // The page scrolls 210 pixels, and the row numbers stay at the left edge of the window
+        worksheet.content.getBoundingClientRect = rect(-210, 0, 1300, 300);
+        for (const [x, record] of worksheet.records[1].entries()) {
+            record.element.getBoundingClientRect = rect(51 + x * 100 - 210, 30, 100, 25);
+        }
+
+        worksheet.updateSelectionFromCoords(2, 1, 2, 1);
+        expect(worksheet.corner.style.display).to.equal('');
+        worksheet.updateSelectionFromCoords(1, 1, 1, 1);
+        expect(worksheet.corner.style.display).to.equal('none');
+    });
 });
 
 describe('Freeze columns after the columns change (issue #24)', () => {

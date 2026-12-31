@@ -1019,7 +1019,8 @@ No option keeps the old behavior, because it showed values under the headers of 
 
 In the row source mode, the window reaches at most 1,000 rows up to the first row of a merged range. When the first row
 was further up, the rows in the window showed as if they were not merged. Now the first row of the range in the window
-shows the range, with the text of its first cell. The part of a range that starts in a frozen row shows no text in the
+shows the range, with the text of its first cell. It takes the alignment and the text color of the first cell, but not
+its other styles, for example the background color. The part of a range that starts in a frozen row shows no text in the
 window. So:
 
 - A press on this part, and `updateSelectionFromCoords` with one of its cells, select the first cell of the range.
@@ -1035,7 +1036,8 @@ No option keeps the old behavior, because the rows showed the values of cells th
 
 When the worksheet scrolls to the right, the row numbers now stay at the left edge of the content, and the cells scroll
 under them, as in Excel. The first cells of the header rows and of the footers stay too. Version 5 scrolled the row
-numbers out of the view. So:
+numbers out of the view. Without `tableOverflow`, they stay at the left edge of the window or of the element that
+scrolls. So:
 
 - The frozen columns (`freezeColumns`) stay to the right of the row numbers. They were at the left edge of the content
   before, so they are now 50 pixels further right. They get the class `jss_freezed` from the first pixel of a scroll,

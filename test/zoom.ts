@@ -185,7 +185,9 @@ describe('Zoom', () => {
             worksheets: [{ data: [['a', 'b', 'c']], tableOverflow: true, freezeColumns: 1, columns: [{ width: 100 }, { width: 100 }, { width: 100 }] }],
         });
         rect(worksheet.content, 0, 0, 600, 300);
-        // The right edge of C1 is 150 screen pixels right of the content: under the frozen column of 200 screen pixels
+        Object.defineProperty(worksheet.content, 'scrollLeft', { value: 250, writable: true });
+        // After the scroll, the right edge of C1 is 150 screen pixels right of the left edge of the content: under the frozen
+        // column of 200 screen pixels
         rect(worksheet.getCell('C1'), -50, 40, 200, 50);
 
         worksheet.updateSelectionFromCoords(2, 0, 2, 0);
