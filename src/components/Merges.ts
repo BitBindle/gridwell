@@ -618,6 +618,12 @@ export class Merges {
         // A column of the range can be hidden
         this.updateFirstCell(cellName);
 
+        // The row source mode places the parts of a range with its window
+        const freezeColumns = worksheet.options.freezeColumns!;
+        if (cell[0] < freezeColumns && cell[0] + colspan > freezeColumns && !worksheet.rowSource) {
+            worksheet.columns.schedulePlace('all');
+        }
+
         return data;
     }
 
@@ -760,6 +766,7 @@ export class Merges {
         worksheet.records[cell[1]][cell[0]].element.removeAttribute('colspan');
         worksheet.records[cell[1]][cell[0]].element.removeAttribute('rowspan');
         worksheet.records[cell[1]][cell[0]].element.removeAttribute('data-merged');
+        worksheet.columns.clip(worksheet.records[cell[1]][cell[0]].element, 0);
         // Each cell is visible when its column is visible
         worksheet.records[cell[1]][cell[0]].element.style.display = worksheet.headers[cell[0]].style.display === 'none' ? 'none' : '';
         // A range that ended at the last frozen column had its line

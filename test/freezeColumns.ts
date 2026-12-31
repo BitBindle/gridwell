@@ -732,3 +732,99 @@ describe('The cells around the rows of the frozen columns (issue #294)', () => {
         expect([worksheet.getWidth(0), worksheet.headers[1].style.left]).to.eql([130, '180px']);
     });
 });
+
+describe('A merged range over frozen and other columns (issue #309)', () => {
+    // 6 columns of 100 pixels after the row numbers of 50 pixels. A and B are frozen, and the ranges go from B to D.
+    const create = (options: Partial<Jspreadsheet.WorksheetOptions> = {}) =>
+        jspreadsheet(root, {
+            worksheets: [
+                {
+                    data: Array.from({ length: 6 }, (_, y) => Array.from('ABCDEF', (name) => `${name}${y + 1}`)),
+                    freezeColumns: 2,
+                    freezeRows: 1,
+                    mergeCells: { B1: [3, 1], B3: [3, 2] },
+                    tableOverflow: true,
+                    tableWidth: '300px',
+                    ...options,
+                },
+            ],
+        })[0];
+    const scroll = (worksheet: Worksheet, left: number) => {
+        worksheet.content.scrollLeft = left;
+        worksheet.content.dispatchEvent(new Event('scroll'));
+    };
+    const place = (worksheet: Worksheet, name: string) => {
+        const cell = worksheet.getCell(name);
+        return [cell.style.left, cell.style.getPropertyValue('--jss-clipped'), cell.classList.contains('jss_clipped')];
+    };
+    const wait = () => new Promise((resolve) => setTimeout(resolve));
+
+    it('keeps the right edge of the range at its last column', () => {
+        const worksheet = create();
+
+        // The left border of the table, 1 pixel, scrolls away too
+        scroll(worksheet, 121);
+        expect(place(worksheet, 'B1')).to.eql(['30px', '120px', true]);
+        expect(place(worksheet, 'B3')).to.eql(['0px', '120px', true]);
+        expect(place(worksheet, 'B2')).to.eql(['120px', '', false]);
+
+        // C and D scrolled away, so only B shows
+        scroll(worksheet, 301);
+        expect(place(worksheet, 'B1')).to.eql(['-50px', '200px', true]);
+        expect(place(worksheet, 'B3')).to.eql(['100px', '200px', true]);
+
+        scroll(worksheet, 0);
+        expect(place(worksheet, 'B1')).to.eql(['', '', false]);
+        expect(place(worksheet, 'B3')).to.eql(['', '', false]);
+    });
+
+    it('follows the widths and the hidden columns of the range', async () => {
+        const worksheet = create();
+        scroll(worksheet, 301);
+        worksheet.setWidth(2, 60);
+        await wait();
+        expect(place(worksheet, 'B3')).to.eql(['140px', '160px', true]);
+        worksheet.hideColumn(3);
+        await wait();
+        expect(place(worksheet, 'B3')).to.eql(['240px', '60px', true]);
+        worksheet.showColumn(3);
+        await wait();
+        expect(place(worksheet, 'B3')).to.eql(['140px', '160px', true]);
+    });
+
+    it('places a range that setMerge, removeMerge or an undo changes after a scroll', async () => {
+        const worksheet = create({ mergeCells: {} });
+        scroll(worksheet, 121);
+        worksheet.setMerge('B3', 3, 1);
+        await wait();
+        expect(place(worksheet, 'B3')).to.eql(['0px', '120px', true]);
+        worksheet.removeMerge('B3');
+        await wait();
+        expect(place(worksheet, 'B3')).to.eql(['120px', '', false]);
+        worksheet.setMerge('B3', 3, 1);
+        worksheet.undo();
+        await wait();
+        expect(place(worksheet, 'B3')).to.eql(['120px', '', false]);
+        worksheet.redo();
+        await wait();
+        expect(place(worksheet, 'B3')).to.eql(['0px', '120px', true]);
+        worksheet.setFreeze(0, 0);
+        expect(place(worksheet, 'B3')).to.eql(['', '', false]);
+    });
+
+    it('gives the editor the width of the part that shows', () => {
+        const worksheet = create();
+        scroll(worksheet, 121);
+        const cell = worksheet.getCell('B3') as HTMLTableCellElement;
+        cell.getBoundingClientRect = rect(30, 50, 300, 24);
+        worksheet.openEditor(cell);
+        const editor = cell.firstElementChild as HTMLElement;
+        expect(editor.style.width).to.equal('180px');
+        scroll(worksheet, 151);
+        expect(editor.style.width).to.equal('150px');
+        scroll(worksheet, 0);
+        expect(editor.style.width).to.equal('300px');
+        worksheet.closeEditor(cell, false);
+        expect(cell.textContent).to.equal('B3');
+    });
+});

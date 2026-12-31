@@ -151,6 +151,7 @@ export class History {
                     record.element.style.display = worksheet.headers[x]?.style.display ?? '';
                     record.element.classList.remove('jss_freezed', 'jss_freezed_last');
                     record.element.style.left = '';
+                    worksheet.columns.clip(record.element, 0);
                 }
             }
             worksheet.records = injectArray(worksheet.records, rowIndex, records);

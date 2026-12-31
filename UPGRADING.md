@@ -1137,3 +1137,13 @@ inserted, or deletes with a redo, this entry and the entries behind it leave the
 more. The same happens to an entry that would remove the last row or column, unless `allowDeletingAllRows` is true for rows.
 
 As the methods keep the texts of the formulas, a formula that an undo or a redo gives back has its text from before the call.
+
+## A merged range over frozen and other columns scrolls with its columns
+
+A merged range that starts in the frozen columns and ends in the others now stays over its columns: its frozen columns stay
+in place, and the part over its other columns scrolls away under them. Before, the whole range stayed at the left, over
+columns that are not in the range, and at the end of the scroll it moved out of its place or made the content wider.
+
+After a scroll, the first cell of such a range has the class `jss_clipped`, and `--jss-clipped` in its `style` has the
+width of the part that does not show. An application that reads the `padding` or the `clip-path` of the cells sees that of
+this class. Text that wraps keeps its lines, so its left part scrolls away with the columns.

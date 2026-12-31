@@ -50,3 +50,8 @@ export function getPopupSide(anchor: HTMLElement, popup: HTMLElement, fixed: boo
 export function isRendered(element: HTMLElement) {
     return typeof element.checkVisibility !== 'function' || element.checkVisibility() || element.getClientRects().length > 0;
 }
+
+/** The width of the left part of a cell that Columns.clip hides, in grid pixels, or 0 when the whole cell shows. */
+export function clippedWidth(cell: HTMLElement) {
+    return parseFloat(cell.style.getPropertyValue('--jss-clipped')) || 0;
+}
