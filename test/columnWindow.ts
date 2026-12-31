@@ -722,6 +722,20 @@ describe('The column window of the row source mode', () => {
         expect(worksheet.editor.cell).to.equal(worksheet.records[1][10].element);
     });
 
+    it('scrolls a column to the right edge of the row numbers and the frozen columns, which do not scroll away (issue #291)', () => {
+        const { worksheet } = build({}, { freezeColumns: 2 });
+
+        worksheet.scrollToColumn(50);
+        expect(worksheet.content.scrollLeft).to.equal(4800);
+        worksheet.scrollToColumn(2);
+        expect(worksheet.content.scrollLeft).to.equal(0);
+
+        // The window follows each pixel of the scroll. Column 14 is at the edge after 1,200 pixels.
+        worksheet.content.scrollLeft = 1200;
+        worksheet.content.dispatchEvent(new window.Event('scroll'));
+        expect(worksheet.columnWindow()).to.eql([4, 24]);
+    });
+
     it('renders the window again after a change of the zoom', () => {
         const { worksheet } = build();
         Object.defineProperty(worksheet.content, 'clientWidth', { configurable: true, get: () => 600 });
@@ -768,19 +782,63 @@ describe('The column window of the row source mode', () => {
         expect(worksheet.records[4][135].element.textContent).to.equal('2:4');
     });
 
-    it('selects and edits a cell of a merged range whose first row is too far above the window to merge', () => {
+    it('selects and edits the first cell of a merged range whose first row is far above the window (issue #290)', () => {
         const { worksheet } = build({ count: 5000 });
         worksheet.setMerge('A1', 2, 2000);
         worksheet.scrollToRow(1500);
         const cell = worksheet.records[1500][1].element;
 
         worksheet.updateSelectionFromCoords(1, 1500, 1, 1500);
-        expect(worksheet.selection.range).to.eql([1, 1500, 1, 1500]);
-        worksheet.openEditor(cell);
-        expect([worksheet.editor.x, worksheet.editor.y]).to.eql([1, 1500]);
-        worksheet.closeEditor(cell, false);
+        expect(worksheet.selection.range).to.eql([0, 0, 0, 0]);
         worksheet.resetRows();
-        expect(worksheet.selection.range).to.eql([1, 1500, 1, 1500]);
+        expect(worksheet.selection.range).to.eql([0, 0, 0, 0]);
+        expect(worksheet.records[0]).to.equal(undefined);
+
+        worksheet.openEditor(cell);
+        expect([worksheet.editor.x, worksheet.editor.y]).to.eql([0, 0]);
+        expect(worksheet.editor.cell).to.equal(worksheet.records[0][0].element);
+    });
+
+    it('shows the text of a merged range that starts above the window of rows and left of the window of columns (issue #290)', () => {
+        const { worksheet, calls } = build({ count: 5000 }, { freezeColumns: 1 });
+        worksheet.setMerge('A5', 10, 2000);
+        worksheet.setMerge('L5', 150, 2000);
+        worksheet.scrollToRow(1500);
+        const [top] = worksheet.rowWindow()!;
+
+        // The part in the frozen columns shows the text, and the part in the window shows none
+        expect(worksheet.records[top][0].element.textContent).to.equal('0:4');
+        expect(worksheet.records[top][1].element.textContent).to.equal('');
+        expect(worksheet.records[top][1].element.colSpan).to.equal(9);
+
+        worksheet.scrollToColumn(145);
+        const [left] = worksheet.columnWindow()!;
+        const part = worksheet.records[top][left].element;
+        expect([part.textContent, part.rowSpan]).to.eql(['11:4', worksheet.rowWindow()![1] - top + 1]);
+        expect(calls.some((call) => call.y === 4 && call.columns!.join() === '11')).to.equal(true);
+
+        worksheet.scrollToColumn(180);
+        expect(worksheet.records[top][worksheet.columnWindow()![0]].element.textContent).to.equal(`${worksheet.columnWindow()![0]}:${top}`);
+    });
+
+    it('shows no value in a part of one cell in the window of a range that starts in a frozen column', () => {
+        const { worksheet } = build({}, { freezeColumns: 2 });
+        worksheet.setMerge('B3', 2, 1);
+
+        expect(worksheet.records[2][1].element.textContent).to.equal('1:2');
+        expect(worksheet.records[2][2].element.textContent).to.equal('');
+        worksheet.removeMerge('B3');
+        expect(worksheet.records[2][2].element.textContent).to.equal('2:2');
+    });
+
+    it('does not clear the covered cell in the window with Delete on a range that starts in a frozen column', () => {
+        const { worksheet } = build({}, { freezeColumns: 2 });
+        worksheet.setMerge('A3', 10, 1);
+        worksheet.updateSelectionFromCoords(0, 2, 0, 2);
+
+        key(46, 'Delete');
+
+        expect([worksheet.getValueFromCoords(0, 2), worksheet.getValueFromCoords(2, 2)]).to.eql(['', '2:2']);
     });
 
     it('keeps the editor of the first cell of a merged range open after a press on its part in the window', () => {

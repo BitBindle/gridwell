@@ -63,11 +63,14 @@ export class Selection {
     /** The selected range from left to right and top to bottom, or null before the first selection. */
     bounds: Range | null = null;
 
-    /** True when updateCorner found the bottom right corner of the selection under the frozen columns. */
-    private cornerUnderColumns = false;
-
     /** The records of the selected cells. */
     highlighted: WorksheetState['records'][number] = [];
+
+    /**
+     * The elements that got a class of the selection: headers, rows and cells. A cell can have a class and not be in
+     * highlighted, for example when its row is hidden or when a merged range now covers it.
+     */
+    private marked = new Set<HTMLElement>();
 
     /** The cells that a drag of the selection corner fills, while the drag goes on. */
     fill: HTMLTableCellElement[] = [];
@@ -102,18 +105,6 @@ export class Selection {
         this.fill = [];
     }
 
-    /**
-     * Get the number of columns of the merged range that starts at x, y.
-     * The colspan attribute counts only the columns that are not hidden.
-     */
-    private getMergedColspan(element: HTMLElement, x: number, y: number) {
-        const worksheet = this.worksheet;
-
-        const merged = worksheet.options.mergeCells?.[getColumnNameFromId([x, y])];
-
-        return merged ? parseInt(merged[0]) : parseInt(element.getAttribute('colspan'));
-    }
-
     updateCorner() {
         const worksheet = this.worksheet;
 
@@ -129,7 +120,6 @@ export class Selection {
         } else {
             // Get last cell
             const last = worksheet.selection.highlighted[worksheet.selection.highlighted.length - 1].element;
-            const lastX = parseInt(last.getAttribute('data-x'));
 
             const contentRect = worksheet.content.getBoundingClientRect();
             const x1 = contentRect.left;
@@ -142,7 +132,7 @@ export class Selection {
             const h2 = lastRect.height;
 
             // Read the layout before the writes to the corner, so that the browser does not lay out the page twice
-            const underHeader = worksheet.options.selectionCopy !== false && this.isCornerUnderHeader(last, lastRect.bottom);
+            const covered = worksheet.options.selectionCopy !== false && this.isCornerCovered(last, lastRect);
 
             // The corner is in the zoomed wrapper, so its place is in grid pixels
             const x = toGrid(worksheet, x2 - x1 + worksheet.content.scrollLeft + w2) - 4;
@@ -152,17 +142,37 @@ export class Selection {
             worksheet.corner.style.top = `${y}px`;
             worksheet.corner.style.left = `${x}px`;
 
-            this.cornerUnderColumns = false;
-            if (worksheet.options.freezeColumns) {
-                // The width of the frozen columns on the screen, as the place of the cell
-                const width = toScreen(worksheet, worksheet.columns.getFreezeWidth());
-                // Only check if the last column is not part of the merged cells
-                this.cornerUnderColumns = lastX > worksheet.options.freezeColumns - 1 && x2 - x1 + w2 < width;
-            }
-            this.showCorner(!this.cornerUnderColumns && !underHeader);
+            this.showCorner(!covered);
         }
 
         worksheet.parent.toolbarManager.update(worksheet);
+    }
+
+    /** Check if the sticky cells at the top or at the left of the content cover the fill handle of the cell. */
+    private isCornerCovered(cell: HTMLElement, rect: DOMRect) {
+        return this.isCornerUnderColumns(cell, rect.right) || this.isCornerUnderHeader(cell, rect.bottom);
+    }
+
+    /**
+     * Check if the row numbers, or the frozen columns next to them, cover the fill handle at the right of the cell. `right`
+     * is the right of the cell on the screen. A cell of a frozen column is not under them.
+     */
+    private isCornerUnderColumns(cell: HTMLElement, right: number) {
+        const worksheet = this.worksheet;
+
+        const freezeColumns = worksheet.options.freezeColumns || 0;
+        if (parseInt(cell.getAttribute('data-x')!) < freezeColumns) {
+            return false;
+        }
+        const index = cell.parentElement!.firstElementChild!.getBoundingClientRect();
+        // The row numbers can be hidden
+        if (!index.width && !freezeColumns) {
+            return false;
+        }
+        const left = index.width ? index.right : worksheet.content.getBoundingClientRect().left;
+        // The frozen columns stay for a scroll of the content only. For a scroll of the page, only the row numbers stay.
+        const frozen = worksheet.content.scrollLeft > 0 ? toScreen(worksheet, worksheet.columns.getFreezeWidth()) : 0;
+        return right < left + frozen;
     }
 
     /**
@@ -206,9 +216,9 @@ export class Selection {
     }
 
     /**
-     * Hide the fill handle while the sticky header or the frozen rows cover the bottom of its cell, and show it again
-     * when the cell scrolls out from under them. A scroll up or down of the content, of the page or of an element around
-     * the worksheet calls it.
+     * Hide the fill handle while the sticky header, the frozen rows, the row numbers or the frozen columns cover the corner
+     * of its cell, and show it again when the cell scrolls out from under them. A scroll of the content, of the page or of
+     * an element around the worksheet calls it.
      */
     updateCornerCover() {
         const worksheet = this.worksheet;
@@ -216,68 +226,85 @@ export class Selection {
             return;
         }
         const last = worksheet.selection.highlighted[worksheet.selection.highlighted.length - 1].element;
-        // The frozen columns keep the result of updateCorner, which runs after each scroll to the left or to the right
-        this.showCorner(!this.cornerUnderColumns && !this.isCornerUnderHeader(last, last.getBoundingClientRect().bottom));
+        this.showCorner(!this.isCornerCovered(last, last.getBoundingClientRect()));
+    }
+
+    /**
+     * Give a header, a row or a cell a class of the selection, which reset removes.
+     */
+    mark(element: HTMLElement | undefined, name: string) {
+        if (element) {
+            element.classList.add(name);
+            this.marked.add(element);
+        }
+    }
+
+    /**
+     * Forget the cells and the rows that the row source mode removed from the table. The headers, which have no data-y,
+     * stay, because a column window puts them back.
+     */
+    forgetRemoved() {
+        const tbody = this.worksheet.tbody;
+        this.highlighted = this.highlighted.filter((record) => tbody.contains(record.element));
+        for (const element of this.marked) {
+            if (element.hasAttribute('data-y') && !tbody.contains(element)) {
+                this.marked.delete(element);
+            }
+        }
+    }
+
+    /**
+     * Remove the classes of the selection from the cells and the rows. The selected range and the headers stay.
+     */
+    clearCells() {
+        this.highlighted = [];
+
+        // The elements tell where the classes are, because the rows and the columns can have other numbers now, and the
+        // record of a cell that a merged range covers has the element of the first cell
+        for (const element of this.marked) {
+            if (element.hasAttribute('data-y')) {
+                this.unmark(element);
+            }
+        }
+
+        // The tab stop of the grid stays on the active cell, which is not selected now
+        this.activeCell?.setAttribute('aria-selected', 'false');
+    }
+
+    private unmark(element: HTMLElement) {
+        element.classList.remove('selected', 'highlight', 'highlight-left', 'highlight-right', 'highlight-top', 'highlight-bottom', 'highlight-selected');
+        element.removeAttribute('aria-selected');
+        this.marked.delete(element);
+    }
+
+    /**
+     * The cells that Delete and a cut clear: the selected cells of the table. In the row source mode, a part of a merged
+     * range whose first cell is outside the windows shows the first cell. When the selection is that range, its first cell
+     * scrolls into the windows, as it does for an editor. The part itself is a cell that the range covers, so its value stays.
+     */
+    cellsToClear() {
+        const source = this.worksheet.rowSource;
+        if (!source) {
+            return this.highlighted.map((record) => record.element as HTMLTableCellElement);
+        }
+        function covered(element: HTMLElement) {
+            return source!.firstCellOf(parseInt(element.getAttribute('data-x')!), parseInt(element.getAttribute('data-y')!));
+        }
+        const range = this.range;
+        if (range && range[0] === range[2] && range[1] === range[3] && this.highlighted.some((record) => covered(record.element))) {
+            source.reveal(range[0], range[1]);
+        }
+        return this.highlighted.map((record) => record.element as HTMLTableCellElement).filter((element) => !covered(element));
     }
 
     reset(blur?: boolean) {
         const worksheet = this.worksheet;
 
-        let previousStatus: 0 | 1;
+        const previousStatus: 0 | 1 = this.highlighted?.length ? 1 : 0;
 
-        // Remove style
-        if (!worksheet.selection.highlighted?.length) {
-            previousStatus = 0;
-        } else {
-            previousStatus = 1;
-
-            for (const cell of worksheet.selection.highlighted) {
-                cell.element.classList.remove('highlight');
-                cell.element.classList.remove('highlight-left');
-                cell.element.classList.remove('highlight-right');
-                cell.element.classList.remove('highlight-top');
-                cell.element.classList.remove('highlight-bottom');
-                cell.element.classList.remove('highlight-selected');
-                cell.element.removeAttribute('aria-selected');
-
-                const px = parseInt(cell.element.getAttribute('data-x'));
-                const py = parseInt(cell.element.getAttribute('data-y'));
-
-                // Check for merged cells
-                let ux, uy;
-
-                if (cell.element.getAttribute('data-merged')) {
-                    const colspan = this.getMergedColspan(cell.element, px, py);
-                    const rowspan = parseInt(cell.element.getAttribute('rowspan'));
-                    ux = colspan > 0 ? px + (colspan - 1) : px;
-                    uy = rowspan > 0 ? py + (rowspan - 1) : py;
-                } else {
-                    ux = px;
-                    uy = py;
-                }
-
-                // Remove selected from headers
-                for (let j = px; j <= ux; j++) {
-                    if (worksheet.headers[j]) {
-                        worksheet.headers[j].classList.remove('selected');
-                    }
-                }
-
-                // Remove selected from rows
-                for (let j = py; j <= uy; j++) {
-                    if (worksheet.rows[j]) {
-                        worksheet.rows[j].element.classList.remove('selected');
-                    }
-                }
-            }
-        }
-
-        // Reset highlighted cells
-        worksheet.selection.highlighted = [];
-
-        // The tab stop of the grid stays on the active cell, which is not selected now
-        if (worksheet.selection.activeCell) {
-            worksheet.selection.activeCell.setAttribute('aria-selected', 'false');
+        this.clearCells();
+        for (const element of this.marked) {
+            this.unmark(element);
         }
 
         // Reset
@@ -400,8 +427,7 @@ export class Selection {
                 if (worksheet.records[j][i]?.element.getAttribute('data-merged')) {
                     const x = parseInt(worksheet.records[j][i].element.getAttribute('data-x'));
                     const y = parseInt(worksheet.records[j][i].element.getAttribute('data-y'));
-                    const colspan = this.getMergedColspan(worksheet.records[j][i].element, x, y);
-                    const rowspan = parseInt(worksheet.records[j][i].element.getAttribute('rowspan'));
+                    const [colspan, rowspan] = worksheet.merges.spanOf(x, y);
 
                     if (colspan > 1) {
                         if (x < px) {
@@ -412,7 +438,7 @@ export class Selection {
                         }
                     }
 
-                    if (rowspan) {
+                    if (rowspan > 1) {
                         if (y < py) {
                             py = y;
                         }
@@ -472,14 +498,14 @@ export class Selection {
 
         // Add selected cell
         if (worksheet.records[y1][x1]) {
-            worksheet.records[y1][x1].element.classList.add('highlight-selected');
+            this.mark(worksheet.records[y1][x1].element, 'highlight-selected');
         }
 
         // Redefining styles
         for (let i = px; i <= ux; i++) {
             for (let j = py; j <= uy; j++) {
                 if (worksheet.rows[j].element.style.display !== 'none' && worksheet.records[j][i].element.style.display !== 'none') {
-                    worksheet.records[j][i].element.classList.add('highlight');
+                    this.mark(worksheet.records[j][i].element, 'highlight');
                     worksheet.records[j][i].element.setAttribute('aria-selected', 'true');
                     worksheet.selection.highlighted.push(worksheet.records[j][i]);
                 }
@@ -494,25 +520,25 @@ export class Selection {
             ) {
                 // Top border
                 if (worksheet.records[borderTop]?.[i]) {
-                    worksheet.records[borderTop][i].element.classList.add('highlight-top');
+                    this.mark(worksheet.records[borderTop][i].element, 'highlight-top');
                 }
                 // Bottom border
                 if (worksheet.records[borderBottom]?.[i]) {
-                    worksheet.records[borderBottom][i].element.classList.add('highlight-bottom');
+                    this.mark(worksheet.records[borderBottom][i].element, 'highlight-bottom');
                 }
                 // Add selected from headers
-                worksheet.headers[i].classList.add('selected');
+                this.mark(worksheet.headers[i], 'selected');
             }
         }
 
         for (let j = borderTop; j <= borderBottom; j++) {
             if (worksheet.rows[j] && worksheet.rows[j].element.style.display !== 'none') {
                 // Left border
-                worksheet.records[j][borderLeft].element.classList.add('highlight-left');
+                this.mark(worksheet.records[j][borderLeft].element, 'highlight-left');
                 // Right border
-                worksheet.records[j][borderRight].element.classList.add('highlight-right');
+                this.mark(worksheet.records[j][borderRight].element, 'highlight-right');
                 // Add selected from rows
-                worksheet.rows[j].element.classList.add('selected');
+                this.mark(worksheet.rows[j].element, 'selected');
             }
         }
 
@@ -619,7 +645,7 @@ export class Selection {
 
         for (let i = borderLeft; i <= borderRight; i++) {
             if (worksheet.options.columns?.[i]?.type !== 'hidden' && worksheet.cols[i].colElement.style.display !== 'none') {
-                worksheet.headers[i].classList.add('selected');
+                this.mark(worksheet.headers[i], 'selected');
             }
         }
 
@@ -628,9 +654,10 @@ export class Selection {
             source.selectRow(y);
         }
 
-        // The selected cell is the tab stop when its row has a record
-        if (worksheet.records[b]?.[a]) {
-            this.updateActiveCell(a, b, origin);
+        // The selected cell is the tab stop when its row has a record, or the cell that shows it
+        const [activeX, activeY] = source.shownCell(a, b);
+        if (worksheet.records[activeY]?.[activeX]) {
+            this.updateActiveCell(activeX, activeY, origin);
         }
 
         if (previousState === 0) {
@@ -682,6 +709,8 @@ export class Selection {
                 worksheet.selection.range[2],
                 worksheet.selection.range[3]
             );
+            // The selected cell can be in a row outside the table, which cannot be the tab stop
+            this.updateTabStop();
         }
     }
 
@@ -1313,7 +1342,8 @@ export class Selection {
     /**
      * A copy of the selected range, where a move of the keys starts. When the selection is one cell that does not show,
      * in a hidden row, in a hidden column or in a column of width 0, the active cell took the tab stop, and a move without Shift starts from
-     * the active cell. The selection keeps the cell that the application selected.
+     * the active cell. The selection keeps the cell that the application selected. When a merged range shows in a later row
+     * than its first row, a move without Shift starts in that row.
      */
     private moveStart(shiftKey?: boolean): Range {
         const worksheet = this.worksheet;
@@ -1330,11 +1360,29 @@ export class Selection {
                 !this.isVisibleCell(td)
             ) {
                 const x = parseInt(active.getAttribute('data-x')!);
-                const y = parseInt(active.getAttribute('data-y')!);
+                const y = this.shownRow(x, parseInt(active.getAttribute('data-y')!));
                 return [x, y, x, y];
             }
+            // The cells next to a merged range that shows in a later row are in that row
+            range[1] = this.shownRow(range[0], range[1]);
+            range[3] = range[1];
         }
         return range;
+    }
+
+    /**
+     * The row where cell (x, y) shows. The first cell of a merged range is in a later row of the range when row y is not in
+     * the table, for example with lazy loading, pagination or a filter. In the row source mode, another cell shows the
+     * range then. For all other cells, this is y.
+     */
+    private shownRow(x: number, y: number) {
+        const { records, rows, rowSource, tbody } = this.worksheet;
+        if (rows[y]?.element.parentNode === tbody) {
+            return y;
+        }
+        const [shownX, shownY] = rowSource ? rowSource.shownCell(x, y) : [x, y];
+        const row = records[shownY]?.[shownX]?.element.parentNode as HTMLElement | null | undefined;
+        return row?.parentNode === tbody ? parseInt(row.getAttribute('data-y')!) : y;
     }
 
     /**
@@ -1921,36 +1969,19 @@ export class Selection {
             worksheet.content.scrollTop = y - (h1 - 2);
         }
 
-        // Freeze columns?
-        const freezed = toScreen(worksheet, worksheet.columns.getFreezeWidth());
-
-        // The frozen columns stay at the left of the content only when scrollLeft is more than the width of the index column.
-        // Then a cell whose left border is under the frozen columns goes to the right of the frozen columns.
-        const indexWidth = toScreen(worksheet, worksheet.columns.getIndexWidth());
-        const frozen = freezed > 0 && worksheet.content.scrollLeft > indexWidth;
+        // The row numbers and the frozen columns stay at the left of the content, so another cell shows only to the right of
+        // them. The table has a border of 1 pixel in the grid.
+        const covered = toScreen(worksheet, worksheet.columns.getIndexWidth() + worksheet.columns.getFreezeWidth());
         const left = x2 - x1 + worksheet.content.scrollLeft;
-        const underFreezed = frozen && left < worksheet.content.scrollLeft + freezed;
+        const atLeft = Math.max(0, left - covered - toScreen(worksheet, 1));
 
-        // Left position check - TODO: change that to the bottom border of the element
-        if (
-            (frozen && worksheet.selection.range![2] < worksheet.options.freezeColumns!) ||
-            (!underFreezed && x > worksheet.content.scrollLeft + freezed && x < worksheet.content.scrollLeft + w1)
-        ) {
-            // In the viewport
-        } else if (underFreezed) {
-            worksheet.content.scrollLeft = left - freezed - 1 < indexWidth ? 0 : left - freezed - 1;
-        } else {
-            // Out of viewport
-            if (x < worksheet.content.scrollLeft + 30) {
-                worksheet.content.scrollLeft = x;
-                if (worksheet.content.scrollLeft < 50) {
-                    worksheet.content.scrollLeft = 0;
-                }
-            } else if (x < worksheet.content.scrollLeft + freezed) {
-                worksheet.content.scrollLeft = x - freezed - 1;
-            } else {
-                worksheet.content.scrollLeft = x - (w1 - 20);
-            }
+        if (worksheet.selection.range![2] < worksheet.options.freezeColumns!) {
+            // A frozen column is always in the viewport
+        } else if (left < worksheet.content.scrollLeft + covered) {
+            worksheet.content.scrollLeft = atLeft;
+        } else if (x >= worksheet.content.scrollLeft + w1) {
+            // A cell that is wider than the viewport shows its left part
+            worksheet.content.scrollLeft = Math.min(atLeft, x - (w1 - 20));
         }
     }
 }

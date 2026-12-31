@@ -460,14 +460,15 @@ describe('setFreeze', () => {
         worksheet.setFreeze(undefined, 1);
         expect(classes(worksheet.headers[0])).to.eql(['jss_freezed', 'jss_freezed_last']);
         expect(classes(worksheet.records[2][0].element)).to.eql(['jss_freezed', 'jss_freezed_last']);
-        expect(worksheet.headers[0].style.left).to.equal('0px');
+        // The row numbers are 50 pixels wide
+        expect(worksheet.headers[0].style.left).to.equal('50px');
 
         worksheet.setFreeze(undefined, 2);
         expect(classes(worksheet.headers[0])).to.eql(['jss_freezed']);
         expect(classes(worksheet.records[2][0].element)).to.eql(['jss_freezed']);
         expect(classes(worksheet.headers[1])).to.eql(['jss_freezed', 'jss_freezed_last']);
         expect(classes(worksheet.records[2][1].element)).to.eql(['jss_freezed', 'jss_freezed_last']);
-        expect(worksheet.headers[1].style.left).to.equal('100px');
+        expect(worksheet.headers[1].style.left).to.equal('150px');
 
         worksheet.setFreeze(undefined, 0);
         for (const cell of [worksheet.headers[0], worksheet.headers[1], worksheet.records[2][0].element, worksheet.records[2][1].element]) {
@@ -483,10 +484,10 @@ describe('setFreeze', () => {
         Object.defineProperty(worksheet.content, 'scrollLeft', { value: 400, writable: true });
         worksheet.setFreeze(undefined, 2);
         const shifted = worksheet.records[3][1].element.style.left;
-        expect(shifted).to.not.equal('100px');
+        expect(shifted).to.not.equal('150px');
 
         worksheet.setFreeze(2);
-        expect(worksheet.records[1][1].element.style.left).to.equal('100px');
+        expect(worksheet.records[1][1].element.style.left).to.equal('150px');
         expect(worksheet.records[3][1].element.style.left).to.equal(shifted);
 
         worksheet.setFreeze(0);
@@ -887,7 +888,9 @@ describe('The fill handle under the header and the frozen rows (issue #185)', ()
             const [worksheet] = jspreadsheet(root, { worksheets: [{ data: rows(40), tableOverflow: true, freezeColumns: 1 }] });
             await placed();
 
-            // The frozen column is 100 pixels wide, and the cell ends 50 pixels from the left of the content
+            // The frozen column is 100 pixels wide, and after a scroll to the right the cell ends 50 pixels from the left of
+            // the content
+            Object.defineProperty(worksheet.content, 'scrollLeft', { value: 100, writable: true, configurable: true });
             worksheet.content.getBoundingClientRect = rect(0, 0, 400, 300);
             worksheet.records[10][1].element.getBoundingClientRect = rect(0, 180, 50, 20);
             worksheet.updateSelectionFromCoords(1, 10, 1, 10);

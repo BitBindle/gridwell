@@ -188,8 +188,13 @@ export class Accessibility {
             return;
         }
 
-        const x = parseInt(td.getAttribute('data-x'));
-        const y = parseInt(td.getAttribute('data-y'));
+        let x = parseInt(td.getAttribute('data-x'));
+        let y = parseInt(td.getAttribute('data-y'));
+        // A cell that shows a merged range whose first row is outside the window has the name of the first cell
+        const first = worksheet.rowSource?.firstCellOf(x, y);
+        if (first && worksheet.rowSource!.shownCell(...first).join() === `${x},${y}`) {
+            [x, y] = first;
+        }
         let text = td.textContent;
         // A cell without text, for example a checkbox, has its value in its name. A formula cell without text shows an
         // empty result, not its formula, so its name has no text.

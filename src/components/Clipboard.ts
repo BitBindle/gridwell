@@ -443,13 +443,13 @@ export class Clipboard {
                     const columnName = getColumnNameFromId([colIndex, rowIndex]);
                     // The style text of one cell, with the own style of a cell that shows the text of a merged range
                     const shown = worksheet.getStyle(columnName) as string;
-                    const ownStyle = worksheet.rowSource?.columns?.ownStyleText(columnName, shown) ?? shown;
+                    const ownStyle = worksheet.rowSource?.texts.ownStyleText(columnName, shown) ?? shown;
                     // A cell without a style that gets no style stays as it is
                     if (newCellStyle || ownStyle) {
                         newStyle[columnName] = newCellStyle;
                         oldStyle[columnName] = ownStyle;
                         worksheet.records[rowIndex]?.[colIndex]?.element.setAttribute('style', newCellStyle);
-                        worksheet.rowSource?.columns?.styled(columnName);
+                        worksheet.rowSource?.texts.styled(columnName);
                     }
                 }
                 i++;

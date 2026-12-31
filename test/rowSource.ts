@@ -1,3 +1,6 @@
+// @ts-expect-error -- the tests have no types of Node.js
+import { readFileSync } from 'node:fs';
+
 import { expect } from 'chai';
 
 import jspreadsheet, { type Jspreadsheet, type Worksheet } from './support/jspreadsheet';
@@ -1099,5 +1102,19 @@ describe('The editor in refreshRows and resetRows', () => {
 
         expect(events).to.eql(['detach 1,3', 'end 1,3 false', 'detach 1,2', 'end 1,2 false']);
         expect(worksheet.getValueFromCoords(1, 2)).to.equal('b2');
+    });
+
+    it('keeps the resize and move handles of a spacer row in the row, under the frozen rows (issue #291)', () => {
+        const { worksheet } = build();
+        const style = document.createElement('style');
+        style.textContent = readFileSync('dist/jspreadsheet.css', 'utf8');
+        document.head.appendChild(style);
+        try {
+            const cell = worksheet.tbody.querySelector('.jss_spacer > td')!;
+            // A static cell would let the handles, which are absolute, go over the rows
+            expect([getComputedStyle(cell).position, getComputedStyle(cell).zIndex]).to.eql(['relative', 'auto']);
+        } finally {
+            style.remove();
+        }
     });
 });

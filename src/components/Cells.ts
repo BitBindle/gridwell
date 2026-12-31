@@ -212,8 +212,8 @@ export class Cells {
     ) {
         const worksheet = this.worksheet;
 
-        // A part of a merged range in the column window gets its own content before the change
-        worksheet.rowSource?.columns?.ownContent(x, y);
+        // A part of a merged range in the windows of the row source mode gets its own content before the change
+        worksheet.rowSource?.texts.ownContent(x, y);
 
         // A custom editor can have setValue, which is not in the public typings
         const editor = (column && typeof column.type === 'object' ? column.type : null) as
@@ -325,8 +325,8 @@ export class Cells {
             );
         }
 
-        // A part of a merged range in the column window shows the text of its range, or no text, after the render
-        worksheet.rowSource?.columns?.keepText(x, y);
+        // A part of a merged range in the windows shows the text of its range, or no text, after the render
+        worksheet.rowSource?.texts.keep(x, y);
 
         // Accessible name of the active cell
         if (worksheet.selection.activeCell && worksheet.records[y]?.[x]?.element === worksheet.selection.activeCell) {
@@ -503,7 +503,10 @@ export class Cells {
                 // Append to the table
                 td.appendChild(element);
                 // Make sure the values are correct
-                worksheet.options.data[j][i] = element.checked;
+                // The first cell of a merged range can be in a row outside the window, which has no data
+                if (worksheet.options.data[j]) {
+                    worksheet.options.data[j][i] = element.checked;
+                }
             } else if (column?.type === 'calendar') {
                 td.textContent = this.formatCalendarValue(value, column.options?.format);
             } else if (column?.type === 'dropdown') {
@@ -554,8 +557,8 @@ export class Cells {
         if (i > 0) {
             if (worksheet.options.textOverflow === true) {
                 if (value || td.innerHTML) {
-                    // The column window can leave out the column on the left
-                    const left = worksheet.records[j][i - 1];
+                    // The column window can leave out the column on the left, and the row window the row
+                    const left = worksheet.records[j]?.[i - 1];
                     if (left) {
                         left.element.style.overflow = 'hidden';
                     }

@@ -98,5 +98,10 @@ Prettier and ESLint enforce most of this; run `npm run format`.
 
 - Commit subjects are imperative and describe user-visible behaviour, e.g. "Keep the selection when a tap is on a jss_object control".
 - PR descriptions: problem, reproduction (code, expected, actual), fix, breaking changes, tests that fail before and pass after.
+- A subagent reviews the changes before you open a pull request. Give it the diff and the issues, not your conclusions.
+  It returns one of three verdicts:
+    - **Approve**: open the pull request.
+    - **Approve with notes**: fix the notes or answer them in the pull request, then open it. No new review is needed.
+    - **Block**: fix the findings, then get a new review from a fresh subagent. Repeat until the verdict is not a block.
 - Open an issue for any bug you find but don't fix: reproduction, branch and commit, cause, and why it wasn't fixed.
 - Releases are published by hand from the Actions tab (`publish.yml`); the patch version comes from npm. Change `package.json`'s version only for a new major or minor. See [CONTRIBUTING.md](CONTRIBUTING.md#releases).

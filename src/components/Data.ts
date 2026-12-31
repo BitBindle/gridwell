@@ -155,6 +155,8 @@ export class Data {
             for (const [key, [colspan, rowspan]] of Object.entries(checked.merges)) {
                 worksheet.merges.set(key, colspan, rowspan, 1, true);
             }
+            // The rows of a page can hold only the later rows of a range
+            worksheet.merges.place();
             reportRefusedMerges(checked.refused);
         }
 

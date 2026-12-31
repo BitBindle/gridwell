@@ -230,6 +230,12 @@
     z-index: 2;
 }
 
+/* The first cell of the header rows stays above the row numbers and in its corner, over the frozen headers */
+.jss_worksheet > thead > tr > td:first-child {
+    left: 0;
+    z-index: 5;
+}
+
 .jss_worksheet > thead > tr > td.dragging {
     opacity: 0.5;
 }
@@ -252,10 +258,21 @@
     text-decoration: underline;
 }
 
+/* The row numbers stay at the left edge of the content, over the cells that scroll under them */
 .jss_worksheet > tbody > tr > td:first-child {
-    position: relative;
+    position: -webkit-sticky;
+    position: sticky;
+    left: 0;
+    z-index: 1;
     background-color: #f3f3f3;
     text-align: center;
+}
+
+/* The cell of a spacer row of the row source mode is as wide as the table. A z-index would put it over the frozen rows.
+   It keeps a position, because it holds the handles for the resize and the move of a row. */
+.jss_worksheet > tbody > tr.jss_spacer > td:first-child {
+    position: relative;
+    z-index: auto;
 }
 
 .jss_worksheet > tbody.resizable > tr > td:first-child::before {
@@ -421,6 +438,13 @@
     cursor: pointer;
     box-sizing: border-box;
     overflow: hidden;
+}
+
+.jss_worksheet > tfoot > tr > td:first-child {
+    position: -webkit-sticky;
+    position: sticky;
+    left: 0;
+    z-index: 1;
 }
 
 .jss_worksheet .highlight {
@@ -1257,6 +1281,11 @@
 /* A cell of a frozen row and a frozen column sticks on both axes, over the other frozen cells */
 .jss_worksheet > tbody > tr.jss_frozen_row > td.jss_freezed {
     z-index: 2;
+}
+
+/* The row number of a frozen row sticks on both axes, over the other row numbers, the frozen cells and an editor */
+.jss_worksheet > tbody > tr.jss_frozen_row > td:first-child {
+    z-index: 5;
 }
 
 /* The list of an editor in a frozen row opens over the other frozen rows and the header */

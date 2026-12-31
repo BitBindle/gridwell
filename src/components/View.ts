@@ -845,6 +845,8 @@ export class View {
             }
         }
 
+        worksheet.merges.place();
+
         this.attached(before);
     }
 
@@ -877,6 +879,7 @@ export class View {
                 tbody.insertBefore(row, next);
             }
         }
+        this.worksheet.merges.place();
         // An editor that was open in a row outside the body, for example after a move, detaches too
         this.worksheet.editor.settle();
     }
@@ -1166,6 +1169,7 @@ export class View {
                         }
                     }
                 }
+                worksheet.merges.place();
                 this.keepAnchor(anchor);
             }
         }
@@ -1213,6 +1217,7 @@ export class View {
                     }
                     item = item + 1;
                 }
+                worksheet.merges.place();
                 this.keepAnchor(anchor);
             }
         }
@@ -1294,13 +1299,14 @@ export class View {
             this.wheel();
         }
 
-        if (worksheet.options.freezeColumns! > 0 && worksheet.content.scrollLeft !== worksheet.lastScrollLeft) {
-            worksheet.lastScrollLeft = worksheet.content.scrollLeft;
+        const sideways = worksheet.content.scrollLeft !== worksheet.lastScrollLeft;
+        worksheet.lastScrollLeft = worksheet.content.scrollLeft;
+        if (sideways && worksheet.options.freezeColumns! > 0) {
             worksheet.columns.updateFreezePosition();
         }
 
-        // The fill handle hides while its cell is under the sticky header or the frozen rows
-        if (worksheet.content.scrollTop !== this.lastScrollTop) {
+        // The fill handle hides while its cell is under the header, the row numbers, or the frozen rows or columns
+        if (sideways || worksheet.content.scrollTop !== this.lastScrollTop) {
             this.lastScrollTop = worksheet.content.scrollTop;
             worksheet.selection.updateCornerCover();
         }

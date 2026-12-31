@@ -1088,7 +1088,7 @@ export class Columns {
         return tr;
     }
 
-    // Get the width of the index column. The frozen columns stay at the left of the content when scrollLeft is more than this width.
+    // Get the width of the index column. It stays at the left of the content, and the frozen columns stay to the right of it.
     getIndexWidth() {
         return this.worksheet.table.classList.contains('jss_hidden_index') ? 0 : 50;
     }
@@ -1115,20 +1115,20 @@ export class Columns {
     }
 
     /**
-     * Place the frozen columns at the left of the content after a scroll or a change of the columns.
+     * Place the frozen columns to the right of the row numbers after a scroll or a change of the columns.
      */
     updateFreezePosition() {
         const worksheet = this.worksheet;
 
         const scrollLeft = worksheet.content.scrollLeft;
-        const indexWidth = this.getIndexWidth();
         // The worksheet can have fewer columns than freezeColumns, for example after deleteColumn
         const freezeColumns = Math.min(worksheet.options.freezeColumns!, worksheet.headers.length);
-        let width = 0;
+        // The left of the frozen headers and of the cells of the frozen rows
+        let width = this.getIndexWidth();
         // The scroll position is in screen pixels, and the widths and the left of a cell in grid pixels
         // The last frozen column that is not hidden shows the line of the frozen pane, also without a scroll
         const last = this.lastFrozenColumn(freezeColumns);
-        if (scrollLeft > toScreen(worksheet, indexWidth)) {
+        if (scrollLeft > 0) {
             for (let i = 0; i < freezeColumns; i++) {
                 if (i > 0) {
                     // Must check if the previous column is hidden or not to determin whether the width shoule be added or not!
@@ -1149,9 +1149,10 @@ export class Columns {
                 worksheet.headers[i].classList.add('jss_freezed');
                 worksheet.headers[i].classList.toggle('jss_freezed_last', isLast);
                 worksheet.headers[i].style.left = `${width}px`;
-                // The cells are relative, so all the frozen cells move by the same distance as the scroll. A cell of a
-                // frozen row is sticky, as a header is, so it gets the same distance from the left as the header.
-                const shifted = `${toGrid(worksheet, scrollLeft) - indexWidth - 1}px`;
+                // The cells are relative, so all the frozen cells move by the same distance as the scroll, without the
+                // left border of the table. A cell of a frozen row is sticky, as a header is, so it gets the same distance
+                // from the left as the header.
+                const shifted = `${Math.max(0, toGrid(worksheet, scrollLeft) - 1)}px`;
                 const frozenRows = worksheet.rowManager.getFreezeCount();
                 forEachRecordRow(worksheet, (j) => {
                     if (worksheet.rows[j] && worksheet.records[j][i]) {

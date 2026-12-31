@@ -38,12 +38,7 @@ export function cutControls(e?: TargetEvent<ClipboardEvent>) {
             const copied = current.clipboard.copy(true, undefined, undefined, undefined, undefined, true);
             // oncopy can cancel the cut
             if (copied !== false && current.options.editable !== false) {
-                current.setValue(
-                    current.selection.highlighted.map((record) => {
-                        return record.element;
-                    }),
-                    ''
-                );
+                current.setValue(current.selection.cellsToClear(), '');
             }
         }
     }

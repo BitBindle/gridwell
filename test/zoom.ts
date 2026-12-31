@@ -92,22 +92,22 @@ describe('Zoom', () => {
         expect(worksheet.getWidth(0)).to.equal(130);
     });
 
-    it('freezes the columns when the scroll on the screen is more than the index column on the screen', () => {
+    it('places the frozen columns in grid pixels, to the right of the row numbers', () => {
         const [worksheet] = jspreadsheet(root, {
             zoom: 2,
             worksheets: [{ minDimensions: [4, 2], freezeColumns: 1, tableOverflow: true, columns: [{ width: 100 }] }],
         });
         Object.defineProperty(worksheet.content, 'scrollLeft', { value: 80, writable: true });
 
-        // 80 screen pixels are 40 grid pixels, less than the index column of 50
+        // 80 / 2 - 1
         worksheet.columns.updateFreezePosition();
-        expect(worksheet.headers[0].classList.contains('jss_freezed')).to.equal(false);
+        expect([worksheet.headers[0].style.left, worksheet.records[1][0].element.style.left]).to.eql(['50px', '39px']);
 
         worksheet.content.scrollLeft = 300;
         worksheet.columns.updateFreezePosition();
         expect(worksheet.headers[0].classList.contains('jss_freezed')).to.equal(true);
-        // 300 / 2 - 50 - 1
-        expect(worksheet.records[1][0].element.style.left).to.equal('99px');
+        // 300 / 2 - 1
+        expect(worksheet.records[1][0].element.style.left).to.equal('149px');
     });
 
     it('gives a row the height of the move of the mouse in the grid, and keeps its old height in the grid for the undo', async () => {
@@ -152,14 +152,15 @@ describe('Zoom', () => {
         });
         rect(worksheet.content, 0, 0, 600, 300);
         Object.defineProperty(worksheet.content, 'scrollLeft', { value: 400, writable: true });
-        // Column C starts 150 screen pixels right of the content: under the frozen column of 200 screen pixels
+        // Column C starts 150 screen pixels right of the content: under the row numbers of 100 screen pixels and the frozen
+        // column of 200 screen pixels
         rect(worksheet.records[0][2].element, 150, 40, 200, 50);
         worksheet.updateSelectionFromCoords(3, 0, 3, 0);
 
         worksheet.left();
 
-        // 150 + 400 - 200 - 1: the cell starts right of the frozen column
-        expect(worksheet.content.scrollLeft).to.equal(349);
+        // 150 + 400 - 100 - 200 - 2: the cell starts right of the frozen column
+        expect(worksheet.content.scrollLeft).to.equal(248);
     });
 
     it('keeps the same cells in view after setZoom, and saves and closes a pop-up editor', async () => {
@@ -184,7 +185,9 @@ describe('Zoom', () => {
             worksheets: [{ data: [['a', 'b', 'c']], tableOverflow: true, freezeColumns: 1, columns: [{ width: 100 }, { width: 100 }, { width: 100 }] }],
         });
         rect(worksheet.content, 0, 0, 600, 300);
-        // The right edge of C1 is 150 screen pixels right of the content: under the frozen column of 200 screen pixels
+        Object.defineProperty(worksheet.content, 'scrollLeft', { value: 250, writable: true });
+        // After the scroll, the right edge of C1 is 150 screen pixels right of the left edge of the content: under the frozen
+        // column of 200 screen pixels
         rect(worksheet.getCell('C1'), -50, 40, 200, 50);
 
         worksheet.updateSelectionFromCoords(2, 0, 2, 0);
