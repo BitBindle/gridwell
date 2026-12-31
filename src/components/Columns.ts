@@ -29,6 +29,9 @@ export class Columns {
     /** The cells of the nested headers, the filters and the footers that placeHeadAndFoot placed. */
     private placed = new Set<HTMLElement>();
 
+    /** What schedulePlace places at the end of the task: the nested headers, or also all cells of the frozen columns. */
+    private scheduled: 'nested' | 'all' | null = null;
+
     constructor(worksheet: Worksheet) {
         this.worksheet = worksheet;
     }
@@ -813,7 +816,7 @@ export class Columns {
             worksheet.rowSource?.columns?.refresh();
 
             // The columns after a frozen column move
-            this.updateFrozenColumns();
+            this.updateFrozenColumns([column].flat());
 
             // On resize column
             worksheet.dispatch('onresizecolumn', worksheet, column, width, oldWidth);
@@ -866,7 +869,7 @@ export class Columns {
         }
 
         // The frozen columns, and the nested headers over them, get other places
-        this.updateFrozenColumns();
+        this.updateFrozenColumns(colNumber);
 
         worksheet.resetSelection();
     }
@@ -907,7 +910,7 @@ export class Columns {
         }
 
         // The frozen columns, and the nested headers over them, get other places
-        this.updateFrozenColumns();
+        this.updateFrozenColumns(colNumber);
 
         worksheet.resetSelection();
 
@@ -1159,7 +1162,11 @@ export class Columns {
                         // The record of each cell of a merged range has the element of the first cell, which is in one row
                         // and starts in one column
                         if (cell.parentNode === worksheet.rows[j].element && parseInt(cell.getAttribute('data-x')!) === i) {
-                            cell.style.left = j < frozenRows ? `${width}px` : shifted;
+                            const left = j < frozenRows ? `${width}px` : shifted;
+                            // A write of the same value costs a layout too, for example after an insert of one row
+                            if (cell.style.left !== left) {
+                                cell.style.left = left;
+                            }
                         }
                     }
                 });
@@ -1225,7 +1232,7 @@ export class Columns {
                     rest += this.shownWidth(i);
                 }
                 const hidden = Math.min(shifted, rest);
-                place(cell, lefts[first] - hidden, end === freezeColumns);
+                place(cell, lefts[first] - hidden, first <= last && end > last && end <= freezeColumns);
                 cell.style.clipPath = hidden ? `inset(0px 0px 0px ${hidden}px)` : '';
                 // The cells of the header have a padding of 2 pixels
                 cell.style.paddingLeft = hidden ? `${hidden + 2}px` : '';
@@ -1312,11 +1319,47 @@ export class Columns {
 
     /**
      * Place the nested headers after the columns changed, and the frozen columns when the worksheet has them.
+     * @param changed - The columns that got another width, or were hidden or shown. Without it, all columns. When none of
+     * them is frozen, the frozen columns keep their place, and only a nested header over frozen and other columns moves.
      */
-    updateFrozenColumns() {
+    updateFrozenColumns(changed?: number[]) {
+        const freezeColumns = this.worksheet.options.freezeColumns!;
         this.updateNestedSpans();
-        if (this.worksheet.options.freezeColumns! > 0) {
-            this.updateFreezePosition();
+        if (!(freezeColumns > 0)) {
+            return;
         }
+        if (!changed || changed.some((x) => x < freezeColumns)) {
+            this.updateFreezePosition();
+        } else if (this.worksheet.options.nestedHeaders?.length) {
+            this.schedulePlace('nested');
+        }
+    }
+
+    /**
+     * Place the frozen columns at the end of the current task. The placement reads the layout and goes through the rows, so
+     * a loop of calls, for example of setWidth or removeMerge, needs one placement, not one for each call.
+     * @param what - The nested headers, with the filters and the footers, or also all cells of the frozen columns.
+     */
+    schedulePlace(what: 'nested' | 'all') {
+        const waits = this.scheduled !== null;
+        this.scheduled = what === 'all' ? what : (this.scheduled ?? what);
+        if (waits) {
+            return;
+        }
+        queueMicrotask(() => {
+            const all = this.scheduled === 'all';
+            this.scheduled = null;
+            const { columns, headers, options } = this.worksheet;
+            // The worksheet can be built again, or lose its frozen columns, before the placement
+            if (columns !== this || !(options.freezeColumns! > 0)) {
+                return;
+            }
+            if (all) {
+                this.updateFreezePosition();
+            } else {
+                const freezeColumns = Math.min(options.freezeColumns!, headers.length);
+                this.placeHeadAndFoot(freezeColumns, this.lastFrozenColumn(freezeColumns));
+            }
+        });
     }
 }

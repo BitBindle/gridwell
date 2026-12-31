@@ -540,12 +540,13 @@ describe('The cells around the rows of the frozen columns (issue #294)', () => {
     });
 
     for (const source of [false, true]) {
-        it(`places the cells of a range that splits after a scroll, ${source ? 'with' : 'without'} a row source`, () => {
+        it(`places the cells of a range that splits after a scroll, ${source ? 'with' : 'without'} a row source`, async () => {
             const row = (y: number) => Array.from({ length: 10 }, (_, x) => `${x}:${y}`);
             const options: Options = source ? { data: undefined, minDimensions: [10, 1], rowSource: { count: 5, row } } : {};
             const worksheet = create({ mergeCells: { A2: [2, 2] }, ...options }, 250);
 
             worksheet.removeMerge('A2');
+            await Promise.resolve();
 
             for (const name of ['A2', 'B2', 'A3', 'B3']) {
                 expect([worksheet.getCell(name).style.left, worksheet.getCell(name).classList.contains('jss_freezed')]).to.eql(['249px', true]);
@@ -572,5 +573,56 @@ describe('The cells around the rows of the frozen columns (issue #294)', () => {
         worksheet.undo();
         await Promise.resolve();
         expect(placed(3)).to.eql(expected);
+    });
+
+    it('reads the layout at most once for a loop over columns that are not frozen', async () => {
+        const nestedHeaders = [
+            [
+                { title: 'N', colspan: 4 },
+                { title: 'M', colspan: 6 },
+            ],
+        ];
+        const worksheet = create({ nestedHeaders }, 250);
+        let reads = 0;
+        Object.defineProperty(worksheet.content, 'scrollLeft', {
+            get() {
+                reads++;
+                return 250;
+            },
+            configurable: true,
+        });
+        const countReads = async (action: () => void) => {
+            reads = 0;
+            action();
+            const during = reads;
+            await Promise.resolve();
+            return [during, reads > 0];
+        };
+        const before = nested(worksheet)[0].style.clipPath;
+
+        const setWidths = () => [2, 3, 4].forEach((x) => worksheet.setWidth(x, 60));
+        expect(await countReads(setWidths)).to.eql([0, true]);
+        // The columns C and D are narrower, so less of the nested header is under the frozen columns
+        expect([before, nested(worksheet)[0].style.clipPath]).to.eql(['inset(0px 0px 0px 200px)', 'inset(0px 0px 0px 120px)']);
+
+        expect(await countReads(() => [5, 6].forEach((x) => worksheet.hideColumn(x)))).to.eql([0, true]);
+    });
+
+    it('draws the line of the frozen pane on the last nested header that shows', () => {
+        const nestedHeaders = [
+            [
+                { title: 'N', colspan: 1 },
+                { title: 'M', colspan: 1 },
+                { title: 'O', colspan: 8 },
+            ],
+        ];
+        const worksheet = create({ nestedHeaders }, 250);
+        const lines = () => nested(worksheet).map((cell) => cell.classList.contains('jss_freezed_last'));
+
+        expect(lines()).to.eql([false, true, false]);
+        worksheet.hideColumn(1);
+        expect(lines()).to.eql([true, false, false]);
+        worksheet.showColumn(1);
+        expect(lines()).to.eql([false, true, false]);
     });
 });
