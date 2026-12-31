@@ -24,6 +24,9 @@ export class Merges {
     /** True when the last call of place found rows that were hidden or not in the table. */
     private partial = false;
 
+    /** The covered cells whose values changed since the last call of updateDependents. */
+    private readonly changed: string[] = [];
+
     constructor(worksheet: Worksheet) {
         this.worksheet = worksheet;
     }
@@ -179,6 +182,20 @@ export class Merges {
                     this.updateFirstCell(key);
                     break;
                 }
+            }
+        }
+    }
+
+    /**
+     * Calculate the formulas again that read covered cells whose values changed. Call it once after all ranges of a change,
+     * because each formula can read the cells of many ranges. No event occurs for these formulas.
+     */
+    updateDependents() {
+        const { formulas, options } = this.worksheet;
+        if (this.changed.length) {
+            formulas.showDependents(this.changed.splice(0));
+            if (options.footers) {
+                formulas.setFooter();
             }
         }
     }
@@ -421,8 +438,10 @@ export class Merges {
             rowspan = rowspan! > 1 ? rowspan! : 1;
             const data = this.merge(cellName, colspan, rowspan);
 
-            // The build of a worksheet with many merged ranges would select each range and dispatch onselection for it
+            // The build of a worksheet with many merged ranges would select each range and dispatch onselection for it, and
+            // calculate the formulas for each
             if (!keepSelection) {
+                this.updateDependents();
                 this.place([cellName]);
                 worksheet.selection.update(worksheet.records[cell[1]][cell[0]].element);
             }
@@ -605,8 +624,12 @@ export class Merges {
         for (let y = cell[1]; y < cell[1] + rowspan; y++) {
             for (let x = cell[0]; x < cell[0] + colspan; x++) {
                 if (!(cell[0] === x && cell[1] === y)) {
-                    data.push(worksheet.options.data[y][x]);
+                    const value = worksheet.options.data[y][x];
+                    data.push(value);
                     if (!keepValues) {
+                        if (value != null && value !== '') {
+                            this.changed.push(getColumnNameFromId([x, y]));
+                        }
                         worksheet.cells.update(x, y, '', true);
                     }
                     (worksheet.options.mergeCells[cellName] as MergeInfo)[2]!.push(worksheet.records[y][x].element);
@@ -689,6 +712,7 @@ export class Merges {
             const [colspan, rowspan] = worksheet.options.mergeCells[cellName];
 
             this.unmerge(cellName, data);
+            this.updateDependents();
 
             // Update selection. The selection events still see the range.
             if (!keepSelection) {
@@ -791,8 +815,10 @@ export class Merges {
                         covered.style.left = '';
                     }
                     // Recover data
-                    if (data?.[index]) {
-                        worksheet.cells.update(cell[0] + i, cell[1] + j, data[index]);
+                    const value = data?.[index];
+                    if (value != null && value !== '') {
+                        this.changed.push(getColumnNameFromId([cell[0] + i, cell[1] + j]));
+                        worksheet.cells.update(cell[0] + i, cell[1] + j, value);
                     }
                     index++;
                 }
@@ -937,6 +963,7 @@ export class Merges {
             this.merge(cellName, colspan, rowspan);
             added[cellName] = [colspan, rowspan];
         }
+        this.updateDependents();
         this.place(Object.keys(added));
 
         // The selection starts in its first selected cell, also when the user selected from the bottom right
@@ -980,10 +1007,8 @@ export class Merges {
     /**
      * Remove all merged cells
      * @param keepOptions - Keep the ranges in the options.
-     * @param keepSelection - Do not select the former ranges. A sort keeps the selection of the user. The row source mode
-     * has no sort, so it ignores this argument.
      */
-    destroy(keepOptions?: boolean, keepSelection?: boolean) {
+    destroy(keepOptions?: boolean) {
         const worksheet = this.worksheet;
 
         // The row source mode removes the merged ranges of the sheet
@@ -1000,7 +1025,7 @@ export class Merges {
         // Remove any merged cells
         if (worksheet.options.mergeCells) {
             for (const key of Object.keys(worksheet.options.mergeCells)) {
-                this.remove(key, null, keepOptions, keepSelection);
+                this.remove(key, null, keepOptions);
             }
         }
     }

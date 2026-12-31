@@ -1529,6 +1529,54 @@ describe('The filters and the columns', () => {
         expect(worksheet.parent.ignoreEvents).to.equal(false);
     });
 
+    describe('the rows of a filter', () => {
+        const create = () => jspreadsheet(root, { confirm: () => true, worksheets: [{ data: letters(5, 2), columns: [{}, {}], filters: true }] })[0];
+        const shown = (worksheet: Worksheet) => Array.from(worksheet.tbody.children, (row) => Number(row.getAttribute('data-y')));
+
+        it('keep their order after an insert of rows after the last one, and after the undo of a delete', () => {
+            const worksheet = create();
+            filterBy(worksheet, 0, ['a1', 'a3', 'a4']);
+            worksheet.insertRow(2, 3, false);
+            expect(shown(worksheet)).to.eql([0, 2, 3, 4, 5]);
+            worksheet.undo();
+            worksheet.deleteRow(2, 2);
+            worksheet.undo();
+            expect(shown(worksheet)).to.eql([0, 2, 3]);
+        });
+
+        it('stay in the table when the only one moves', () => {
+            const worksheet = create();
+            worksheet.moveRow(1, 4);
+            filterBy(worksheet, 0, ['a2']);
+            worksheet.undo();
+            expect([worksheet.view.results, shown(worksheet)]).to.eql([[1], [1]]);
+        });
+
+        it('leave a tab stop in the grid when a hidden row gets the selection', () => {
+            const worksheet = create();
+            filterBy(worksheet, 0, ['a1']);
+            worksheet.setMerge('A3', 2, 1);
+            expect(worksheet.tbody.querySelectorAll('td[tabindex="0"]').length).to.equal(1);
+        });
+
+        it('all show after setData, without a text of the filter', () => {
+            const worksheet = create();
+            filterBy(worksheet, 0, ['a1']);
+            worksheet.setData(letters(3, 2));
+            expect(shown(worksheet)).to.eql([0, 1, 2]);
+            expect(worksheet.filter!.textContent!.trim()).to.equal('');
+            expect(worksheet.view.filters.some(Boolean)).to.equal(false);
+        });
+
+        it('stay after a second openFilter for an open list', () => {
+            const worksheet = create();
+            worksheet.openFilter(0);
+            worksheet.openFilter(0);
+            worksheet.moveColumn(0, 1);
+            expect(Array.from(worksheet.filter!.children, (cell) => cell.textContent!.trim())).to.eql(['', '', '']);
+        });
+    });
+
     it('shows the first page of the rows of a filter', () => {
         const worksheet = jspreadsheet(root, { worksheets: [{ data: letters(9, 2), columns: [{}, {}], filters: true, pagination: 3 }] })[0];
         worksheet.page(2);

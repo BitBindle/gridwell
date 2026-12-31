@@ -409,7 +409,7 @@ export class Formulas {
     }
 
     /** Show again the result of each formula that names one of the cells, directly or through other formulas. */
-    private showDependents(next: string[]) {
+    showDependents(next: string[]) {
         const worksheet = this.worksheet;
         const cells = new Set<string>();
         while (next.length) {
@@ -423,7 +423,8 @@ export class Formulas {
 
         for (const name of cells) {
             const [x, y] = getIdFromColumnName(name);
-            if (isFormula(worksheet.options.data[y][x])) {
+            // A cell that has no formula any more stays in the chain until the next change, also when its row is deleted
+            if (isFormula(worksheet.options.data[y]?.[x])) {
                 worksheet.cells.showValue(x, y);
             }
         }
@@ -454,16 +455,19 @@ export class Formulas {
                         continue;
                     }
                     // Update cell
-                    const value = `${worksheet.options.data[cell[1]][cell[0]]}`;
+                    // A cell that lost its formula can be deleted since
+                    const value = `${worksheet.options.data[cell[1]]?.[cell[0]]}`;
                     if (value.substr(0, 1) === '=') {
                         const record = worksheet.cells.update(cell[0], cell[1], value, true);
                         if (record) {
                             records.push(record);
                         }
                     } else {
-                        // No longer a formula: remove it from the chain, and read the next cell at the same index
+                        // No longer a formula: remove it from the chain, and read the next cell at the same index. Its value
+                        // does not change, so the formulas that name it stay as they are.
                         worksheet.formulas.chain[cellId].splice(i, 1);
                         i--;
+                        continue;
                     }
                     this.updateChain(cell[0], cell[1], records);
                 }
@@ -936,6 +940,10 @@ export class Formulas {
                 for (const cell of entry[2]!) {
                     x = parseInt(cell.getAttribute('data-x'));
                     y = parseInt(cell.getAttribute('data-y'));
+                    // A formula can name a covered cell
+                    if (references && !isInserted(x + update[1], y + update[2])) {
+                        affectedTokens[getColumnNameFromId([x, y])] = getColumnNameFromId([x + update[1], y + update[2]]);
+                    }
                     cell.setAttribute('data-x', x + update[1]);
                     cell.setAttribute('aria-colindex', x + update[1] + 2);
                     cell.setAttribute('data-y', y + update[2]);

@@ -1158,3 +1158,23 @@ flex box, a floated or absolutely positioned element, and a block without text. 
 After a scroll to the right, `getStyle` and `getConfig` gave the `left` of the cells of the frozen columns, and a copy took
 it to other cells. The `left` of these cells is now left out, and `getStyle('A1', 'left')` gives an empty text for them.
 `resetStyle` and a paste keep the place of such a cell.
+
+it to other cells. The `left` of these cells is now left out, and `getStyle('A1', 'left')` gives an empty text for them. `resetStyle` and a paste keep the place of such a cell.
+
+it to other cells. The `left` of these cells is now left out. `resetStyle` and a paste keep the place of such a cell.
+
+## The undo of a sort merges the ranges again
+
+A sort splits all merged ranges. Its undo now merges them again, as the undo of an insert, a move or a delete does.
+Before, they stayed split. As for all changes of an undo, no `onmerge` occurs.
+
+## A formula follows the cells that a merged range covers
+
+`setMerge` empties the covered cells, and the undo gives them their values back. The formulas that read these cells now
+show their new results at once. Before, they showed the old results until another change. No event occurs for these
+formulas.
+
+## setData removes the filters
+
+`setData` shows all the new rows, as before. It now also removes the texts of the filters and the values in
+`view.filters`. Before, a filter that hid no row stayed over its column.

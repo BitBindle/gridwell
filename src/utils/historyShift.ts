@@ -378,7 +378,7 @@ function carryStructure(record: StructureRecord, given: Shift[], undo: boolean):
 }
 
 /** Move the merged ranges that a record removed. They are at their positions before the action. */
-function moveBefore<T extends StructureRecord | MoveRecord>(record: T, shifts: Shift[]): T {
+function moveBefore<T extends StructureRecord | MoveRecord | SortRecord>(record: T, shifts: Shift[]): T {
     if (!record.merges) {
         return { ...record };
     }
@@ -442,7 +442,8 @@ function carrySort(record: SortRecord, given: Shift[], undo: boolean): Carried {
     const move = mover(given);
     if (axis === 0) {
         // Without the sorted column, no header gets the arrow
-        return { record: { ...record, column: record.column < 0 ? -1 : (move(Number(record.column)) ?? -1) }, shifts: given };
+        const column = record.column < 0 ? -1 : (move(Number(record.column)) ?? -1);
+        return { record: moveBefore({ ...record, column }, given), shifts: given };
     }
     const size = record.rows.length;
     // By the position on this side, the position on the other side
@@ -474,7 +475,7 @@ function carrySort(record: SortRecord, given: Shift[], undo: boolean): Carried {
             rows[position] = old;
         }
     }
-    return { record: { ...record, rows }, shifts };
+    return { record: moveBefore({ ...record, rows }, undo ? shifts : given), shifts };
 }
 
 /** Check if a record inserts or deletes rows or columns. */

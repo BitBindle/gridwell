@@ -2,7 +2,7 @@ import { expect } from 'chai';
 
 import formula from '@jspreadsheet/formula';
 
-import jspreadsheet, { type Jspreadsheet } from './support/jspreadsheet';
+import jspreadsheet, { type Jspreadsheet, type Worksheet } from './support/jspreadsheet';
 
 describe('Calculations', () => {
     it('Testing formula chain', () => {
@@ -754,5 +754,33 @@ describe('Without a formula engine', () => {
     it('throws for an engine that is not a function', () => {
         // @ts-expect-error -- an application without the typings can pass the module object
         expect(() => jspreadsheet.setFormulaEngine({ formula })).to.throw(TypeError);
+    });
+});
+
+describe('Formulas after changes of other cells', () => {
+    const text = (worksheet: Worksheet, name: string) => worksheet.getCell(name).textContent;
+
+    it('shows the new results after a merge empties a cell, and after its undo and redo', () => {
+        const worksheet = jspreadsheet(root, { worksheets: [{ data: [['1', '2', '=B1+1', '=C1+1']] }] })[0];
+        worksheet.setMerge('A1', 2, 1);
+        expect([text(worksheet, 'C1'), text(worksheet, 'D1')]).to.eql(['1', '2']);
+        worksheet.undo();
+        expect([text(worksheet, 'C1'), text(worksheet, 'D1')]).to.eql(['3', '4']);
+        worksheet.redo();
+        expect([text(worksheet, 'C1'), text(worksheet, 'D1')]).to.eql(['1', '2']);
+    });
+
+    it('sets a value after setData with fewer rows than the formulas had', () => {
+        const worksheet = jspreadsheet(root, { worksheets: [{ data: [['1'], ['2'], ['=A1+1']] }] })[0];
+        worksheet.setData([['5'], ['6']]);
+        worksheet.setValue('A1', '7');
+        expect(worksheet.getData()).to.eql([['7'], ['6']]);
+    });
+
+    it('shows no error for a formula that names a cell whose formula named it before', () => {
+        const worksheet = jspreadsheet(root, { worksheets: [{ data: [['=B1+1', '=C1+1', '5']] }] })[0];
+        worksheet.setValue('A1', '3');
+        worksheet.setValue('C1', '=A1+1');
+        expect(['A1', 'B1', 'C1'].map((name) => text(worksheet, name))).to.eql(['3', '5', '4']);
     });
 });
