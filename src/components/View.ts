@@ -544,7 +544,8 @@ export class View {
         let total;
         let index = 0;
 
-        // Page 1
+        // The table gets the first page of the results
+        this.pageNumber = 0;
         if (worksheet.options.lazyLoading === true) {
             total = 100;
         } else if (worksheet.options.pagination! > 0) {

@@ -91,6 +91,19 @@ export class Data {
             }
         }
 
+        // The new data can have more columns than the worksheet. The old rows get the new columns too, because the selection is
+        // still on them. They get other arrays, because the new data can be the old arrays with more values.
+        const added = max_i - worksheet.headers.length;
+        if (added > 0) {
+            const rows = worksheet.options.data;
+            worksheet.options.data = worksheet.records.map((record, y) => record.map((_, x) => rows[y]?.[x] ?? ''));
+            try {
+                applyQuietly(worksheet, () => worksheet.columns.insert(added));
+            } finally {
+                worksheet.options.data = rows;
+            }
+        }
+
         // Reset containers
         worksheet.rows = [];
         worksheet.view.results = null;
@@ -99,15 +112,6 @@ export class Data {
 
         // Reset data
         worksheet.tbody.innerHTML = '';
-
-        // The new data can have more columns than the worksheet. The rows of the new data have the cells already.
-        const added = max_i - worksheet.headers.length;
-        if (added > 0) {
-            const rows = worksheet.options.data;
-            worksheet.options.data = [];
-            applyQuietly(worksheet, () => worksheet.columns.insert(added));
-            worksheet.options.data = rows;
-        }
 
         let startNumber;
         let finalNumber;

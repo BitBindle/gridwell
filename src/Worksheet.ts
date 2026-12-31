@@ -550,7 +550,11 @@ export class Worksheet {
     }
 
     refreshRows(from: number, to: number) {
-        this.rowSource?.refreshRows(from, to);
+        if (this.rowSource) {
+            this.rowSource.refreshRows(from, to);
+            // A frozen row can be new
+            this.rowManager.updateFreeze();
+        }
     }
 
     resetRows(options?: Parameters<RowSource['reset']>[0]) {

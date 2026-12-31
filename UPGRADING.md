@@ -1104,7 +1104,8 @@ No option keeps the old behavior, because it showed filters, footers and titles 
 With `filters: true`, `insertColumn`, `moveColumn`, `deleteColumn` and their undo now change the row of the filters and
 `view.filters` too, so each filter stays with its column. Before, the cells kept their places, so a filter showed over
 another column, and a new column had no filter. `deleteColumn` of the column of a filter also removes the filter, so all
-rows show, and the undo gives the filter back, unless another column has a filter then.
+rows show, and the undo gives the filter back, unless another column has a filter or a search is active then. Both change
+the rows that show, so `onupdateresult` occurs.
 
 An open list of a filter closes without a change when its column is moved or deleted.
 

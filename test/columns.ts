@@ -1385,4 +1385,31 @@ describe('Column numbers as texts', () => {
         worksheet.setData([['1', '2', '3']]);
         expect(worksheet.records[0][1].element.style.display).to.equal('');
     });
+
+    it('shows the first page after the delete of the column of a filter and its undo', () => {
+        const data = Array.from({ length: 10 }, (_, y) => [`a${y}`, y % 2 ? 'odd' : 'even', 'c']);
+        const worksheet = jspreadsheet(root, { worksheets: [{ data, columns: [{}, {}, {}], filters: true, pagination: 3 }] })[0];
+        const shown = () => [worksheet.view.pageNumber, ...Array.from(worksheet.tbody.children, (row) => row.children[1].textContent)];
+        worksheet.view.filters[1] = ['odd'];
+        worksheet.view.closeFilter(1);
+        worksheet.page(1);
+        expect(shown()).to.eql([1, 'a7', 'a9']);
+        worksheet.deleteColumn(1, 1);
+        expect(shown()).to.eql([0, 'a0', 'a1', 'a2']);
+        worksheet.page(2);
+        worksheet.undo();
+        expect(shown()).to.eql([0, 'a1', 'a3', 'a5']);
+    });
+
+    it('gives the focus to the grid when the column of an open filter list is moved or deleted', () => {
+        for (const change of [(sheet: Worksheet) => sheet.moveColumn(2, 0), (sheet: Worksheet) => sheet.deleteColumn(2, 1)]) {
+            const worksheet = jspreadsheet(root, { worksheets: [{ data: [['a', 'b', 'c']], columns: [{}, {}, {}], filters: true }] })[0];
+            worksheet.updateSelectionFromCoords(0, 0, 0, 0);
+            worksheet.openFilter(2);
+            expect(worksheet.filter!.contains(document.activeElement)).to.equal(true);
+            change(worksheet);
+            expect(worksheet.tbody.contains(document.activeElement)).to.equal(true);
+            jspreadsheet.destroy(root as Jspreadsheet.JspreadsheetInstanceElement, true);
+        }
+    });
 });

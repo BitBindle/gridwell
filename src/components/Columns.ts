@@ -112,7 +112,8 @@ export class Columns {
 
     /**
      * Remove and add cells in the row of the filters, so that each filter stays with its column. With moveTo, the removed
-     * cells go to that place. Without a filter on it, a removed column leaves all rows, and a restored filter applies again.
+     * cells go to that place. When the column of the active filter is removed, all rows show. A restored filter hides rows
+     * again.
      * @param index - The first column that is removed or added.
      * @param removed - The number of removed columns.
      * @param added - The number of added columns.
@@ -134,6 +135,10 @@ export class Columns {
             // The open list of a removed or moved cell closes without a change of its filter
             const { dropdown } = cell.querySelector<DropdownElement>('.jdropdown') ?? {};
             if (dropdown) {
+                // The list goes, so the tab stop of the grid gets the focus with the next change of the selection
+                if (cell.contains(document.activeElement)) {
+                    this.worksheet.selection.focusInGrid = true;
+                }
                 dropdown.close(true);
                 dropdown.options.oncancel?.(dropdown.element, dropdown);
             }
