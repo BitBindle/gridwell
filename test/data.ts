@@ -367,4 +367,27 @@ describe('Get the value of a cell that is missing or holds the text undefined', 
         expect(worksheet.getValue('A5')).to.equal(null);
         expect(worksheet.getValueFromCoords(0, 4)).to.equal(null);
     });
+
+    it('adds the missing columns when setData gets more columns than the worksheet has', () => {
+        const events: string[] = [];
+        const worksheet = jspreadsheet(root, {
+            onevent: (name) => {
+                events.push(name);
+            },
+            worksheets: [{ data: [['a', 'b']], footers: [['x', 'y']], nestedHeaders: [[{ title: 'n', colspan: 2 }]], filters: true, freezeColumns: 1 }],
+        })[0];
+        events.length = 0;
+        const data = [
+            ['a', 'b', 'c', 'd'],
+            ['1', '2', '3', '4'],
+        ];
+        worksheet.setData(data.map((row) => [...row]));
+        expect(worksheet.getData()).to.eql(data);
+        expect(events).not.to.include('oninsertcolumn');
+        const rows = [worksheet.headerContainer, worksheet.filter!, worksheet.tfoot!.children[0], ...worksheet.tbody.children];
+        expect(rows.map((row) => row.children.length)).to.eql([5, 5, 5, 5, 5]);
+        expect(worksheet.thead.children[0].children[1].getAttribute('colspan')).to.equal('4');
+        worksheet.setValueFromCoords(3, 1, 'z');
+        expect(worksheet.getCell('D2').textContent).to.equal('z');
+    });
 });

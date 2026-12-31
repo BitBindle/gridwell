@@ -1200,4 +1200,14 @@ describe('The editor in refreshRows and resetRows', () => {
         worksheet.refreshRows(Number(y), Number(y));
         expect(stops().length).to.equal(1);
     });
+
+    it('keeps the frozen rows after resetRows', () => {
+        const worksheet = jspreadsheet(root, {
+            worksheets: [{ columns: [{}, {}], freezeRows: 2, rowSource: { count: 300, row: (y) => [`a${y}`, `b${y}`] } }],
+        })[0];
+        const frozen = () => Array.from(worksheet.tbody.querySelectorAll('.jss_frozen_row'), (row) => row.getAttribute('data-y'));
+        expect(frozen()).to.eql(['0', '1']);
+        worksheet.resetRows({ count: 200 });
+        expect(frozen()).to.eql(['0', '1']);
+    });
 });

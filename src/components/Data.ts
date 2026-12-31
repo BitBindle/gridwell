@@ -2,6 +2,7 @@ import { getIdFromColumnName } from '../utils/internalHelpers.js';
 import { getCoordsFromRange } from '../utils/helpers.js';
 import type { Worksheet } from '../types/internal';
 import { RowSource, checkMerges, forEachRecordRow, optionSpans, reportRefusedMerges } from './RowSource.js';
+import { applyQuietly } from '../utils/quiet.js';
 import type { CellValue, WorksheetInstance } from '../jspreadsheet';
 
 /**
@@ -70,7 +71,8 @@ export class Data {
         }
 
         // Adjust minimal dimensions
-        const size_i = worksheet.options.columns?.length || 0;
+        // The first row gives the number of columns, as in the build of the worksheet
+        const size_i = Math.max(worksheet.options.columns?.length || 0, worksheet.options.data[0]?.length || 0);
         const size_j = worksheet.options.data.length;
         const min_i = worksheet.options.minDimensions[0];
         const min_j = worksheet.options.minDimensions[1];
@@ -97,6 +99,15 @@ export class Data {
 
         // Reset data
         worksheet.tbody.innerHTML = '';
+
+        // The new data can have more columns than the worksheet. The rows of the new data have the cells already.
+        const added = max_i - worksheet.headers.length;
+        if (added > 0) {
+            const rows = worksheet.options.data;
+            worksheet.options.data = [];
+            applyQuietly(worksheet, () => worksheet.columns.insert(added));
+            worksheet.options.data = rows;
+        }
 
         let startNumber;
         let finalNumber;

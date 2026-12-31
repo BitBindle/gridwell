@@ -554,7 +554,13 @@ export class Worksheet {
     }
 
     resetRows(options?: Parameters<RowSource['reset']>[0]) {
-        return this.rowSource ? this.rowSource.reset(options) : [];
+        if (!this.rowSource) {
+            return [];
+        }
+        const refused = this.rowSource.reset(options);
+        // The frozen rows are new
+        this.rowManager.updateFreeze();
+        return refused;
     }
 
     renderRows() {
