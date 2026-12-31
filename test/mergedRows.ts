@@ -236,32 +236,31 @@ describe('A merged range whose first row is not in the table (issue #289)', () =
     }
 
     for (const [mode, options, showRows] of modes.slice(0, 2)) {
-        it(`keeps the focus and the tab stop in the grid after an action splits the range, with ${mode}`, async () => {
-            const actions: Record<string, (worksheet: Worksheet) => unknown> = {
-                removeMerge: (worksheet) => worksheet.removeMerge('B5'),
-                replaceMerges: (worksheet) => worksheet.replaceMerges({}),
-                destroyMerge: (worksheet) => worksheet.destroyMerge(),
-                insertRow: (worksheet) => worksheet.insertRow(1, 8),
-                deleteRow: (worksheet) => worksheet.deleteRow(8, 1),
-                moveRow: (worksheet) => worksheet.moveRow(8, 9),
-                moveColumn: (worksheet) => worksheet.moveColumn(2, 3),
-            };
-            for (const [name, action] of Object.entries(actions)) {
+        const actions: Record<string, (worksheet: Worksheet) => unknown> = {
+            removeMerge: (worksheet) => worksheet.removeMerge('B5'),
+            replaceMerges: (worksheet) => worksheet.replaceMerges({}),
+            destroyMerge: (worksheet) => worksheet.destroyMerge(),
+            insertRow: (worksheet) => worksheet.insertRow(1, 8),
+            deleteRow: (worksheet) => worksheet.deleteRow(8, 1),
+            moveRow: (worksheet) => worksheet.moveRow(8, 9),
+            moveColumn: (worksheet) => worksheet.moveColumn(2, 3),
+        };
+        for (const [name, action] of Object.entries(actions)) {
+            it(`keeps the focus and the tab stop in the grid after ${name} splits the range, with ${mode}`, async () => {
                 const worksheet = build(structuredClone(options));
                 await new Promise((resolve) => setTimeout(resolve));
                 showRows(worksheet);
                 const cell = worksheet.getCell('B5');
                 cell.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, buttons: 1 }));
                 cell.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
-                expect(document.activeElement, name).to.equal(cell);
+                expect(document.activeElement).to.equal(cell);
 
                 action(worksheet);
                 const stops = worksheet.table.querySelectorAll('[tabindex="0"]');
-                expect(stops.length, name).to.equal(1);
-                expect(document.activeElement, name).to.equal(stops[0]);
-                jspreadsheet.destroy(root as Jspreadsheet.JspreadsheetInstanceElement, true);
-            }
-        });
+                expect(stops.length).to.equal(1);
+                expect(document.activeElement).to.equal(stops[0]);
+            });
+        }
     }
 });
 
