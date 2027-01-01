@@ -1,4 +1,6 @@
-import { shiftRecords, type Shift } from '../utils/historyShift.js';
+import { askConfirm } from '../utils/dialogs.js';
+import { translate } from '../utils/dictionary.js';
+import { freeRadios, shiftRecords, type Shift } from '../utils/historyShift.js';
 import { getIdFromColumnName, injectArray } from '../utils/internalHelpers.js';
 import { isFormula } from '../utils/values.js';
 import type { CellRecord, HistoryCellChange, WorksheetHistoryRecord, Worksheet } from '../types/internal';
@@ -6,10 +8,22 @@ import type { CellRecord, HistoryCellChange, WorksheetHistoryRecord, Worksheet }
 /** 1 removes the rows or columns of the record, 0 inserts them again. */
 type HistoryProcess = 0 | 1;
 
-/** The changes of a save during an undo, a redo, shiftRows or shiftColumns, each with its cell, which can still move. */
-type KeptSave = { cell: CellRecord; change: HistoryCellChange }[];
+/** A changed cell, which can still move, and the time of its change: later changes have a higher number. */
+type Place = { cell: CellRecord; time: number };
+
+/** The formulas of a change whose references moved before the end of its step. */
+type MovedTexts = Partial<Pick<HistoryCellChange, 'value' | 'oldValue'>>;
+
+/** The changes of a save during an undo, a redo, shiftRows or shiftColumns. */
+type KeptSave = (Place & { change: HistoryCellChange })[];
 
 type SetValueRecord = Extract<WorksheetHistoryRecord, { action: 'setValue' }>;
+
+/** A record that changes only the order of the rows or columns. */
+type OrderRecord = Extract<WorksheetHistoryRecord, { action: 'moveRow' | 'moveColumn' | 'orderBy' }>;
+
+/** A change of the rows or columns during shiftRows, shiftColumns or the save of the open editor in an undo or a redo. */
+type TableChange = { shift: Shift; /** The blank ones at the end of the deleted ones. */ blank: number } | { order: OrderRecord };
 
 /** The changes of cells that one action makes: a setValue, a paste or a fill. */
 type Step = Omit<SetValueRecord, 'action' | 'selection'>;
@@ -73,33 +87,45 @@ function countBlank(count: number, isBlank: (index: number) => boolean) {
     return blank;
 }
 
-/** Add the insert or the delete of a record to the shifts of a call. */
-function addShift(shifts: (Shift & { blank?: number })[], record: WorksheetHistoryRecord) {
-    const shift: (Shift & { blank?: number }) | null = getShift(record);
+/**
+ * Add an insert, a delete, a move or a sort to the changes of a call.
+ * @param changes - The changes.
+ * @param record - The record of the change.
+ * @param orders - Whether a move or a sort counts. It does not while the application or the handler set ignore, because it would get a record.
+ */
+function addChange(changes: TableChange[], record: WorksheetHistoryRecord, orders: boolean) {
+    if (record.action === 'moveRow' || record.action === 'moveColumn' || record.action === 'orderBy') {
+        if (orders) {
+            changes.push({ order: record });
+        }
+        return;
+    }
+    const shift = getShift(record);
     if (!shift) {
         return;
     }
     if (isSpare(record)) {
         shift.spare = true;
         // New spare rows in the place of deleted ones are the same rows for the history. Deleted rows with data are not.
-        const last = shifts.filter(({ axis }) => axis === shift.axis).at(-1);
-        if (last?.blank && last.at === shift.at) {
+        const last = changes.filter((change) => 'order' in change || change.shift.axis === shift.axis).at(-1);
+        if (last && 'shift' in last && last.blank && last.shift.at === shift.at) {
             const kept = Math.min(last.blank, shift.count);
-            last.count -= kept;
+            last.shift.count -= kept;
             last.blank -= kept;
             shift.at += kept;
             shift.count -= kept;
         }
     }
+    let blank = 0;
     if (record.action === 'deleteRow') {
         const data = record.rowData;
-        shift.blank = countBlank(shift.count, (i) => !data[i]?.some(Boolean));
+        blank = countBlank(shift.count, (i) => !data[i]?.some(Boolean));
     } else if (record.action === 'deleteColumn') {
         const { data } = record;
-        shift.blank = countBlank(shift.count, (i) => !data.some((row) => row?.[i]));
+        blank = countBlank(shift.count, (i) => !data.some((row) => row?.[i]));
     }
     if (shift.count) {
-        shifts.push(shift);
+        changes.push({ shift, blank });
     }
 }
 
@@ -137,17 +163,23 @@ export class History {
     /** The saves of the open editor during run, which get their records after it. Null while run keeps none. */
     private kept: KeptSave[] | null = null;
 
+    /** During run, the cells that an undo or a redo changed, with the time of the last one. */
+    private restored = new Map<CellRecord, number>();
+
     /** True during the save of the open editor in run: add keeps the record in kept. */
     private saving = false;
 
     /** Whether an undo or a redo runs. */
     private applying = false;
 
-    /** During shiftTable, the rows and columns that were inserted and deleted, or null. */
-    private shifts: Shift[] | null = null;
+    /** During note, the changes of the rows and columns that carry has still to apply, in their order. Else null. */
+    private changes: TableChange[] | null = null;
 
-    /** The cells of the changes during a save. A handler of the change can move or remove the cell. */
-    private places = new WeakMap<HistoryCellChange, CellRecord>();
+    /** The cells of the changes of a save until its step ends. A handler of the change can move or remove the cell. */
+    private places = new Map<HistoryCellChange, Place & { texts: MovedTexts }>();
+
+    /** The number of the last change in places or restored. */
+    private time = 0;
 
     /** The steps that run, the outer one first: a handler of a change can change other cells. */
     private open: OpenStep[] = [];
@@ -164,8 +196,8 @@ export class History {
      * can no longer be redone.
      */
     add(record: WorksheetHistoryRecord) {
-        if (this.shifts) {
-            addShift(this.shifts, record);
+        if (this.changes) {
+            addChange(this.changes, record, this.kept !== null && !this.ignore);
         }
         if (this.ignore !== true) {
             if (this.saving) {
@@ -388,6 +420,8 @@ export class History {
             this.saving = saving;
             if (!kept) {
                 this.addSaves(saves ?? []);
+                this.restored.clear();
+                this.places.clear();
             }
         }
     }
@@ -401,7 +435,7 @@ export class History {
         this.saving = true;
         this.ignore = false;
         try {
-            change();
+            this.note(change);
         } finally {
             this.saving = false;
             this.ignore = true;
@@ -411,33 +445,69 @@ export class History {
     /** Note the cell of a change during a save, before the handlers of the change. */
     place(change: HistoryCellChange, cell: CellRecord | undefined) {
         if (this.saving && cell) {
-            this.places.set(change, cell);
+            this.places.set(change, { cell, time: ++this.time, texts: {} });
         }
     }
 
-    /** Keep the changed cells of a save. Other changes of an event handler during run get no record. */
+    /** Note the cells that an undo or a redo changed. Saves before it can have changed them too. */
+    private noteRestored(changes: HistoryCellChange[]) {
+        const { records } = this.worksheet;
+        this.time++;
+        for (const { x, y } of changes.filter(isChange)) {
+            const cell = records[y]?.[x];
+            if (cell) {
+                this.restored.set(cell, this.time);
+            }
+        }
+    }
+
+    /** Keep the changed cells of a save. Of the other changes of an event handler during run, only a move and a sort get a record. */
     private keep(record: WorksheetHistoryRecord) {
         if (record.action === 'setValue') {
             this.kept!.push(
                 record.records.flatMap((change) => {
-                    const cell = this.places.get(change);
-                    return cell ? [{ cell, change: { ...change } }] : [];
+                    const place = this.places.get(change);
+                    this.places.delete(change);
+                    return place ? [{ cell: place.cell, time: place.time, change: { ...change, ...place.texts } }] : [];
                 })
             );
         }
     }
 
+    /**
+     * The saves in the order of their changes, so that a change by a handler of a save comes after this save. A handler of a
+     * cell can run before the save changes its next cells. Then both are one step, because each can change cells of the other.
+     */
+    private orderSaves(saves: KeptSave[]) {
+        const ordered: KeptSave[] = [];
+        for (const save of saves.filter(({ length }) => length).sort((a, b) => a[0].time - b[0].time)) {
+            const last = ordered.at(-1);
+            if (last && save[0].time < last.at(-1)!.time) {
+                last.push(...save);
+                last.sort((a, b) => a.time - b.time);
+            } else {
+                ordered.push([...save]);
+            }
+        }
+        return ordered;
+    }
+
     /** Add the records of the saves, at the places of their cells. */
     private addSaves(saves: KeptSave[]) {
         const { records, rowSource, selection } = this.worksheet;
-        for (const save of saves) {
+        for (const save of this.orderSaves(saves)) {
             const changes: HistoryCellChange[] = [];
-            for (const { cell, change } of save) {
+            for (const { cell, change, time } of save) {
+                // An undo or a redo after the change gave the cell another value, so nothing of the change is left
+                if (time < (this.restored.get(cell) ?? 0)) {
+                    continue;
+                }
                 // In the row source mode, a cell keeps its place, and its record goes when it leaves the window
                 if (rowSource || records[cell.y]?.[cell.x] === cell) {
                     changes.push({ ...change, x: cell.x, y: cell.y, col: cell.x, row: cell.y });
                 }
             }
+            freeRadios(changes);
             // Without the changed cells, only formulas that calculated again can remain, which an undo does not change
             if (changes.some(({ value, oldValue }) => value !== oldValue)) {
                 this.add({ action: 'setValue', records: changes, selection: selection.range && [...selection.range] });
@@ -447,13 +517,19 @@ export class History {
 
     /** Update the references in the formulas of the saves, when rows or columns move after them. */
     updateSaves(update: (formula: string) => string) {
+        /** The values of a change that are formulas, with their new references. */
+        function move({ value, oldValue }: HistoryCellChange): MovedTexts {
+            return {
+                ...(isFormula(value) && { value: update(value as string) }),
+                ...(isFormula(oldValue) && { oldValue: update(oldValue as string) }),
+            };
+        }
         for (const { change } of this.kept?.flat() ?? []) {
-            if (isFormula(change.value)) {
-                change.value = update(change.value as string);
-            }
-            if (isFormula(change.oldValue)) {
-                change.oldValue = update(change.oldValue as string);
-            }
+            Object.assign(change, move(change));
+        }
+        // A handler can move the rows before the step of the change ends. The step keeps its records for onafterchanges.
+        for (const [change, place] of this.places) {
+            place.texts = move({ ...change, ...place.texts });
         }
     }
 
@@ -464,9 +540,10 @@ export class History {
      */
     takeText(x: number, y: number, text: string) {
         const cell = this.worksheet.records[y]?.[x];
-        const changes = (this.kept?.flat() ?? []).filter((save) => save.cell === cell).map(({ change }) => change);
-        // A formula that only calculated again kept its text. A change by a handler of the save comes before the save.
-        const saved = changes.filter(({ value, oldValue }) => value !== oldValue).at(-1);
+        const saves = (this.kept?.flat() ?? []).filter((save) => save.cell === cell).sort((a, b) => a.time - b.time);
+        const changes = saves.map(({ change }) => change);
+        // A formula that only calculated again kept its text. The first save has the value before all of them.
+        const saved = changes.find(({ value, oldValue }) => value !== oldValue);
         if (saved) {
             saved.oldValue = text;
             return true;
@@ -481,6 +558,7 @@ export class History {
     /** Drop all the records. */
     clear() {
         this.kept &&= [];
+        this.changes &&= [];
         for (const open of this.open) {
             this.dropOpen(open);
         }
@@ -489,27 +567,90 @@ export class History {
     }
 
     /**
-     * Run the change of shiftRows or shiftColumns, and move the positions in the records with it. Also with the spare rows and
-     * columns that the worksheet adds, and with those that a handler inserts or deletes when the open editor saves, because
-     * these get no record.
-     * @param change - Inserts or deletes the rows or columns. False when it did nothing.
+     * Run a change that gets no record, and move the positions in the records with the rows and columns that it inserts or
+     * deletes: the change of shiftRows or shiftColumns with its spare rows and columns, or the save of the open editor during
+     * this or during an undo or a redo, with the changes of its handlers. When a handler moves or sorts rows or columns, this
+     * gets its record, so that an undo finds the cells of the older records at their places.
      */
-    shiftTable(change: () => false | undefined) {
-        const outer = this.shifts;
-        const shifts: Shift[] = [];
-        this.shifts = shifts;
+    note<T>(change: () => T): T {
+        if (this.changes) {
+            return change();
+        }
+        this.changes = [];
         try {
             return change();
         } finally {
-            this.shifts = outer;
-            if (outer) {
-                // A handler called shiftRows or shiftColumns during another shift, which has its place before this one
-                outer.push(...shifts);
-            } else {
-                for (const shift of shifts.filter(({ count }) => count)) {
-                    this.shift(shift);
-                }
+            this.carryNoted();
+            this.changes = null;
+        }
+    }
+
+    /** Apply the changes until now to the records. An undo in a handler needs the records at their places. */
+    private carryNoted() {
+        const changes = this.changes ?? [];
+        this.changes &&= [];
+        for (const change of changes) {
+            this.carry(change);
+        }
+    }
+
+    /** Run the move of an undo or a redo, which note does not see as a change of a handler. */
+    private moveBack(move: () => false | undefined) {
+        const { changes } = this;
+        this.changes = null;
+        try {
+            return move();
+        } finally {
+            this.changes = changes;
+        }
+    }
+
+    /**
+     * Clear the search for an undo or a redo of rows before it takes its records. The open editor can save then, and a handler
+     * of this save can change the rows, so the next record can be another one.
+     * @param records - The records to undo or redo: a change and its spare rows and columns.
+     * @param undo - True for an undo.
+     * @returns False when the user keeps the search.
+     */
+    private leaveSearch(records: WorksheetHistoryRecord[], undo: boolean) {
+        const { editor, merges, options, parent, rowManager, rows, view } = this.worksheet;
+        if (!editor.isOpen() || options.search !== true || !view.results || view.results.length === rows.length) {
+            return true;
+        }
+        const shifts = records.map(getShift).filter((shift) => shift?.axis === 1);
+        const [record] = records;
+        // The undo of spare rows after the move clears the search without a question
+        if (record?.action === 'moveRow' && !(undo && shifts.length)) {
+            const [o, d] = undo ? [record.newValue, record.oldValue] : [record.oldValue, record.newValue];
+            // The questions of moveRow, in its order, before it changes anything
+            const crossed = rows[o] && rows[d] ? rowManager.getMoveCrossed(o, d) : [];
+            if (crossed.length && !askConfirm(parent.config, translate('This action will destroy any existing merged cells. Are you sure?'))) {
+                return false;
             }
+            if (!askConfirm(parent.config, translate('This action will clear your search results. Are you sure?'))) {
+                return false;
+            }
+            merges.removeCrossed(crossed);
+        } else if (!shifts.length) {
+            return true;
+        }
+        for (const shift of shifts) {
+            // An editor in a removed row closes without a save
+            if (shift!.insert === undo) {
+                editor.closeIn(1, shift!.at, shift!.at + shift!.count - 1);
+            }
+        }
+        this.worksheet.resetSearch();
+        return true;
+    }
+
+    /** Move the positions in the records with an insert or a delete that gets no record, or add the record of a move or a sort. */
+    private carry(change: TableChange) {
+        if ('order' in change) {
+            this.addOpen();
+            this.push(change.order);
+        } else if (change.shift.count) {
+            this.shift(change.shift);
         }
     }
 
@@ -856,7 +997,21 @@ export class History {
     undo() {
         // An undo in a handler of an open step takes back the last action of the handler, or else the changes of this step
         this.addOpen();
+        this.carryNoted();
         const historyRecord = this.apply(() => {
+            let first = this.index;
+            while (isSpare(this.records[first])) {
+                first--;
+            }
+            const next = this.records.slice(Math.max(first, 0), this.index + 1);
+            const { index: top } = this;
+            if (this.canUndo() && !this.leaveSearch(next, true)) {
+                return next[0];
+            }
+            // The steps that a handler added go first
+            for (let count = this.index - top; count > 0; count--) {
+                this.undoRecord();
+            }
             while (this.canUndo() && isSpare(this.records[this.index])) {
                 this.undoRecord();
             }
@@ -895,9 +1050,9 @@ export class History {
             } else if (historyRecord.action === 'deleteColumn') {
                 this.processColumn(0, historyRecord);
             } else if (historyRecord.action === 'moveRow') {
-                refused = worksheet.moveRow(historyRecord.newValue, historyRecord.oldValue) === false;
+                refused = this.moveBack(() => worksheet.moveRow(historyRecord.newValue, historyRecord.oldValue)) === false;
             } else if (historyRecord.action === 'moveColumn') {
-                refused = worksheet.moveColumn(historyRecord.newValue, historyRecord.oldValue) === false;
+                refused = this.moveBack(() => worksheet.moveColumn(historyRecord.newValue, historyRecord.oldValue)) === false;
             } else if (historyRecord.action === 'setMerge') {
                 worksheet.merges.undoMerge(historyRecord);
             } else if (historyRecord.action === 'setStyle') {
@@ -939,6 +1094,7 @@ export class History {
                 }
                 // Update records
                 worksheet.data.change(records);
+                this.noteRestored(historyRecord.records);
 
                 // Update selection
                 if (historyRecord.selection) {
@@ -966,7 +1122,16 @@ export class History {
      */
     redo() {
         this.addOpen();
+        this.carryNoted();
         const historyRecord = this.apply(() => {
+            let last = this.index + 2;
+            while (isSpare(this.records[last])) {
+                last++;
+            }
+            const next = this.records.slice(this.index + 1, last);
+            if (!this.leaveSearch(next, false)) {
+                return next[0];
+            }
             const record = this.redoRecord();
             this.redoSpare();
             return record;
@@ -1000,9 +1165,9 @@ export class History {
             } else if (historyRecord.action === 'deleteColumn') {
                 this.processColumn(1, historyRecord);
             } else if (historyRecord.action === 'moveRow') {
-                refused = worksheet.moveRow(historyRecord.oldValue, historyRecord.newValue) === false;
+                refused = this.moveBack(() => worksheet.moveRow(historyRecord.oldValue, historyRecord.newValue)) === false;
             } else if (historyRecord.action === 'moveColumn') {
-                refused = worksheet.moveColumn(historyRecord.oldValue, historyRecord.newValue) === false;
+                refused = this.moveBack(() => worksheet.moveColumn(historyRecord.oldValue, historyRecord.newValue)) === false;
             } else if (historyRecord.action === 'setMerge') {
                 worksheet.merges.set(historyRecord.column, historyRecord.colspan, historyRecord.rowspan, 1, historyRecord.emptied);
             } else if (historyRecord.action === 'setStyle') {
@@ -1024,6 +1189,7 @@ export class History {
                 // A radio unchecks the other one itself
                 const changes = historyRecord.records.filter((record) => isChange(record) && !record.unchecked);
                 worksheet.data.change(changes.map(({ x, y, value }) => ({ x, y, value: value ?? undefined, force })));
+                this.noteRestored(historyRecord.records);
                 // Redo for changes in cells
                 if (historyRecord.newStyle) {
                     worksheet.styles.reset(historyRecord.newStyle, true, true);

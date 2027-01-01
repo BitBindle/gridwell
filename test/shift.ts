@@ -727,4 +727,578 @@ describe('The undo history after shiftRows and shiftColumns (issue #308)', () =>
             expect(worksheet.getData()).to.eql(filled);
         });
     });
+
+    describe('when a handler of the editor that saves changes the rows or columns (issue #355)', () => {
+        const start = [
+            ['a', '0'],
+            ['b', '1'],
+            ['c', '2'],
+            ['d', '3'],
+        ];
+
+        /** Change B3, then open the editor in the last row of the first page, with a handler of its save. */
+        const open = (handler: (instance: Jspreadsheet.WorksheetInstance) => void, before?: (worksheet: Worksheet) => void) => {
+            let saves = false;
+            const { worksheet } = load(
+                { data: start.map((row) => [...row]), pagination: 2 },
+                {
+                    onafterchanges(instance) {
+                        if (saves) {
+                            saves = false;
+                            handler(instance);
+                        }
+                    },
+                }
+            );
+            worksheet.setValue('B3', 'q');
+            before?.(worksheet);
+            worksheet.openEditor(worksheet.getCellFromCoords(0, 1));
+            (worksheet.editor.cell!.children[0] as HTMLInputElement).value = 'E';
+            saves = true;
+            return worksheet;
+        };
+
+        /** Undo and redo all steps, and check the data after each. */
+        const check = (worksheet: Worksheet, changed: string, undone: string) => {
+            const text = () => (worksheet.getData() as string[][]).map((row) => row.join('')).join('|');
+            expect(text()).to.equal(changed);
+            all(worksheet, 'undo');
+            expect(text()).to.equal(undone);
+            all(worksheet, 'redo');
+            expect(text()).to.equal(changed);
+        };
+
+        it('undoes a move of a row during shiftRows first', () => {
+            const worksheet = open((instance) => instance.moveRow(3, 0));
+            worksheet.shiftRows(0, 1, true);
+            check(worksheet, 'cq||a0|E1|d3', '|a0|b1|c2|d3');
+        });
+
+        it('undoes a sort during shiftRows first', () => {
+            const worksheet = open((instance) => instance.orderBy(0, 1));
+            worksheet.shiftRows(0, 1, true);
+            check(worksheet, 'E1|d3|cq|a0|', '|a0|b1|c2|d3');
+        });
+
+        for (const [name, handler, moved] of [
+            ['a move of a row', (instance) => instance.moveRow(3, 0), '=B4'],
+            ['a sort', (instance) => instance.orderBy(0, 1), '=B1'],
+            ['a move of a column', (instance) => instance.moveColumn(0, 1), '=A3'],
+        ] as [string, (instance: Jspreadsheet.WorksheetInstance) => void, string][]) {
+            it(`keeps the references of other formulas after the undo of ${name}`, () => {
+                const worksheet = open(handler, (instance) => instance.setValue('B4', '=B3'));
+                const formula = () =>
+                    worksheet
+                        .getData()
+                        .flat()
+                        .find((value) => `${value}`.startsWith('='));
+                worksheet.shiftRows(0, 1, true);
+                expect(formula()).to.equal(moved);
+                all(worksheet, 'undo');
+                expect(worksheet.getValue('B5')).to.equal('3');
+                worksheet.redo();
+                worksheet.redo();
+                expect(formula()).to.equal('=B3');
+                all(worksheet, 'redo');
+                expect(formula()).to.equal(moved);
+            });
+        }
+
+        it('unchecks a radio again when shiftRows deletes the row of the checked one', () => {
+            const { worksheet } = load({ data: [[true], [false], [false]], columns: [{ type: 'radio' }] });
+            worksheet.setValue('A3', true);
+            worksheet.shiftRows(2, 1, false);
+            all(worksheet, 'undo');
+            expect(worksheet.getColumnData(0).map(Boolean)).to.eql([true, false]);
+            all(worksheet, 'redo');
+            expect(worksheet.getColumnData(0).map(Boolean)).to.eql([false, false]);
+        });
+
+        it('unchecks a radio again when the next change in the column is of another cell', () => {
+            const { worksheet } = load({ data: [[false], [true], [false], [false]], columns: [{ type: 'radio' }] });
+            worksheet.setValue([
+                { x: 0, y: 0, value: true },
+                { x: 0, y: 2, value: false },
+            ]);
+            worksheet.shiftRows(0, 1, false);
+            worksheet.undo();
+            worksheet.redo();
+            expect(worksheet.getColumnData(0).map(Boolean)).to.eql([false, false, false]);
+        });
+
+        it('unchecks the other radio again when the handler deletes the row of the checked one', () => {
+            let saves = false;
+            const { worksheet } = load(
+                {
+                    data: [
+                        ['a', true],
+                        ['b', false],
+                        ['c', false],
+                    ],
+                    columns: [{}, { type: 'radio' }],
+                    pagination: 2,
+                },
+                {
+                    onafterchanges(instance) {
+                        if (saves) {
+                            saves = false;
+                            instance.setValue('B4', true);
+                            instance.deleteRow(3, 1);
+                        }
+                    },
+                }
+            );
+            worksheet.openEditor(worksheet.getCellFromCoords(0, 1));
+            (worksheet.editor.cell!.children[0] as HTMLInputElement).value = 'E';
+            saves = true;
+            worksheet.shiftRows(0, 1, true);
+            const radios = () => worksheet.getColumnData(1).map(Boolean);
+            expect(radios()).to.eql([false, false, false]);
+            all(worksheet, 'undo');
+            expect(radios()).to.eql([false, true, false]);
+            all(worksheet, 'redo');
+            expect(radios()).to.eql([false, false, false]);
+        });
+
+        it('asks the questions of a change by the handler during shiftRows', () => {
+            let questions = 0;
+            const worksheet = open((instance) => {
+                instance.setMerge('A4', 1, 2);
+                instance.parent.config.confirm = () => {
+                    questions++;
+                    return false;
+                };
+                instance.deleteRow(3, 1);
+            });
+            worksheet.shiftRows(0, 1, true);
+            expect(questions).to.equal(1);
+            expect(worksheet.getData()).to.have.length(5);
+        });
+
+        it('undoes a move of a column during shiftRows first', () => {
+            const worksheet = open((instance) => instance.moveColumn(0, 1));
+            worksheet.shiftRows(0, 1, true);
+            check(worksheet, '|0a|1E|qc|3d', '|a0|b1|c2|d3');
+        });
+
+        it('keeps the order of moves and inserts during shiftRows', () => {
+            const worksheet = open((instance) => {
+                instance.moveRow(3, 0);
+                instance.insertRow(1, 1, true);
+                instance.moveRow(0, 2);
+            });
+            worksheet.shiftRows(0, 1, true);
+            check(worksheet, '||cq|a0|E1|d3', '||a0|b1|c2|d3');
+        });
+
+        // The undo of the delete takes the row of the editor to the next page
+        const deleteFirst = (worksheet: Worksheet) => void worksheet.deleteRow(0, 1);
+
+        it('undoes a move of a row during an undo first', () => {
+            const worksheet = open((instance) => instance.moveRow(3, 0), deleteFirst);
+            worksheet.undo();
+            check(worksheet, 'd3|a0|b1|Eq', 'a0|b1|c2|d3');
+        });
+
+        it('undoes a sort during an undo first', () => {
+            const worksheet = open((instance) => instance.orderBy(1, 1), deleteFirst);
+            worksheet.undo();
+            check(worksheet, 'Eq|d3|b1|a0', 'a0|b1|c2|d3');
+        });
+
+        it('keeps the cells of the steps when the handler inserts a row during an undo', () => {
+            const worksheet = open((instance) => instance.insertRow(1, 0, true), deleteFirst);
+            worksheet.undo();
+            check(worksheet, '|a0|b1|Eq|d3', '|a0|b1|c2|d3');
+        });
+
+        it('does not take the move of an undo in the handler for a new step', () => {
+            const worksheet = open(
+                (instance) => instance.undo(),
+                (instance) => void instance.moveColumn(0, 1)
+            );
+            worksheet.shiftRows(0, 1, true);
+            expect(worksheet.history.records.map(({ action }) => action)).to.eql(['setValue', 'setValue']);
+            check(worksheet, '|a0|bE|cq|d3', '|a0|b1|c2|d3');
+        });
+
+        it('undoes to the value that an undo in the handler gave the saved cell', () => {
+            const before = (worksheet: Worksheet) => worksheet.setValue('A2', 'x');
+            const undone = open((instance) => instance.undo(), before);
+            undone.shiftRows(0, 1, true);
+            expect(undone.history.index).to.equal(0);
+            expect(undone.getColumnData(0)).to.eql(['', 'a', 'b', 'c', 'd']);
+            all(undone, 'undo');
+            expect(undone.getData()).to.eql([['', ''], ...start]);
+            jspreadsheet.destroy(root as Jspreadsheet.JspreadsheetInstanceElement, true);
+
+            const changed = open((instance) => {
+                instance.undo();
+                instance.setValue('A3', 'y');
+            }, before);
+            changed.shiftRows(0, 1, true);
+            check(changed, '|a0|y1|cq|d3', '|a0|b1|c2|d3');
+        });
+
+        it('undoes the changes of the handler to the saved cell before the save', () => {
+            const worksheet = open((instance) => {
+                // The saved cell is in the next row already
+                instance.setValue('A3', 'x');
+                instance.setValue('A3', 'y');
+            });
+            worksheet.shiftRows(0, 1, true);
+            check(worksheet, '|a0|y1|cq|d3', '|a0|b1|c2|d3');
+        });
+
+        for (const [name, first, changed] of [
+            ['later', 0, '|a0|E1|MN|d3'],
+            ['earlier', 1, '|a0|E1|xN|d3'],
+        ] as const) {
+            it(`undoes a paste of the handler when onchange changes ${name === 'later' ? 'a later' : 'an earlier'} cell of it`, () => {
+                let pastes = false;
+                let saves = true;
+                const { worksheet } = load(
+                    { data: start.map((row) => [...row]), pagination: 2 },
+                    {
+                        onafterchanges(instance) {
+                            if (saves) {
+                                saves = false;
+                                pastes = true;
+                                instance.paste(0, 3, 'M\tN');
+                                pastes = false;
+                            }
+                        },
+                        onchange(instance, cell, x) {
+                            if (pastes && Number(x) === first) {
+                                pastes = false;
+                                instance.setValueFromCoords(1 - first, 3, 'x');
+                            }
+                        },
+                    }
+                );
+                worksheet.openEditor(worksheet.getCellFromCoords(0, 1));
+                (worksheet.editor.cell!.children[0] as HTMLInputElement).value = 'E';
+                worksheet.shiftRows(0, 1, true);
+                check(worksheet, changed, '|a0|b1|c2|d3');
+            });
+        }
+
+        it('keeps the references of a formula that a handler sets before the move of a nested handler', () => {
+            const worksheet = open(
+                (instance) => instance.moveRow(1, 3),
+                (instance) => {
+                    instance.deleteRow(0, 1);
+                    instance.parent.config.onchange = (sheet, cell, x, y, value) => {
+                        if (value === 'E') {
+                            sheet.setValue([
+                                { x: 1, y: 3, value: '=A2' },
+                                { x: 0, y: 0, value: 'N' },
+                            ]);
+                        } else if (value === 'N') {
+                            sheet.setValueFromCoords(1, 0, 'M');
+                        }
+                    };
+                }
+            );
+            worksheet.undo();
+            check(worksheet, 'NM|Eq|d=A4|b1', 'a0|b1|c2|d3');
+        });
+
+        it('adds no step for a move of the handler while the application ignores the changes', () => {
+            const worksheet = open((instance) => instance.moveRow(3, 0));
+            worksheet.history.ignore = true;
+            worksheet.shiftRows(0, 1, true);
+            worksheet.history.ignore = false;
+            expect(worksheet.history.records.map(({ action }) => action)).to.eql(['setValue']);
+        });
+
+        it('adds no step for a move of a handler that ignores its changes itself', () => {
+            const handler = (instance: Jspreadsheet.WorksheetInstance) => {
+                instance.history.ignore = true;
+                instance.moveRow(3, 0);
+                instance.setValue('A1', 'Z');
+                instance.history.ignore = false;
+            };
+            const shifted = open(handler);
+            shifted.shiftRows(0, 1, true);
+            expect(shifted.getValue('A1')).to.equal('Z');
+            expect(shifted.history.records.map(({ action }) => action)).to.eql(['setValue', 'setValue']);
+            jspreadsheet.destroy(root as Jspreadsheet.JspreadsheetInstanceElement, true);
+
+            const undone = open(handler, (instance) => void instance.deleteRow(0, 1));
+            undone.undo();
+            expect(undone.getValue('A1')).to.equal('Z');
+            expect(undone.history.records.map(({ action }) => action)).to.eql(['setValue', 'setValue']);
+        });
+
+        it('adds no step for a formula that an undo in the handler gave back', () => {
+            const worksheet = open(
+                (instance) => {
+                    instance.undo();
+                    instance.moveRow(3, 0);
+                },
+                (instance) => {
+                    instance.setValue('A3', '=A4');
+                    instance.setValue('A3', 'x');
+                    instance.deleteRow(0, 1);
+                }
+            );
+            worksheet.undo();
+            expect(worksheet.getColumnData(0)).to.eql(['d', 'a', 'b', '=A1']);
+            expect(worksheet.history.records.map(({ action }) => action)).to.eql(['setValue', 'setValue', 'moveRow']);
+            worksheet.undo();
+            expect(worksheet.getColumnData(0)).to.eql(['a', 'b', '=A4', 'd']);
+        });
+
+        it('checks the radio again that a handler unchecked', () => {
+            let saves = false;
+            const { worksheet } = load(
+                {
+                    data: [
+                        ['a', true],
+                        ['b', false],
+                        ['c', false],
+                    ],
+                    columns: [{}, { type: 'radio' }],
+                    pagination: 2,
+                },
+                {
+                    onafterchanges(instance) {
+                        if (saves) {
+                            saves = false;
+                            instance.setValue('B4', true);
+                        }
+                    },
+                }
+            );
+            worksheet.openEditor(worksheet.getCellFromCoords(0, 1));
+            (worksheet.editor.cell!.children[0] as HTMLInputElement).value = 'E';
+            saves = true;
+            worksheet.shiftRows(0, 1, true);
+            expect(worksheet.getColumnData(1).map(Boolean)).to.eql([false, false, false, true]);
+            all(worksheet, 'undo');
+            expect(worksheet.getColumnData(1).map(Boolean)).to.eql([false, true, false, false]);
+            all(worksheet, 'redo');
+            expect(worksheet.getColumnData(1).map(Boolean)).to.eql([false, false, false, true]);
+        });
+
+        it('keeps the value of a cell that left the window of the row source mode', () => {
+            let saves = false;
+            // The application keeps the value of A1
+            let first: Jspreadsheet.CellValue = 'a0';
+            const { worksheet } = load(
+                { columns: [{}], rowSource: { count: 1000, buffer: 5, row: (y) => [y ? `a${y}` : first] }, tableOverflow: true, tableHeight: '200px' },
+                {
+                    onchange(instance, cell, x, y, value) {
+                        first = value!;
+                    },
+                    onafterchanges(instance) {
+                        if (saves) {
+                            saves = false;
+                            instance.undo();
+                            instance.setValue('A1', 'H');
+                        }
+                    },
+                }
+            );
+            worksheet.setValue('A1', 'one');
+            worksheet.setHeight(2, 5000);
+            worksheet.content.scrollTop = 2500;
+            worksheet.content.dispatchEvent(new Event('scroll'));
+            worksheet.openEditor(worksheet.getCellFromCoords(0, 0));
+            (worksheet.editor.cell!.children[0] as HTMLInputElement).value = 'E';
+            saves = true;
+            worksheet.undo();
+            expect(saves).to.equal(false);
+            worksheet.scrollToRow(0);
+            expect(worksheet.getValue('A1')).to.equal('H');
+            worksheet.undo();
+            expect(worksheet.getValue('A1')).to.equal('a0');
+            worksheet.redo();
+            expect(worksheet.getValue('A1')).to.equal('H');
+        });
+
+        it('forgets a move before a setData of the handler', () => {
+            const worksheet = open((instance) => {
+                instance.moveRow(3, 0);
+                instance.setData([['n'], ['m'], ['o'], ['p']]);
+            });
+            worksheet.shiftRows(0, 1, true);
+            expect(worksheet.history.canUndo()).to.equal(false);
+        });
+
+        it('keeps the steps when the handler moves a spare row and the worksheet adds one', () => {
+            let saves = false;
+            const { worksheet } = load(
+                { data: [['a'], ['b'], ['c']], minSpareRows: 2, pagination: 2 },
+                {
+                    onafterchanges(instance) {
+                        if (saves) {
+                            saves = false;
+                            instance.moveRow(instance.rows.length - 1, 0);
+                        }
+                    },
+                }
+            );
+            worksheet.setValue('A4', 'd');
+            worksheet.openEditor(worksheet.getCellFromCoords(0, 1));
+            (worksheet.editor.cell!.children[0] as HTMLInputElement).value = 'E';
+            saves = true;
+            worksheet.shiftRows(0, 1, true);
+            const filled = worksheet.getData();
+            all(worksheet, 'undo');
+            expect((worksheet.getData() as string[][]).flat().filter(Boolean)).to.eql(['a', 'b', 'c']);
+            all(worksheet, 'redo');
+            expect(worksheet.getData()).to.eql(filled);
+        });
+
+        describe('while a search clears', () => {
+            /** Search z, open the editor in the last result, and undo with a handler of its save. */
+            const searched = (
+                before: (worksheet: Worksheet) => void,
+                handler: (instance: Jspreadsheet.WorksheetInstance) => void,
+                confirm: (message: string) => boolean = () => true,
+                options: Partial<Jspreadsheet.WorksheetOptions> = {}
+            ) => {
+                let saves = false;
+                const { worksheet } = load(
+                    { data: ['az', 'b', 'cz', 'dz', 'ez'].map((text) => [text]), search: true, pagination: 1, ...options },
+                    {
+                        confirm: (message) => !saves || confirm(message),
+                        onafterchanges(instance) {
+                            if (saves) {
+                                saves = false;
+                                handler(instance);
+                            }
+                        },
+                    }
+                );
+                before(worksheet);
+                worksheet.search('z');
+                const last = worksheet.view.results!.at(-1)!;
+                worksheet.page(worksheet.view.results!.length - 1);
+                worksheet.openEditor(worksheet.getCellFromCoords(0, last));
+                (worksheet.editor.cell!.children[0] as HTMLInputElement).value = 'E';
+                saves = true;
+                worksheet.undo();
+                saves = false;
+                return worksheet;
+            };
+
+            it('undoes the sort of the handler and the delete', () => {
+                const worksheet = searched(
+                    (instance) => void instance.deleteRow(0, 1),
+                    (instance) => void instance.orderBy(0, 1)
+                );
+                check(worksheet, 'az|b|cz|dz|E', 'az|b|cz|dz|ez');
+            });
+
+            it('undoes the move of the handler and the insert', () => {
+                const worksheet = searched(
+                    (instance) => void instance.insertRow(1, 0, true),
+                    (instance) => void instance.moveRow(5, 4)
+                );
+                check(worksheet, 'az|b|cz|dz|E', 'az|b|cz|dz|ez');
+            });
+
+            it('undoes the move of the handler and the move before it', () => {
+                const worksheet = searched(
+                    (instance) => void instance.moveRow(0, 1),
+                    (instance) => void instance.moveRow(3, 0)
+                );
+                check(worksheet, 'az|b|cz|dz|E', 'az|b|cz|dz|ez');
+            });
+
+            it('undoes nothing when the user keeps the search', () => {
+                let questions = 0;
+                const worksheet = searched(
+                    (instance) => void instance.moveRow(0, 1),
+                    () => undefined,
+                    () => {
+                        questions++;
+                        return false;
+                    }
+                );
+                expect(questions).to.equal(1);
+                expect(worksheet.view.results).to.eql([1, 2, 3, 4]);
+                expect(worksheet.editor.isOpen()).to.equal(true);
+                expect(worksheet.getData()).to.eql([['b'], ['az'], ['cz'], ['dz'], ['ez']]);
+                expect(worksheet.history.canUndo()).to.equal(true);
+            });
+
+            it('asks for merged ranges before the search, as moveRow does', () => {
+                const questions: string[] = [];
+                const worksheet = searched(
+                    (instance) => {
+                        instance.moveRow(0, 1);
+                        instance.replaceMerges({ A1: [1, 2] });
+                    },
+                    () => undefined,
+                    (message) => {
+                        questions.push(message);
+                        return !message.includes('merged');
+                    }
+                );
+                expect(questions).to.eql(['This action will destroy any existing merged cells. Are you sure?']);
+                expect(worksheet.view.results).to.eql([2, 3, 4]);
+                expect(worksheet.editor.isOpen()).to.equal(true);
+                expect(worksheet.getMerge()).to.eql({ A1: [1, 2] });
+            });
+
+            it('asks nothing when the undo of spare rows clears the search', () => {
+                let questions = 0;
+                const worksheet = searched(
+                    (instance) => void instance.moveRow(5, 0),
+                    () => undefined,
+                    () => {
+                        questions++;
+                        return true;
+                    },
+                    { minSpareRows: 1 }
+                );
+                expect(questions).to.equal(0);
+                expect(worksheet.getColumnData(0)).to.eql(['az', 'b', 'cz', 'dz', 'E', '']);
+            });
+
+            it('keeps the search when there is nothing to undo', () => {
+                const worksheet = searched(
+                    (instance) => {
+                        instance.setValue('A6', 'fz');
+                        instance.shiftRows(5, 1, false);
+                    },
+                    () => undefined,
+                    undefined,
+                    { minSpareRows: 1 }
+                );
+                expect(worksheet.history.canUndo()).to.equal(false);
+                expect(worksheet.view.results).to.eql([0, 2, 3, 4]);
+                expect(worksheet.editor.isOpen()).to.equal(true);
+            });
+
+            it('closes an editor in a row that the undo removes, without a save', () => {
+                let saved = false;
+                const worksheet = searched(
+                    (instance) => void instance.insertRow(['nz'], 4, false),
+                    () => {
+                        saved = true;
+                    }
+                );
+                expect(saved).to.equal(false);
+                expect(worksheet.editor.isOpen()).to.equal(false);
+                expect(worksheet.getData()).to.eql([['az'], ['b'], ['cz'], ['dz'], ['ez']]);
+            });
+        });
+
+        it('keeps the cells of the steps when the handler deletes a row during a redo', () => {
+            const worksheet = open(
+                (instance) => instance.deleteRow(1, 1),
+                (instance) => {
+                    instance.insertRow(1, 0, true);
+                    instance.undo();
+                }
+            );
+            worksheet.redo();
+            check(worksheet, '|E1|cq|d3', 'b1|c2|d3');
+        });
+    });
 });

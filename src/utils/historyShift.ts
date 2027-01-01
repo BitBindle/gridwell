@@ -1,4 +1,5 @@
 import { getColumnNameFromId, getIdFromColumnName } from './internalHelpers.js';
+import { isChecked } from './values.js';
 import type { HistoryCellChange, Worksheet, WorksheetHistoryRecord } from '../types/internal';
 
 /** An insert or a delete of rows (axis 1) or columns (axis 0) that another source made, as shiftRows and shiftColumns do. */
@@ -197,6 +198,20 @@ function carryLines(
     return column === null ? null : { ...record, column };
 }
 
+/**
+ * Without the radio that unchecked it, a radio is a change of its own, which a redo has to make.
+ * @param changes - The changes of a record, after some of them went.
+ */
+export function freeRadios(changes: HistoryCellChange[]) {
+    // From the last change to the first one, because a radio can have unchecked several others, which come before it
+    for (let i = changes.length - 1; i >= 0; i--) {
+        const next = changes[i + 1];
+        if (changes[i].unchecked && !(next?.x === changes[i].x && (next.unchecked || isChecked(next.value)))) {
+            delete changes[i].unchecked;
+        }
+    }
+}
+
 /** Change a record of cells, which keeps the rows and the columns in their places. */
 function carryCells(
     record: Exclude<WorksheetHistoryRecord, StructureRecord | MoveRecord | SortRecord>,
@@ -213,6 +228,7 @@ function carryCells(
                     records.push({ ...change, x: cell[0], y: cell[1], col: cell[0], row: cell[1] });
                 }
             }
+            freeRadios(records);
             return records.length
                 ? {
                       ...record,
@@ -419,9 +435,9 @@ function carryMove(record: MoveRecord, given: Shift[], undo: boolean): Carried {
     let newHere: number;
     let newThere: number;
     if (insert) {
-        // The new ones go before the same neighbour, or before the moved one
+        // The new ones go before the same neighbour, or before the moved one. Spare ones go after the last one.
         const others = at > here ? at - 1 : at;
-        const target = others > there ? others + 1 : others;
+        const target = others > there || (shift.spare && others === there) ? others + 1 : others;
         shifts = [{ ...shift, at: target }];
         newHere = here + (at <= here ? count : 0);
         newThere = there + (target <= there ? count : 0);
