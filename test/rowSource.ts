@@ -1484,6 +1484,8 @@ describe('A handler that changes the windows of the row source mode while rows a
         ['resetRows', (w) => w.resetRows({ count: 500 }), (w) => expect(w.rows.length).to.equal(500)],
         ['setFreeze', (w) => w.setFreeze(2), (w) => expect(w.rows[1].element.classList.contains('jss_frozen_row')).to.equal(true)],
         ['setMerge', (w, y) => w.setMerge(`B${y + 1}`, 2, 2), (w) => expect(w.records[2][1].element.rowSpan).to.equal(2)],
+        ['hideColumn', (w) => w.hideColumn(0), (w) => expect(w.records.every((row) => row[0].element.style.display === 'none')).to.equal(true)],
+        ['setData', (w) => w.setData(), (w) => expect(w.rowWindow()![0]).to.be.at.most(2)],
     ];
     for (const [name, call, result] of calls) {
         for (const event of ['oncreatecell', 'onbeforeformula', 'render'] as const) {
@@ -1517,6 +1519,104 @@ describe('A handler that changes the windows of the row source mode while rows a
             });
         }
     }
+
+    /** Count the cells that are created while the handler runs for each cell, in the first load and in a far scroll. */
+    function countCells(handle: (worksheet: Worksheet, x: number, y: number) => void, event = 'oncreatecell', columnWindow = false) {
+        let cells = 0;
+        const { worksheet } = build(
+            { count: 5000, columnWindow, row: (y) => [y, '=1+1', ''] },
+            {},
+            {
+                oncreatecell: (instance, td, x, y) => {
+                    cells++;
+                    if (event === 'oncreatecell') {
+                        handle(instance as Worksheet, Number(x), Number(y));
+                    }
+                },
+                onbeforeformula: (instance, formula, x, y) => {
+                    if (event === 'onbeforeformula') {
+                        handle(instance as Worksheet, Number(x), Number(y));
+                    }
+                },
+            }
+        );
+        const load = cells;
+        cells = 0;
+        worksheet.scrollToRow(1500);
+        check(worksheet);
+        return { worksheet, load, scroll: cells, size: 3 * worksheet.tbody.querySelectorAll('tr[data-y]').length };
+    }
+
+    for (const event of ['oncreatecell', 'onbeforeformula']) {
+        for (const [name, handle, result] of [
+            ['setFreeze', (w) => w.options.freezeRows !== 2 && w.setFreeze(2), (w) => expect(w.options.freezeRows).to.equal(2)],
+            ['setFreeze without a check', (w) => w.setFreeze(2), (w) => expect(w.options.freezeRows).to.equal(2)],
+            ['resetRows', (w) => w.rows.length !== 4000 && w.resetRows({ count: 4000 }), (w) => expect(w.rows.length).to.equal(4000)],
+            ['resetRows without a check', (w) => w.resetRows({ count: 4000 }), (w) => expect(w.rows.length).to.equal(4000)],
+            ['renderRows', (w) => w.renderRows(), () => {}],
+            ['refreshRows for its row', (w, x, y) => w.refreshRows(y, y), () => {}],
+            ['refreshRows for the first row', (w) => w.refreshRows(0, 0), () => {}],
+            ['hideColumn', (w) => w.hideColumn(0), (w) => expect(w.records[1500][0].element.style.display).to.equal('none')],
+        ] as [string, (worksheet: Worksheet, x: number, y: number) => void, (worksheet: Worksheet) => void][]) {
+            it(`makes one change for all cells when ${event} calls ${name}`, () => {
+                const { worksheet, load, scroll, size } = countCells(handle, event);
+                result(worksheet);
+                expect(load).to.be.at.most(2 * size);
+                expect(scroll).to.be.at.most(2 * size);
+            });
+        }
+    }
+
+    it('ends when a handler always wants another change', () => {
+        let rows = 1000;
+        const { load, size } = countCells((worksheet) => worksheet.resetRows({ count: ++rows }));
+        expect(load).to.be.at.most(10 * size);
+        expect(countCells((worksheet, x) => worksheet.scrollToColumn(x), 'oncreatecell', true).load).to.be.at.most(10 * size);
+    });
+
+    it('does each of the different calls of the handlers', () => {
+        const { worksheet } = countCells((w, x, y) => {
+            if (x === 0 && y === 3) {
+                w.setFreeze(1);
+                w.setFreeze(undefined, 1);
+                w.hideColumn(1);
+                w.hideColumn(2);
+                w.showColumn(1);
+            }
+        });
+        expect([worksheet.options.freezeRows, worksheet.options.freezeColumns]).to.eql([1, 1]);
+        expect(worksheet.records[1500].map(({ element }) => element.style.display)).to.eql(['', '', 'none']);
+    });
+
+    it('refreshes each row that the handlers give', () => {
+        let values = 0;
+        let armed = false;
+        const { worksheet } = build(
+            { count: 100, row: () => [values, '', ''] },
+            {},
+            {
+                oncreatecell: (instance, td, x, y) => {
+                    if (armed && Number(x) === 0 && Number(y) === 20) {
+                        armed = false;
+                        values = 1;
+                        for (const [from, to] of [
+                            [4, 5],
+                            [1, 2],
+                            [3, 3],
+                            [8, 8],
+                            [9, 7],
+                        ]) {
+                            instance.refreshRows(from, to);
+                        }
+                    }
+                },
+            }
+        );
+        armed = true;
+        worksheet.refreshRows(20, 20);
+        const shown = worksheet.records.map((row) => row[0].element.textContent);
+        expect(shown.slice(0, 10)).to.eql(['0', '1', '1', '1', '1', '1', '0', '0', '1', '0']);
+    });
 
     it('gives each row its height when the handler sets the height of every row', () => {
         const { worksheet } = build(

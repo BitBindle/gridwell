@@ -1329,6 +1329,9 @@ created. Before, a formula did not find the values of the rows that were added a
 - A formula uses the results that the other cells show. So a running balance stays right when its first rows leave the window
   and when a scroll up brings back rows before it, and each of its formulas calculates once, with one `onbeforeformula`.
 - When a handler calls a method that changes the window while the cells are created, for example `setHeight`, `hideRow`,
-  `scrollToRow`, `refreshRows`, `resetRows`, `setFreeze` or `setMerge` in `oncreatecell`, `onbeforeformula` or a `render`
-  function, the change now comes after all new cells. Before, the table could get rows twice or lose rows.
+  `hideColumn`, `scrollToRow`, `refreshRows`, `resetRows`, `setFreeze` or `setMerge` in `oncreatecell`, `onbeforeformula` or a `render`
+  function, the change now comes after all new cells. Before, the table could get rows twice or lose rows. The handler runs for
+  each cell, so all calls of a method give one change, with the last arguments, or with all rows and merged ranges that the calls
+  name. When this change creates cells and their handlers make the same call again, for example a refresh of the same row, the
+  call has no effect. With other arguments each time, it stops after a few times.
 - When such a handler throws an error, the rows that are not in the table have no values. The next window creates them.

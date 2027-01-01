@@ -24,6 +24,18 @@ const defaultMaxScrollHeight = 8000000;
 /** The most rows above the window that the window adds to show the first cell of a merged range. */
 const maxMergeReach = 1000;
 
+/** How many times a method runs again for the handlers of the cells that it creates, when they never stop to call it. */
+const maxDeferredRuns = 5;
+
+/** The first and the last one of some rows. */
+type RowRange = [number, number];
+
+/** A method that handlers called while cells were created. */
+interface DeferredCall {
+    args: unknown[];
+    run: () => void;
+}
+
 /** The scroll area: the frozen rows, the view and the rows after the frozen rows, in grid pixels. */
 interface Geometry {
     frozen: number;
@@ -53,6 +65,14 @@ function ranges(rows: number[]) {
         }
     }
     return result;
+}
+
+/** Add rows to a sorted list of ranges that do not touch. */
+function addRowRange(list: RowRange[], [from, to]: RowRange) {
+    const before = list.filter((range) => range[1] + 1 < from);
+    const after = list.filter((range) => range[0] - 1 > to);
+    const touched = list.slice(before.length, list.length - after.length);
+    return [...before, [Math.min(from, ...touched.map((range) => range[0])), Math.max(to, ...touched.map((range) => range[1]))] as RowRange, ...after];
 }
 
 /**
@@ -308,8 +328,10 @@ export class RowSource {
     private depth = 0;
     /** True while the cells of rows or columns are created and merged. See defers. */
     private creating = false;
-    /** What the handlers wanted to change while creating was true. */
-    private deferred: (() => void)[] = [];
+    /** The methods that handlers called while creating was true, with their arguments. */
+    private readonly deferred = new Map<string, DeferredCall>();
+    /** The deferred call that runs now. */
+    private running: { method: string; args: unknown[] } | null = null;
     /** Whether a handler hid, showed or resized a row while creating was true, so the window must render again. */
     private resized = false;
     private focusLost = false;
@@ -351,7 +373,7 @@ export class RowSource {
             result = action();
         } catch (error) {
             if (this.depth === 1) {
-                this.deferred = [];
+                this.deferred.clear();
                 this.resized = false;
             }
             throw error;
@@ -367,9 +389,36 @@ export class RowSource {
                 this.resized = false;
                 this.render(true);
             }
-            this.deferred.shift()?.();
+            this.runDeferred();
         }
         return result;
+    }
+
+    /** Do what the handlers wanted to change. The cells that this creates can have handlers that want a change too. */
+    private runDeferred() {
+        if (this.running) {
+            return;
+        }
+        const runs = new Map<string, number>();
+        try {
+            for (const [method, call] of this.deferred) {
+                // The loop also gives the calls that the next lines add
+                this.deferred.delete(method);
+                const count = (runs.get(method) ?? 0) + 1;
+                // A handler that always wants another change would not end
+                if (count <= maxDeferredRuns) {
+                    runs.set(method, count);
+                    this.running = { method, args: call.args };
+                    this.change(call.run);
+                    if (this.worksheet.rowSource !== this) {
+                        this.deferred.clear();
+                        return;
+                    }
+                }
+            }
+        } finally {
+            this.running = null;
+        }
     }
 
     /** Create the cells of rows or columns, with their merged ranges. */
@@ -385,15 +434,34 @@ export class RowSource {
 
     /**
      * While the cells of rows or columns are created, a handler of oncreatecell, onbeforeformula or a render function can call a
-     * method that changes the windows. A second change inside the first one would create the rows twice, so it comes after it.
-     * @param action - Calls the method again.
+     * method that changes the windows. A second change inside the first one would create the rows twice, so it comes after it. The
+     * handler runs for each cell, so all calls of a method give one call with the last arguments. A call that the deferred call
+     * of the same method makes again has no effect.
+     * @param method - The name of the method.
+     * @param args - Its arguments. Undefined keeps the argument of the call before.
+     * @param action - Calls the method with the given arguments.
+     * @param merge - Gives the arguments for two calls.
+     * @param repeats - Whether a call does nothing that the running call does not do.
      * @returns True when the method has to return now.
      */
-    defers(action: () => void) {
-        if (this.creating) {
-            this.deferred.push(() => this.change(action));
+    defers<Args extends unknown[] | []>(
+        method: string,
+        args: Args,
+        action: (...args: Args) => void,
+        merge = (before: Args, next: Args) => next.map((arg, i) => arg ?? before[i]) as Args,
+        repeats = (running: Args, next: Args) => next.every((arg, i) => arg === undefined || arg === running[i])
+    ) {
+        if (!this.creating) {
+            return false;
         }
-        return this.creating;
+        if (this.running?.method !== method || !repeats(this.running.args as Args, args)) {
+            const before = this.deferred.get(method);
+            const merged = before ? merge(before.args as Args, args) : args;
+            // The last call of the handler comes last
+            this.deferred.delete(method);
+            this.deferred.set(method, { args: merged, run: () => action(...merged) });
+        }
+        return true;
     }
 
     /** Fill the table body with the frozen rows and the spacers, and render the window. */
@@ -634,7 +702,7 @@ export class RowSource {
      * changes.
      */
     render(force?: boolean, scrolling?: boolean) {
-        if (!this.defers(() => this.render(force))) {
+        if (!this.defers('render', [force || undefined], (again) => this.render(again))) {
             this.change(() => this.renderWindow(force, scrolling));
         }
     }
@@ -1328,7 +1396,14 @@ export class RowSource {
      * toBottom is true. A row that shows does not move.
      */
     scrollToRow(y: number, toBottom?: boolean) {
-        if (this.defers(() => this.scrollToRow(y, toBottom))) {
+        if (
+            this.defers(
+                'scrollToRow',
+                [y, toBottom],
+                (row, bottom) => this.scrollToRow(row, bottom),
+                (_, next) => next
+            )
+        ) {
             return;
         }
         y = Math.max(0, Math.min(this.count - 1, Math.floor(Number(y)) || 0));
@@ -1365,33 +1440,52 @@ export class RowSource {
      * them. Rows outside the window do not change.
      */
     refreshRows(from: number, to: number) {
-        if (!this.defers(() => this.refreshRows(from, to))) {
+        const first = Math.max(0, Math.floor(from) || 0);
+        const last = Math.min(this.count - 1, Math.floor(to) || 0);
+        if (first <= last) {
+            this.refreshRanges([[first, last]]);
+        }
+    }
+
+    /** refreshRows for ranges of rows, from the first one to the last one, that do not touch. */
+    private refreshRanges(rowRanges: RowRange[]) {
+        const isDeferred = this.defers(
+            'refreshRows',
+            rowRanges,
+            (...all) => this.refreshRanges(all),
+            (before, next) => next.reduce(addRowRange, before),
+            (running, next) => next.every(([from, to]) => running.some(([first, last]) => first <= from && last >= to))
+        );
+        if (!isDeferred) {
             this.change(() => {
-                this.renewRows(from, to);
+                this.renewRows(rowRanges);
                 // A frozen row can be new
                 this.worksheet.rowManager.updateFreeze();
             });
         }
     }
 
-    private renewRows(from: number, to: number) {
+    private renewRows(rowRanges: RowRange[]) {
         const worksheet = this.worksheet;
         const frozen = this.frozenCount();
-        from = Math.max(0, Math.floor(from) || 0);
-        to = Math.min(this.count - 1, Math.floor(to) || 0);
         const rows: number[] = [];
-        for (let y = from; y <= to; y++) {
-            if (worksheet.rows[y] && (y < frozen || (y >= this.from && y <= this.to))) {
-                rows.push(y);
+        for (const [from, to] of rowRanges) {
+            const before = rows.length;
+            for (let y = from; y <= to; y++) {
+                if (worksheet.rows[y] && (y < frozen || (y >= this.from && y <= this.to))) {
+                    rows.push(y);
+                }
+            }
+            if (rows.length === before) {
+                // A row above the window can have the text of a merged range that the window shows
+                for (const range of this.mergesIn(from, to)) {
+                    if (range.y1 >= from && range.y1 <= to) {
+                        this.texts.refresh(range.x1, range.y1);
+                    }
+                }
             }
         }
         if (!rows.length) {
-            // A row above the window can have the text of a merged range that the window shows
-            for (const range of this.mergesIn(from, to)) {
-                if (range.y1 >= from && range.y1 <= to) {
-                    this.texts.refresh(range.x1, range.y1);
-                }
-            }
             return;
         }
         const view = this.viewRow();
@@ -1485,7 +1579,8 @@ export class RowSource {
     reset(options?: RowSourceChange) {
         const { headers } = this.worksheet;
         const count = Math.max(1, Math.floor(options?.count ?? this.count) || 1);
-        if (this.defers(() => this.reset(options))) {
+        const { count: rowCount, runs, merges } = options ?? {};
+        if (this.defers('reset', [rowCount, runs, merges], (a, b, c) => this.reset({ count: a, runs: b, merges: c }))) {
             return checkMerges(options?.merges ?? this.merges, headers.length, count, this.merges).refused;
         }
         return this.change(() => {
@@ -1685,7 +1780,15 @@ export class RowSource {
         // its range from them (Cells.getColumnIndex)
         this.merges = checked.merges;
         this.indexMerges();
-        if (!this.defers(() => this.replaceMerges(this.merges))) {
+        // The running call does not know the new ranges, so each call counts
+        const isDeferred = this.defers(
+            'replaceMerges',
+            [],
+            () => this.replaceMerges(this.merges),
+            (before) => before,
+            () => false
+        );
+        if (!isDeferred) {
             this.change(() => this.mergeAgain(), true);
         }
         return checked.refused;

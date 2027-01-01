@@ -24,6 +24,9 @@ export class Data {
     // data can be rows of objects. They are changed to arrays.
     set(data?: CellValue[][] | Record<string, CellValue>[]): void {
         const worksheet = this.worksheet;
+        if (worksheet.rowSource?.defers('setData', [data], (given) => this.set(given))) {
+            return;
+        }
 
         // The cells of the open editor go, so the editor closes without a save, as for a delete
         if (worksheet.editor.isOpen()) {

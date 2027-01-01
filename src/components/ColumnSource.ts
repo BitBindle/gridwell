@@ -496,7 +496,7 @@ export class ColumnSource {
      * and a column right of it to the right edge. A column that shows does not move.
      */
     scrollToColumn(x: number) {
-        if (this.worksheet.rowSource!.defers(() => this.scrollToColumn(x))) {
+        if (this.worksheet.rowSource!.defers('scrollToColumn', [x], (column) => this.scrollToColumn(column))) {
             return;
         }
         const layout = this.layout;
@@ -526,7 +526,7 @@ export class ColumnSource {
 
     /** Read the widths and the hidden columns again, for example after a resize, and render the window. */
     refresh() {
-        if (this.worksheet.rowSource!.defers(() => this.refresh())) {
+        if (this.worksheet.rowSource!.defers('refreshColumns', [], () => this.refresh())) {
             return;
         }
         this.layout = this.makeLayout();
