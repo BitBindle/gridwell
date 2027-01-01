@@ -1568,6 +1568,29 @@ describe('The filters and the columns', () => {
             expect(worksheet.view.filters.some(Boolean)).to.equal(false);
         });
 
+        it('all show after setData while the list of the filter is open, and a press then sets no filter', () => {
+            const worksheet = create();
+            filterBy(worksheet, 0, ['a1']);
+            worksheet.openFilter(0);
+            worksheet.setData(letters(3, 2));
+            document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+            const cell = worksheet.filter!.children[1] as HTMLElement;
+            expect([shown(worksheet), worksheet.view.filters.some(Boolean)]).to.eql([[0, 1, 2], false]);
+            expect([cell.textContent!.trim(), cell.style.overflow, cell.classList.contains('jss_filter_open')]).to.eql(['', '', false]);
+        });
+
+        it('stay hidden in a sort after a delete of all of them, and the undo shows them', () => {
+            const worksheet = create();
+            filterBy(worksheet, 0, ['a2']);
+            worksheet.deleteRow(1, 1);
+            expect(shown(worksheet)).to.eql([]);
+            worksheet.orderBy(1, 1);
+            expect(shown(worksheet)).to.eql([]);
+            worksheet.undo();
+            worksheet.undo();
+            expect(shown(worksheet)).to.eql([1]);
+        });
+
         it('stay after a second openFilter for an open list', () => {
             const worksheet = create();
             worksheet.openFilter(0);

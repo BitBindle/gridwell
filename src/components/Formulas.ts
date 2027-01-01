@@ -50,7 +50,7 @@ function shiftName(name: string, shift: Shift): string | null | undefined {
 }
 
 // The cells in progress of updateChain, by cell name
-let chainLoopProtection: Record<string, boolean> = {};
+const chainLoopProtection: Record<string, boolean> = {};
 
 // Whether the console already said that no formula engine is registered
 let noEngineWarned = false;
@@ -445,36 +445,38 @@ export class Formulas {
             } else {
                 // Protection
                 chainLoopProtection[cellId] = true;
-
-                for (let i = 0; i < worksheet.formulas.chain[cellId].length; i++) {
-                    const cell = getIdFromColumnName(worksheet.formulas.chain[cellId][i]);
-                    // A cell outside the window of the row source mode has no record, and calculates when it shows. The first
-                    // cell of a merged range can show its text in another cell.
-                    if (worksheet.rowSource && !worksheet.records[cell[1]]?.[cell[0]]) {
-                        worksheet.rowSource.texts.refresh(cell[0], cell[1]);
-                        continue;
-                    }
-                    // Update cell
-                    // A cell that lost its formula can be deleted since
-                    const value = `${worksheet.options.data[cell[1]]?.[cell[0]]}`;
-                    if (value.substr(0, 1) === '=') {
-                        const record = worksheet.cells.update(cell[0], cell[1], value, true);
-                        if (record) {
-                            records.push(record);
+                try {
+                    for (let i = 0; i < worksheet.formulas.chain[cellId].length; i++) {
+                        const cell = getIdFromColumnName(worksheet.formulas.chain[cellId][i]);
+                        // A cell outside the window of the row source mode has no record, and calculates when it shows. The first
+                        // cell of a merged range can show its text in another cell.
+                        if (worksheet.rowSource && !worksheet.records[cell[1]]?.[cell[0]]) {
+                            worksheet.rowSource.texts.refresh(cell[0], cell[1]);
+                            continue;
                         }
-                    } else {
-                        // No longer a formula: remove it from the chain, and read the next cell at the same index. Its value
-                        // does not change, so the formulas that name it stay as they are.
-                        worksheet.formulas.chain[cellId].splice(i, 1);
-                        i--;
-                        continue;
+                        // Update cell
+                        // A cell that lost its formula can be deleted since
+                        const value = `${worksheet.options.data[cell[1]]?.[cell[0]]}`;
+                        if (value.substr(0, 1) === '=') {
+                            const record = worksheet.cells.update(cell[0], cell[1], value, true);
+                            if (record) {
+                                records.push(record);
+                            }
+                        } else {
+                            // No longer a formula: remove it from the chain, and read the next cell at the same index. Its value
+                            // does not change, so the formulas that name it stay as they are.
+                            worksheet.formulas.chain[cellId].splice(i, 1);
+                            i--;
+                            continue;
+                        }
+                        this.updateChain(cell[0], cell[1], records);
                     }
-                    this.updateChain(cell[0], cell[1], records);
+                } finally {
+                    // Only a cell that the chain reaches through itself is a loop
+                    delete chainLoopProtection[cellId];
                 }
             }
         }
-
-        chainLoopProtection = {};
     }
 
     /**

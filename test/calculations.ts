@@ -770,6 +770,84 @@ describe('Formulas after changes of other cells', () => {
         expect([text(worksheet, 'C1'), text(worksheet, 'D1')]).to.eql(['1', '2']);
     });
 
+    it('calculates each formula once after many merges, without an event for it', () => {
+        const count = 20;
+        let calculated = 0;
+        const changed: unknown[] = [];
+        const data = Array.from({ length: count }, (_, y) => [y % 2 ? '' : '1', `x${y}`, `=SUM(A1:A${count})+SUM(B1:B${count})`]);
+        const ranges = Object.fromEntries(Array.from({ length: count / 2 }, (_, k) => [`A${2 * k + 1}`, [1, 2] as [number, number]]));
+        const worksheet = jspreadsheet(root, {
+            worksheets: [{ data, mergeCells: { ...ranges } }],
+            formulaEngine: () => {
+                calculated++;
+                return 1;
+            },
+            onchange: (_element, _cell, x) => changed.push(Number(x)),
+        })[0];
+        // Once for each cell in the build. The covered cells were empty.
+        expect(calculated).to.equal(count);
+
+        calculated = 0;
+        worksheet.replaceMerges({ B1: [1, 4], B5: [1, 4] });
+        expect([calculated, changed.includes(2)]).to.eql([count, false]);
+    });
+
+    it('undoes a merge over a circular reference, and keeps the undo and the events on', () => {
+        const worksheet = jspreadsheet(root, { worksheets: [{ data: [['1', '=C1+1', '=B1+1', '=B1+1', '=C1+1']] }] })[0];
+        worksheet.setMerge('A1', 2, 1);
+        worksheet.undo();
+        expect([worksheet.getMerge(), worksheet.getValue('B1'), worksheet.history.ignore, worksheet.parent.ignoreEvents]).to.eql([{}, '=C1+1', false, false]);
+    });
+
+    it('ends the calculation of a circular reference that other formulas name', () => {
+        const worksheet = jspreadsheet(root, { worksheets: [{ data: [['1', '5', '=B1+1', '=B1+1', '=C1+1']] }] })[0];
+        worksheet.setValue('B1', '=C1+1');
+        expect(text(worksheet, 'B1')).to.equal('#ERROR');
+    });
+
+    it('gives a covered 0 back in the undo of a merge', () => {
+        const worksheet = jspreadsheet(root, { worksheets: [{ data: [['1', 0]] }] })[0];
+        worksheet.setMerge('A1', 2, 1);
+        worksheet.undo();
+        expect(worksheet.getData()).to.eql([['1', 0]]);
+    });
+
+    it('merges a cell whose former formula cell is deleted', () => {
+        const worksheet = jspreadsheet(root, {
+            confirm: () => true,
+            worksheets: [
+                {
+                    data: [
+                        ['1', '2', ''],
+                        ['', '', ''],
+                        ['', '', '=B1'],
+                    ],
+                },
+            ],
+        })[0];
+        worksheet.setValue('C3', '5');
+        worksheet.deleteRow(2, 1);
+        worksheet.setMerge('A1', 2, 1);
+        expect(worksheet.getMerge()).to.eql({ A1: [2, 1] });
+    });
+
+    it('keeps the references to a covered cell when its range moves', () => {
+        const data = [
+            ['1', '', ''],
+            ['2', '', '=B3+1'],
+            ['3', '', ''],
+            ['4', '', ''],
+        ];
+        const worksheet = jspreadsheet(root, { confirm: () => true, worksheets: [{ data }] })[0];
+        worksheet.setMerge('A3', 2, 1);
+        worksheet.insertRow(1, 0, true);
+        expect(worksheet.getValue('C3')).to.equal('=B4+1');
+        worksheet.undo();
+        expect(worksheet.getValue('C2')).to.equal('=B3+1');
+        worksheet.moveRow(3, 0);
+        expect(worksheet.getValue('C3')).to.equal('=B4+1');
+    });
+
     it('sets a value after setData with fewer rows than the formulas had', () => {
         const worksheet = jspreadsheet(root, { worksheets: [{ data: [['1'], ['2'], ['=A1+1']] }] })[0];
         worksheet.setData([['5'], ['6']]);

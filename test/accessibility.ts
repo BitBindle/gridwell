@@ -963,6 +963,28 @@ describe('Keyboard focus', () => {
 
         expect(getTabStops(lazy)).to.deep.equal([(lazy.tbody.firstChild as HTMLElement).children[1]]);
     });
+
+    it('focuses only the new cell when a key selects a cell on another page', async () => {
+        const data = Array.from({ length: 9 }, (_, y) => [`${y}`]);
+        const worksheet = jspreadsheet(root, { worksheets: [{ data, pagination: 3 }] })[0];
+        await new Promise((resolve) => setTimeout(resolve));
+        worksheet.page(2);
+        worksheet.updateSelectionFromCoords(0, 8, 0, 8);
+        worksheet.getCell('A9').focus();
+        const focused: string[] = [];
+        worksheet.table.addEventListener('focusin', (e) => focused.push((e.target as HTMLElement).textContent!));
+        document.activeElement!.dispatchEvent(
+            new window.KeyboardEvent('keydown', { bubbles: true, cancelable: true, composed: true, key: 'ArrowUp', keyCode: 38, which: 38, ctrlKey: true })
+        );
+        expect([worksheet.selection.range, focused, document.activeElement]).to.eql([[0, 0, 0, 0], ['0'], worksheet.getCell('A1')]);
+    });
+
+    it('has a tab stop when the application selects a cell on another page', () => {
+        const data = Array.from({ length: 9 }, (_, y) => [`${y}`]);
+        const worksheet = jspreadsheet(root, { worksheets: [{ data, pagination: 3 }] })[0];
+        worksheet.updateSelectionFromCoords(0, 4, 0, 4);
+        expect(worksheet.tbody.querySelectorAll('td[tabindex="0"]').length).to.equal(1);
+    });
 });
 
 describe('Ids', () => {
