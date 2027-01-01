@@ -1,6 +1,6 @@
 import { expect } from 'chai';
 
-import jspreadsheet from './support/jspreadsheet';
+import jspreadsheet, { type Jspreadsheet, type Worksheet } from './support/jspreadsheet';
 
 describe('Cells', () => {
     const create = () =>
@@ -211,4 +211,152 @@ describe('Update the table after the cells change', () => {
         expect(worksheet.rows.length).to.equal(4);
         expect(worksheet.headers.length).to.equal(4);
     });
+});
+
+describe('Checkbox and radio cells', () => {
+    const checked = (worksheet: Worksheet) => worksheet.records.map((row) => (row[0].element.children[0] as HTMLInputElement).checked);
+    const results = (worksheet: Worksheet) => worksheet.records.map((row) => row[1].element.textContent);
+    const values = (worksheet: Worksheet) => worksheet.getColumnData(0);
+
+    function load(
+        type: 'checkbox' | 'radio',
+        options: Partial<Jspreadsheet.WorksheetOptions> = {},
+        spreadsheet: Partial<Jspreadsheet.SpreadsheetOptions> = {}
+    ) {
+        return jspreadsheet(root, {
+            worksheets: [
+                {
+                    data: [
+                        [true, '=A1'],
+                        [false, '=A2'],
+                        [false, '=A3'],
+                    ],
+                    columns: [{ type }, {}],
+                    ...options,
+                },
+            ],
+            ...spreadsheet,
+        })[0];
+    }
+
+    it('checks the old radio again in the undo', () => {
+        const worksheet = load('radio');
+        worksheet.setValue('A2', true);
+        expect([values(worksheet), checked(worksheet), results(worksheet)]).to.eql([
+            [false, true, false],
+            [false, true, false],
+            ['0', '1', '0'],
+        ]);
+        worksheet.undo();
+        expect([values(worksheet), checked(worksheet), results(worksheet)]).to.eql([
+            [true, false, false],
+            [true, false, false],
+            ['1', '0', '0'],
+        ]);
+        worksheet.redo();
+        expect([values(worksheet), checked(worksheet), results(worksheet)]).to.eql([
+            [false, true, false],
+            [false, true, false],
+            ['0', '1', '0'],
+        ]);
+    });
+
+    it('gives the radio that another one unchecks to onafterchanges', () => {
+        const changes: unknown[] = [];
+        const worksheet = load(
+            'radio',
+            {},
+            { onafterchanges: (instance, records) => changes.push(...records.map(({ x, y, value, oldValue }) => [x, y, value, oldValue])) }
+        );
+        worksheet.setValueFromCoords(0, 1, true);
+        expect(changes.slice(0, 2)).to.eql([
+            [0, 0, false, true],
+            [0, 1, true, false],
+        ]);
+    });
+
+    it('checks a cell for the text "TRUE", as setValue does', () => {
+        const worksheet = jspreadsheet(root, { worksheets: [{ data: [['TRUE'], ['']], columns: [{ type: 'checkbox' }] }] })[0];
+        worksheet.setValue('A2', 'TRUE');
+        expect(checked(worksheet)).to.eql([true, true]);
+    });
+
+    it('unchecks a radio on another page', () => {
+        const worksheet = load('radio', { pagination: 2 });
+        worksheet.setValue('A3', true);
+        expect([values(worksheet), checked(worksheet)]).to.eql([
+            [false, false, true],
+            [false, false, true],
+        ]);
+    });
+
+    it('keeps the checked radio when another one gets the value false', () => {
+        const worksheet = load('radio');
+        worksheet.setValue('A2', false);
+        expect([values(worksheet), checked(worksheet)]).to.eql([
+            [true, false, false],
+            [true, false, false],
+        ]);
+    });
+
+    it('keeps the checked radio when onbeforechange cancels the change', () => {
+        const worksheet = load('radio', {}, { onbeforechange: () => false });
+        worksheet.setValue('A2', true);
+        expect(values(worksheet)).to.eql([true, false, false]);
+        expect(worksheet.history.canUndo()).to.equal(false);
+    });
+
+    for (const type of ['checkbox', 'radio'] as const) {
+        it(`calculates the formulas when the space key changes a ${type}`, () => {
+            const worksheet = load(type);
+            worksheet.updateSelectionFromCoords(0, 1, 0, 1);
+            worksheet.editor.setCheckRadioValue();
+            expect(results(worksheet)).to.eql([type === 'radio' ? '0' : '1', '1', '0']);
+            worksheet.undo();
+            expect(results(worksheet)).to.eql(['1', '0', '0']);
+        });
+    }
+});
+
+describe('The undo of a change of a read-only cell', () => {
+    it('gives the old value back, and the redo the new value', () => {
+        const worksheet = jspreadsheet(root, { worksheets: [{ data: [['a', 'b']], columns: [{ readOnly: true }, {}] }] })[0];
+        worksheet.setValue(['A1', 'B1'], 'x', true);
+        worksheet.undo();
+        expect(worksheet.getData()).to.eql([['a', 'b']]);
+        worksheet.redo();
+        expect(worksheet.getData()).to.eql([['x', 'x']]);
+    });
+
+    it('keeps a cell that the application made read-only after the change', () => {
+        const worksheet = jspreadsheet(root, { worksheets: [{ data: [['a', 'b']] }] })[0];
+        worksheet.setValue(['A1', 'B1'], 'x');
+        worksheet.setReadOnly('A1', true);
+        worksheet.undo();
+        expect(worksheet.getData()).to.eql([['x', 'b']]);
+        worksheet.setReadOnly('A1', false);
+        worksheet.setValue('A1', 'a');
+        worksheet.undo();
+        worksheet.setReadOnly('A1', true);
+        worksheet.redo();
+        expect(worksheet.getData()).to.eql([['x', 'b']]);
+    });
+
+    for (const [name, cell, undone] of [
+        ['the old radio', 'A1', [true, false]],
+        ['the new radio', 'A2', [false, true]],
+    ] as const) {
+        it(`keeps one radio checked when ${name} is read-only`, () => {
+            const worksheet = jspreadsheet(root, { worksheets: [{ data: [[true], [false]], columns: [{ type: 'radio' }] }] })[0];
+            if (name === 'the old radio') {
+                worksheet.setReadOnly(cell, true);
+            }
+            worksheet.setValue('A2', true);
+            worksheet.setReadOnly(cell, true);
+            worksheet.undo();
+            expect(worksheet.getColumnData(0)).to.eql(undone);
+            worksheet.redo();
+            expect(worksheet.getColumnData(0)).to.eql([false, true]);
+        });
+    }
 });

@@ -695,7 +695,7 @@ export class Editor {
     setCheckRadioValue() {
         const worksheet = this.worksheet;
 
-        const records = [];
+        const cells = [];
         // The covered cells of a merged range have the element of its first cell, which changes once
         for (const element of new Set(worksheet.selection.highlighted.map((cell) => cell.element))) {
             const x = parseInt(element.getAttribute('data-x'));
@@ -703,33 +703,9 @@ export class Editor {
 
             const column = worksheet.options.columns[worksheet.cells.getColumnIndex(x, y)];
             if (column.type === 'checkbox' || column.type === 'radio') {
-                // Update cell
-                const record = worksheet.cells.update(x, y, !worksheet.options.data[y][x]);
-                if (record) {
-                    records.push(record);
-                }
+                cells.push({ x, y, value: !worksheet.options.data[y][x] });
             }
         }
-
-        if (records.length) {
-            // Update history
-            worksheet.history.add({
-                action: 'setValue',
-                records,
-                selection: worksheet.selection.range && [...worksheet.selection.range],
-            });
-
-            // On after changes
-            const onafterchangesRecords = records.map((record) => {
-                return {
-                    x: record.x,
-                    y: record.y,
-                    value: record.value,
-                    oldValue: record.oldValue,
-                };
-            });
-
-            worksheet.dispatch('onafterchanges', worksheet, onafterchangesRecords);
-        }
+        worksheet.setValue(cells);
     }
 }

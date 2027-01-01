@@ -250,6 +250,8 @@ export type HistoryCellChange = {
     /** Undefined when setValue was given undefined. */
     value: jspreadsheet.CellValue | undefined;
     oldValue: jspreadsheet.CellValue;
+    /** The cell is a radio that the next change in the list unchecked. */
+    unchecked?: boolean;
 };
 
 /** The text of a formula cell or footer before a change, at the position of the cell before the change. */
@@ -327,6 +329,8 @@ export type WorksheetHistoryRecord =
     | {
           action: 'setValue';
           records: HistoryCellChange[];
+          /** The change also applies to read-only cells, and so do its undo and its redo. */
+          force?: boolean;
           selection: Selection['range'];
           /** The style that a paste set and the style it replaced. A paste stores both. */
           newStyle?: Record<string, string>;

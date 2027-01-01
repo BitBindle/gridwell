@@ -1117,6 +1117,7 @@ declare namespace jspreadsheet {
 
         /**
          * Occurs when the contents of one or more cells are copied. Returning false cancels the copy or the cut, and text replaces the copied data.
+         * In this text, a line break can end the last row, so an empty last row needs a line break of its own.
          * @param instance - Instance of the worksheet where the change occurred.
          * @param selectedRange - Copied cell range.
          * @param copiedData - Data from copied cell range.
