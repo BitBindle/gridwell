@@ -1382,9 +1382,10 @@ no history record, as before. Before, such a handler made the merge throw an err
 - The `cell` of these events is the first cell of the range, which shows. `x` and `y` are still the place of the emptied cell.
 - A cell of the range that the handler gives another value keeps it.
 - When the handler undoes the merge, the cells keep their values. When it removes the range, for example with `removeMerge`, the
-  cells that are not empty yet keep them.
+  cells that are not empty yet keep them. But when it splits the range with an insert, a delete or a sort, the cells are emptied.
 - `onmerge` has the place of the range after the changes of the handlers. It does not occur when they removed the range.
-- The undo of `setMerge` gives the values back also when `removeMerge` or `replaceMerges` removed the range since.
+- The undo of `setMerge` gives the values back also when `removeMerge` or `replaceMerges` removed the range since. A cell that
+  another range covers now, or that has another value, keeps its value.
 - When a handler moves a cell of `setRowData` or `setColumnData`, for example with an insert, the cell gets its value at the new
   place. The value of a deleted cell is left out. Before, the next values went to the old place, or an error occurred.
 

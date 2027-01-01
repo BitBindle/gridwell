@@ -585,6 +585,67 @@ describe('The history of changes with handlers that change the worksheet', () =>
             });
         }
 
+        it('gives the values of each column type back when something else removed the range', () => {
+            const columns: Jspreadsheet.Column[] = [{}, { type: 'checkbox' }, { type: 'radio' }, { type: 'numeric' }];
+            const sheet = () => [
+                ['a', true, true, 1],
+                ['b', true, false, 0],
+            ];
+            const smaller: Record<string, [number, number]> = { A1: [2, 2] };
+            for (const split of [
+                (worksheet: Worksheet) => worksheet.removeMerge('A1'),
+                (worksheet: Worksheet) => worksheet.replaceMerges({}),
+                (worksheet: Worksheet) => worksheet.replaceMerges(smaller),
+            ]) {
+                const [worksheet] = jspreadsheet(root, { worksheets: [{ data: sheet(), columns }] });
+                worksheet.setMerge('A1', 4, 2);
+                split(worksheet);
+                worksheet.undo();
+                expect(worksheet.getData()).to.eql(sheet());
+                expect(worksheet.getMerge()).to.eql({});
+                worksheet.redo();
+                expect(worksheet.getMerge()).to.eql({ A1: [4, 2] });
+                worksheet.undo();
+                expect(worksheet.getData()).to.eql(sheet());
+                root.innerHTML = '';
+            }
+        });
+
+        it('keeps the values of other actions without a history record in the undo', () => {
+            const [worksheet] = jspreadsheet(root, { worksheets: [{ data: data() }] });
+            worksheet.setMerge('A1', 2, 2);
+            worksheet.replaceMerges({ A2: [2, 1] });
+            worksheet.undo();
+            expect(worksheet.getMerge()).to.eql({ A2: [2, 1] });
+            expect(worksheet.getData().slice(0, 2)).to.eql([
+                ['a1', 'b1', 'c1'],
+                ['a2', '', 'c2'],
+            ]);
+        });
+
+        it('calculates the formulas again when an onbeforechange handler calculates them', () => {
+            const worksheet = create(
+                {
+                    data: [
+                        ['1', '2', '=B1+10'],
+                        ['3', '4', '=B2+10'],
+                        ['5', '6', '7'],
+                    ],
+                },
+                'onbeforechange',
+                (instance) => instance.insertRow(1, 1, true)
+            );
+            worksheet.setMerge('A1', 2, 2);
+            expect(worksheet.getData()[0].slice(0, 2)).to.eql(['1', '']);
+            expect(worksheet.getCell('C1')!.textContent).to.equal('10');
+        });
+
+        it('keeps a formula that a handler writes in a covered cell with another reference', () => {
+            const worksheet = create({ data: [['1', '=C1', '7', '8']] }, 'onbeforechange', (instance) => instance.setValue('B1', '=D1'));
+            worksheet.setMerge('A1', 2, 1);
+            expect(worksheet.getData()).to.eql([['1', '=D1', '7', '8']]);
+        });
+
         it('empties a covered cell with the value NaN', () => {
             const [worksheet] = jspreadsheet(root, { worksheets: [{ data: [['a', NaN]] }] });
             worksheet.setMerge('A1', 2, 1);

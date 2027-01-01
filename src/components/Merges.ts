@@ -1,7 +1,7 @@
 import { translate } from '../utils/dictionary.js';
 import { getColumnNameFromId, getIdFromColumnName } from '../utils/internalHelpers.js';
 import type jspreadsheet from '../jspreadsheet';
-import type { CellRecord, MergeInfo, Worksheet } from '../types/internal';
+import type { CellRecord, HistoryCellChange, MergeInfo, Worksheet, WorksheetHistoryRecord } from '../types/internal';
 import { mergeProblem } from './RowSource.js';
 import { isFormula } from '../utils/values.js';
 import { showAlert } from '../utils/dialogs.js';
@@ -42,6 +42,9 @@ export class Merges {
      * redo empties the range first, and then splits it.
      */
     private readonly split = new Set<CellRecord>();
+
+    /** The cells that got a value while clear runs. */
+    private readonly written = new Set<CellRecord>();
 
     /** The number of calls of clear that run. A handler can merge another range. */
     private clearing = 0;
@@ -465,6 +468,7 @@ export class Merges {
 
             // The record comes before the events of the cells that lose their values, because their handlers can change the
             // worksheet
+            const emptied: jspreadsheet.CellValue[] = [];
             if (!ignoreHistoryAndEvents) {
                 worksheet.history.add({
                     action: 'setMerge',
@@ -472,9 +476,10 @@ export class Merges {
                     colspan,
                     rowspan,
                     data: covered.map(({ value }) => value),
+                    emptied,
                 });
             }
-            this.clear(covered);
+            this.clear(covered, emptied);
             const merged = this.getMerged([first]);
 
             // The build of a worksheet with many merged ranges would select each range and dispatch onselection for it, and
@@ -693,21 +698,27 @@ export class Merges {
     /**
      * Remove the values of the cells that merge covered. A handler of their events can change the worksheet: a value that it
      * changed stays, and so does the value of a cell that no range covers any more, for example after an undo of the merge.
+     * @param covered - The cells.
+     * @param emptied - Gets the new value of each cell, at the index of the cell: an empty text, or false in a checkbox column.
      */
-    private clear(covered: CoveredCell[]) {
+    private clear(covered: CoveredCell[], emptied: jspreadsheet.CellValue[] = []) {
         const { worksheet } = this;
         this.clearing++;
         try {
-            for (const { cell, value } of covered) {
+            for (const [i, { cell, value }] of covered.entries()) {
                 const isCovered = () => this.isCovered(cell, value);
                 if (isCovered()) {
-                    if (value != null && value !== '') {
-                        this.changed.push(cell);
-                    }
+                    // After onbeforechange, whose handler can calculate the formulas
+                    const keep = (record: HistoryCellChange) => {
+                        emptied[i] = worksheet.options.data[record.y][record.x];
+                        if (value != null && value !== '') {
+                            this.changed.push(cell);
+                        }
+                    };
                     // The cell on the left can be in another new range, which hides the text that is too long
                     const left = worksheet.records[cell.y][cell.x - 1]?.element;
                     const overflow = left !== cell.element && left?.hasAttribute('data-merged') ? left.style.overflow : null;
-                    worksheet.cells.update(cell.x, cell.y, '', true, undefined, isCovered);
+                    worksheet.cells.update(cell.x, cell.y, '', true, keep, isCovered);
                     if (overflow !== null) {
                         left.style.overflow = overflow;
                     }
@@ -717,6 +728,7 @@ export class Merges {
             this.clearing--;
             if (!this.clearing) {
                 this.split.clear();
+                this.written.clear();
             }
         }
     }
@@ -725,7 +737,17 @@ export class Merges {
     private isCovered(cell: CellRecord, value: jspreadsheet.CellValue) {
         const { options, records } = this.worksheet;
         const { x, y } = cell;
-        return records[y]?.[x] === cell && (this.split.has(cell) || this.ownElement(x, y) !== null) && isSameValue(options.data[y][x], value);
+        if (records[y]?.[x] !== cell || (!this.split.has(cell) && this.ownElement(x, y) === null)) {
+            return false;
+        }
+        return this.written.has(cell) ? Object.is(options.data[y][x], value) : isSameValue(options.data[y][x], value);
+    }
+
+    /** Keep that a cell got a value, which clear must not remove. */
+    noteWrite(cell: CellRecord) {
+        if (this.clearing) {
+            this.written.add(cell);
+        }
     }
 
     /**
@@ -745,15 +767,27 @@ export class Merges {
         this.updateDependents();
     }
 
-    /** In an undo of setMerge: give the cells back their values when something else removed the range since the merge. */
-    restoreValues(cellName: string, colspan: number, data: jspreadsheet.CellValue[]) {
+    /**
+     * Undo a setMerge. An action without a history record, such as removeMerge, can have removed or replaced the range since. Then
+     * the cells get their values back that still have the value of the merge.
+     */
+    undoMerge({ column: cellName, colspan, rowspan, data, emptied }: Extract<WorksheetHistoryRecord, { action: 'setMerge' }>) {
         const { worksheet } = this;
+        const range = worksheet.options.mergeCells?.[cellName];
+        if (range?.[0] === colspan && range?.[1] === rowspan) {
+            worksheet.removeMerge(cellName, data);
+            return;
+        }
+        if (range) {
+            worksheet.removeMerge(cellName);
+        }
         const [x1, y1] = getIdFromColumnName(cellName);
         for (const [i, value] of data.entries()) {
             const x = x1 + ((i + 1) % colspan);
             const y = y1 + Math.floor((i + 1) / colspan);
             const cell = worksheet.records[y]?.[x];
-            if (cell && value != null && value !== '' && worksheet.options.data[y][x] === '' && !this.ownElement(x, y)) {
+            const isSame = i in emptied && !Object.is(value, emptied[i]) && Object.is(worksheet.options.data[y]?.[x], emptied[i]);
+            if (cell && isSame && !this.ownElement(x, y)) {
                 this.changed.push(cell);
                 worksheet.cells.update(x, y, value, true);
             }

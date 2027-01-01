@@ -859,6 +859,7 @@ export class Cells {
             this.unchecked.length = 0;
             worksheet.formulas.forget(x, y);
             value = this.display(x, y, value, true, c, column);
+            worksheet.merges.noteWrite(worksheet.records[y]?.[x]);
             // An onchange handler can change another radio
             const others = this.unchecked.splice(0);
             keep?.(record, others);
