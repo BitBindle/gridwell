@@ -642,7 +642,7 @@ export class Rows {
     }
 
     /** The merged ranges that have a moved row, or that the row goes into. */
-    private getMoveCrossed(o: number, d: number) {
+    getMoveCrossed(o: number, d: number) {
         const { merges } = this.worksheet;
         return [...new Set([...merges.isRowMerged(o), ...merges.isRowMerged(d, Number(o) > Number(d) ? 1 : 0)])];
     }
@@ -806,7 +806,7 @@ export class Rows {
 
         // After the last row, the rows go after it
         const change = () => (!insert ? this.delete(at, count) : at < length ? this.insert(count, at, true) : this.insert(count, length - 1, false));
-        return applyQuietly(worksheet, () => worksheet.history.shiftTable(change));
+        return applyQuietly(worksheet, () => worksheet.history.note(change));
     }
 
     /**

@@ -769,7 +769,7 @@ export class Columns {
 
         // After the last column, the columns go after it
         const change = () => (!insert ? this.delete(at, count) : at < length ? this.insert(count, at, true) : this.insert(count, length - 1, false));
-        return applyQuietly(worksheet, () => worksheet.history.shiftTable(change));
+        return applyQuietly(worksheet, () => worksheet.history.note(change));
     }
 
     /**

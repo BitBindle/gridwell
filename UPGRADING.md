@@ -1138,6 +1138,21 @@ more. The same happens to an entry that would remove the last row or column, unl
 
 As the methods keep the texts of the formulas, a formula that an undo or a redo gives back has its text from before the call.
 
+An open editor can save during the call, and an event handler of this save can move or sort rows or columns. This move or sort
+now has its own history entry, so that the undo of the entries before it changes the right cells. The same applies to a save
+during an undo or a redo. When such a handler inserts or deletes rows or columns, this still gets no entry, and the entries
+change as after `shiftRows`: an insert between two rows that an entry inserted removes this entry and those behind it, and a
+formula that an undo or a redo gives back has its text from before the insert or the delete.
+
+The entries of such a save are now in the order of their changes. When a handler of the save changes cells, the first undo takes
+back the change of the handler, and the next one the save. Before, it was the other way around.
+
+A change of the rows or columns by such a handler during `shiftRows` or `shiftColumns` is now a normal change: it moves the
+references in the formulas, asks its questions and respects options such as `allowInsertRow`.
+
+An undo that clears a search first saves the open editor. When a handler of this save moves or sorts rows, this undo takes back
+both the change of the handler and the last entry. A redo of rows then does nothing, because a new change removes the steps to redo.
+
 ## A merged range over frozen and other columns scrolls with its columns
 
 A merged range that starts in the frozen columns and ends in the others now stays over its columns: its frozen columns stay

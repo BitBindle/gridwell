@@ -50,3 +50,9 @@ export function getMask(o: Worksheet['options']['columns'][number]): Mask | null
 
     return null;
 }
+
+/** Whether a value checks a checkbox or a radio. */
+export function isChecked(value: unknown) {
+    // eslint-disable-next-line eqeqeq -- 1, true and the texts "1", "true" and "TRUE" do
+    return value == 1 || value == true || value == 'true' || value == 'TRUE';
+}

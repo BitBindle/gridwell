@@ -1227,6 +1227,8 @@ declare namespace jspreadsheet {
          * a change of the user, so the handler, `oneditionend` and the events of the save then occur as without
          * `ignoreEvents`, and `ignoreEvents` is set again after them. The saved text has its own step in the history, also
          * when an undo, a redo, `shiftRows` or `shiftColumns` closed the editor. As each change, it removes the steps to redo.
+         * When a handler of this save moves or sorts rows or columns, this has its own step too. An insert or a delete by the
+         * handler has none.
          * @param instance - Worksheet of the cell.
          * @param td - Element of the cell.
          * @param colIndex - Column index of the cell.

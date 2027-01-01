@@ -1,6 +1,6 @@
 import { getCoordsFromCellName } from '../utils/helpers.js';
 import { getIdFromColumnName, getColumnNameFromId } from '../utils/internalHelpers.js';
-import { getMask, isFormula } from '../utils/values.js';
+import { getMask, isFormula, isChecked } from '../utils/values.js';
 import { formatDate, parseDate } from '../utils/dates.js';
 import { markClippedLines } from '../utils/position.js';
 import { render } from '../utils/mask.js';
@@ -73,12 +73,6 @@ function secureFormula(oldValue: string) {
 interface Unchecked {
     cell: CellRecord;
     change: HistoryCellChange;
-}
-
-/** Whether a value checks a checkbox or a radio. */
-function isChecked(value: unknown) {
-    // eslint-disable-next-line eqeqeq -- 1, true and the texts "1", "true" and "TRUE" do
-    return value == 1 || value == true || value == 'true' || value == 'TRUE';
 }
 
 // The offset from the column of a cell to the column whose options the cell uses, when it is not 0. See getColumnIndex.
@@ -1021,6 +1015,13 @@ export class Cells {
             }
             // An onchange handler can change another radio
             const others = this.unchecked.splice(0);
+            for (const other of others) {
+                worksheet.history.place(other.change, other.cell);
+            }
+            if (others.length) {
+                // The undo goes from the last change to the first one, so it checks the old radio after it unchecks this one
+                worksheet.history.place(record, worksheet.records[y]?.[x]);
+            }
             keep?.(record, others);
 
             // On change. updateCell has read worksheet.records[y][x] already, so the cell is there.

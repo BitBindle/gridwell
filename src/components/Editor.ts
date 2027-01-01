@@ -865,10 +865,13 @@ export class Editor {
         const y = parseInt(cell.getAttribute('data-y'));
 
         // The edit is a change of the user, also during a change without events, for example an undo or shiftRows. So
-        // the handler, oneditionend and the events of the save occur, and ignoreEvents is set again after them.
+        // the handler, oneditionend and the events of the save occur, and ignoreEvents is set again after them. A change by
+        // a handler is not a part of shiftRows, so it moves the references in the formulas, as its undo does.
         const spreadsheet = worksheet.parent;
         const ignoreEvents = spreadsheet.ignoreEvents;
+        const quiet = worksheet.quiet;
         spreadsheet.ignoreEvents = false;
+        worksheet.quiet = false;
         try {
             // A handler that takes the edit can change cells itself
             worksheet.history.save(() => {
@@ -878,6 +881,7 @@ export class Editor {
             });
         } finally {
             spreadsheet.ignoreEvents = ignoreEvents;
+            worksheet.quiet = quiet;
         }
     }
 
