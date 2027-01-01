@@ -611,6 +611,41 @@ describe('The history of changes with handlers that change the worksheet', () =>
             }
         });
 
+        for (const [name, answer, merged] of [
+            [
+                'refused',
+                false,
+                [
+                    ['a1', 'b1', 'c1'],
+                    ['a2', 'b2', 'c2'],
+                ],
+            ],
+            [
+                'replaced',
+                '-',
+                [
+                    ['a1', '-', 'c1'],
+                    ['-', '-', 'c2'],
+                ],
+            ],
+        ] as [string, false | string, string[][]][]) {
+            it(`gives the cells whose change a handler ${name} the same values in a redo (issue #340)`, () => {
+                const [worksheet] = jspreadsheet(root, {
+                    worksheets: [{ data: data() }],
+                    onbeforechange: (instance, cell, x, y, value) => (value === '' ? answer : value),
+                });
+                worksheet.setMerge('A1', 2, 2);
+                expect(worksheet.getData().slice(0, 2)).to.eql(merged);
+                worksheet.undo();
+                expect(worksheet.getData()).to.eql(data());
+                worksheet.redo();
+                expect(worksheet.getData().slice(0, 2)).to.eql(merged);
+                worksheet.removeMerge('A1');
+                worksheet.undo();
+                expect(worksheet.getData()).to.eql(data());
+            });
+        }
+
         it('keeps the values of other actions without a history record in the undo', () => {
             const [worksheet] = jspreadsheet(root, { worksheets: [{ data: data() }] });
             worksheet.setMerge('A1', 2, 2);
@@ -736,6 +771,8 @@ describe('The history of changes with handlers that change the worksheet', () =>
         // An object in place of a list, which the typings do not have
         spare.setRowData(1, { 0: 'x', 2: 'z' } as unknown as string[]);
         expect(spare.getRowData(1)).to.eql(['x', '', 'z', '', '', '']);
+        spare.setRowData(2, Object.assign({}, values) as unknown as string[]);
+        expect(spare.getRowData(2)!.slice(0, values.length)).to.eql(values);
         root.innerHTML = '';
 
         // A handler that keeps an empty last row

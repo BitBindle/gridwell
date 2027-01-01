@@ -976,6 +976,11 @@ export class Selection {
         const ends = axis === 0 ? [0, 2] : [1, 3];
         const low = Math.min(range[ends[0]], range[ends[1]]);
         const high = Math.max(range[ends[0]], range[ends[1]]);
+        // setData kept the selection of cells that minSpareRows or minSpareCols add only now, after the last ones
+        const size = axis === 0 ? worksheet.headers.length : worksheet.records.length;
+        if (count > 0 && index + count === size && high >= index && !worksheet.rowSource) {
+            return;
+        }
         if (count < 0 && low < index - count && high >= index) {
             worksheet.resetSelection();
             this.column = null;

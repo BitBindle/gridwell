@@ -414,8 +414,9 @@ export class Merges {
      * @param colspan - The number of columns.
      * @param rowspan - The number of rows.
      * @param ignoreHistoryAndEvents - Add no history and trigger no event.
+     * @param redone - For a redo, the values that the merge wrote before. The other cells keep their values again.
      */
-    set(cellName?: string, colspan?: number, rowspan?: number, ignoreHistoryAndEvents?: boolean | 1): null | undefined {
+    set(cellName?: string, colspan?: number, rowspan?: number, ignoreHistoryAndEvents?: boolean | 1, redone?: jspreadsheet.CellValue[]): null | undefined {
         const worksheet = this.worksheet;
 
         // The row source mode keeps the merged ranges of the sheet, with no history entry
@@ -469,7 +470,7 @@ export class Merges {
                     emptied,
                 });
             }
-            this.clear(covered, emptied);
+            this.clear(covered, emptied, redone);
             const merged = this.getMerged([first]);
 
             this.updateDependents();
@@ -686,14 +687,15 @@ export class Merges {
      * changed stays, and so does the value of a cell that no range covers any more, for example after an undo of the merge.
      * @param covered - The cells.
      * @param emptied - Gets the new value of each cell, at the index of the cell: an empty text, or false in a checkbox column.
+     * @param redone - For a redo, the values that the cells get. A cell without one keeps its value.
      */
-    private clear(covered: CoveredCell[], emptied: jspreadsheet.CellValue[] = []) {
+    private clear(covered: CoveredCell[], emptied: jspreadsheet.CellValue[] = [], redone?: jspreadsheet.CellValue[]) {
         const { worksheet } = this;
         this.clearing++;
         try {
             for (const [i, { cell, value }] of covered.entries()) {
                 const isCovered = () => this.isCovered(cell, value);
-                if (isCovered()) {
+                if (isCovered() && (!redone || i in redone)) {
                     // After onbeforechange, whose handler can calculate the formulas
                     const keep = (record: HistoryCellChange) => {
                         emptied[i] = worksheet.options.data[record.y][record.x];
@@ -704,7 +706,7 @@ export class Merges {
                     // The cell on the left can be in another new range, which hides the text that is too long
                     const left = worksheet.records[cell.y][cell.x - 1]?.element;
                     const overflow = left !== cell.element && left?.hasAttribute('data-merged') ? left.style.overflow : null;
-                    worksheet.cells.update(cell.x, cell.y, '', true, keep, isCovered);
+                    worksheet.cells.update(cell.x, cell.y, redone?.[i] ?? '', true, keep, isCovered);
                     if (overflow !== null) {
                         left.style.overflow = overflow;
                     }

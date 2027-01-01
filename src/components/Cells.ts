@@ -775,7 +775,7 @@ export class Cells {
         const known = new Set(cells);
         const { loads } = worksheet.data;
         // An object with the values by index has no length
-        for (let i = 0; i < length || i < values.length; i++) {
+        for (let i = 0; i < length || i < values.length || i in values; i++) {
             if (i >= length) {
                 // The cell after the last one that the table still has
                 let last: [number, number] | null = null;
@@ -792,7 +792,7 @@ export class Cells {
             }
             const place = values[i] != null && this.placeOf(cells[i], ...at(i), loads);
             if (place) {
-                worksheet.setValue(getColumnNameFromId(place), values[i]!, force);
+                worksheet.setValueFromCoords(parseInt(place[0]), parseInt(place[1]), values[i]!, force);
             }
         }
     }

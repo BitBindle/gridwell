@@ -207,8 +207,14 @@ export class Data {
         // Updata table with custom configurations if applicable
         this.updateTable();
 
-        // A handler can refuse the spare rows and columns
+        // A handler or the options can refuse the spare rows and columns
         worksheet.selection.dropMissing();
+        if (worksheet.options.pagination) {
+            const lastPage = Math.max(0, Math.ceil(worksheet.rows.length / worksheet.options.pagination) - 1);
+            if (worksheet.view.pageNumber > lastPage) {
+                worksheet.view.page(lastPage);
+            }
+        }
     }
 
     /** The number of empty rows that the end of the data needs for minSpareRows. */

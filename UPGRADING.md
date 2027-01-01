@@ -1395,4 +1395,6 @@ no history record, as before. Before, such a handler made the merge throw an err
 ## setData removes a selection that the new data does not have
 
 After `setData` with fewer rows, a selection with a deleted cell is removed, as after `deleteRow`. Before, the next key threw an
-error. A worksheet with pagination shows the last page when the new data does not have the page. Before, it showed an empty page.
+error, or the selection moved to the last row of `minSpareRows`. A selection in the rows or columns of `minSpareRows` or
+`minSpareCols` stays at its place. A worksheet with pagination shows the last page when the new data does not have the page.
+Before, it showed an empty page.

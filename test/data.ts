@@ -468,6 +468,34 @@ describe('setData with fewer rows', () => {
         expect(worksheet.getSelection()).to.equal(null);
     });
 
+    it('keeps the place of a selection in more than one spare row or column', () => {
+        const data = () => [['a'], ['b']];
+        const [worksheet] = jspreadsheet(root, { worksheets: [{ data: data(), minSpareRows: 3, minSpareCols: 2 }] });
+        for (const range of [
+            [0, 2, 0, 2],
+            [1, 2, 1, 4],
+            [0, 1, 1, 3],
+        ] as [number, number, number, number][]) {
+            worksheet.updateSelectionFromCoords(...range);
+            worksheet.setData(data());
+            expect(worksheet.getSelection()).to.eql(range);
+        }
+    });
+
+    it('shows the last page when the worksheet cannot add the spare rows', () => {
+        const data = (length: number) => Array.from({ length }, (_, y) => [`a${y}`]);
+        for (const length of [2, 0]) {
+            const [worksheet] = jspreadsheet(root, {
+                worksheets: [{ data: data(8), pagination: 2, minSpareRows: 3, allowInsertRow: false }],
+            });
+            worksheet.page(3);
+            worksheet.setData(data(length));
+            expect(worksheet.view.pageNumber).to.equal(0);
+            expect(worksheet.tbody.children.length).to.equal(length);
+            root.innerHTML = '';
+        }
+    });
+
     it('shows the last page when the page does not exist any more', () => {
         const [worksheet] = jspreadsheet(root, {
             worksheets: [{ data: ['a', 'b', 'c', 'd', 'e'].map((value) => [value]), pagination: 2 }],
