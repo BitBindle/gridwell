@@ -1402,23 +1402,28 @@ export class Selection {
     }
 
     /**
-     * After the editor closes, the cell is a focus target again. It gets the focus back when the focus fell to the body
-     * with the removed editor.
+     * After an editor closes, the tab stop of the grid is a focus target again. It gets the focus when the focus fell to the
+     * body with the removed editor.
      */
-    restoreActiveCell(cell: HTMLTableCellElement) {
+    restoreActiveCell() {
         const worksheet = this.worksheet;
-
-        if (worksheet.selection.activeCell !== cell) {
-            cell.tabIndex = -1;
-            return;
+        const cell = this.activeCell;
+        // A handler can have opened the editor of this cell, which takes the focus in its place
+        if (worksheet.table.contains(cell) && cell && worksheet.editor.cell !== cell) {
+            cell.tabIndex = 0;
+            worksheet.accessibility.setCellLabel(cell);
         }
 
-        cell.tabIndex = 0;
-        worksheet.accessibility.setCellLabel(cell);
-
         setTimeout(() => {
-            if (isFocusLost() && libraryBase.jspreadsheet.current === worksheet && worksheet.selection.activeCell === cell && !worksheet.editor.isOpen()) {
-                cell.focus({ preventScroll: true });
+            if (isFocusLost() && libraryBase.jspreadsheet.current === worksheet && !worksheet.editor.isOpen()) {
+                // Enter and Tab have moved the selection. In the row source mode, the table is the tab stop while the window does
+                // not have the active cell.
+                if (worksheet.table.contains(this.activeCell)) {
+                    this.activeCell?.focus({ preventScroll: true });
+                } else {
+                    worksheet.rowSource?.focusTable();
+                }
+                this.focusInGrid = true;
             }
         });
     }

@@ -2069,6 +2069,157 @@ describe('The close of an editor', () => {
         }
     }
 
+    for (const [name, event, leave] of [
+        ['destroys the spreadsheet at oneditionstart', 'oneditionstart', () => jspreadsheet.destroy(root as Jspreadsheet.JspreadsheetInstanceElement)],
+        [
+            'destroys the spreadsheet at oneditionend of another editor',
+            'oneditionend',
+            () => jspreadsheet.destroy(root as Jspreadsheet.JspreadsheetInstanceElement),
+        ],
+        ['deletes the worksheet at oneditionstart', 'oneditionstart', (worksheet: Jspreadsheet.WorksheetInstance) => worksheet.deleteWorksheet(0)],
+    ] as const) {
+        it(`does not open when a handler ${name} (issue #342)`, () => {
+            const [worksheet] = jspreadsheet(root, {
+                tabs: true,
+                worksheets: [{ data: [['a', 'b']] }, { data: [['c']] }],
+                [event]: (instance: Jspreadsheet.WorksheetInstance, cell: HTMLTableCellElement, x: number) => {
+                    if (event === 'oneditionstart' || Number(x) === 1) {
+                        leave(instance);
+                    }
+                },
+            });
+            const cell = worksheet.getCell('A1')!;
+            if (event === 'oneditionend') {
+                worksheet.openEditor(worksheet.getCell('B1')!);
+            }
+            worksheet.openEditor(cell);
+            expect(worksheet.editor.isOpen()).to.equal(false);
+            expect(cell.innerHTML).to.equal('a');
+        });
+    }
+
+    for (const type of ['text', 'dropdown', 'calendar', 'color', 'html'] as const) {
+        for (const [name, leave] of [
+            ['destroys the spreadsheet', () => jspreadsheet.destroy(root as Jspreadsheet.JspreadsheetInstanceElement)],
+            ['deletes the worksheet', (worksheet: Jspreadsheet.WorksheetInstance) => worksheet.deleteWorksheet(0)],
+        ] as const) {
+            it(`closes the editor of a ${type} cell when an oncreateeditor handler ${name}`, () => {
+                let ends = 0;
+                const [worksheet] = jspreadsheet(root, {
+                    tabs: true,
+                    worksheets: [{ data: [['x', 'b']], columns: [{ type, source: ['x', 'y'] }, {}] }, { data: [['c']] }],
+                    oncreateeditor: (instance) => void leave(instance),
+                    oneditionend: () => void ends++,
+                });
+                const cell = worksheet.getCell('A1')!;
+                const before = cell.innerHTML;
+                worksheet.openEditor(cell);
+                expect(worksheet.editor.isOpen()).to.equal(false);
+                expect(cell.innerHTML).to.equal(before);
+                expect(ends).to.equal(0);
+            });
+        }
+    }
+
+    it('keeps the cell of an editor that a handler opens out of the tab order', () => {
+        const [worksheet] = jspreadsheet(root, {
+            worksheets: [{ data: [['a', 'b']] }],
+            oneditionend: (instance, cell, x) => void (Number(x) === 1 && instance.openEditor(instance.getCell('A1')!)),
+        });
+        worksheet.updateSelectionFromCoords(0, 0, 0, 0);
+        worksheet.openEditor(worksheet.getCell('B1')!);
+        worksheet.closeEditor(worksheet.getCell('B1')!, true);
+        expect(worksheet.editor.cell).to.equal(worksheet.getCell('A1'));
+        expect(worksheet.getCell('A1')!.hasAttribute('tabindex')).to.equal(false);
+        worksheet.closeEditor(worksheet.getCell('A1')!, true);
+        expect(worksheet.getCell('A1')!.tabIndex).to.equal(0);
+    });
+
+    it('gives the focus to the cell below when Enter closes the editor after a selection from code', async () => {
+        const [worksheet] = jspreadsheet(root, {
+            worksheets: [
+                {
+                    data: [
+                        ['a', 'b'],
+                        ['c', 'd'],
+                    ],
+                },
+            ],
+        });
+        await tick();
+        worksheet.updateSelectionFromCoords(0, 0, 0, 0);
+        worksheet.openEditor(worksheet.getCell('B1')!);
+        worksheet.element.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, keyCode: 13, which: 13 } as KeyboardEventInit));
+        await tick();
+        expect(worksheet.getSelection()).to.eql([0, 1, 0, 1]);
+        expect(document.activeElement).to.equal(worksheet.getCell('A2'));
+    });
+
+    it('gives the focus to the table when the row source mode took the selected cell out of the window', async () => {
+        const [worksheet] = jspreadsheet(root, {
+            worksheets: [{ rowSource: { count: 2000, row: (y) => [`a${y}`, `b${y}`] }, columns: [{}, {}], tableOverflow: true }],
+        });
+        await tick();
+        worksheet.updateSelectionFromCoords(0, 0, 0, 0);
+        worksheet.scrollToRow(1500);
+        const cell = worksheet.getCellFromCoords(0, 1500)!;
+        worksheet.openEditor(cell);
+        worksheet.closeEditor(cell, false);
+        await tick();
+        expect(document.activeElement).to.equal(worksheet.table);
+        worksheet.element.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, keyCode: 40, which: 40 } as KeyboardEventInit));
+        expect(document.activeElement).to.equal(worksheet.getCellFromCoords(0, 1));
+    });
+
+    it('keeps the focus in the grid when the row goes after the editor closed', async () => {
+        const [worksheet] = jspreadsheet(root, { worksheets: [{ data: [['a'], ['b'], ['c']] }] });
+        await tick();
+        worksheet.updateSelectionFromCoords(0, 1, 0, 1);
+        worksheet.openEditor(worksheet.getCell('A2')!);
+        worksheet.closeEditor(worksheet.getCell('A2')!, false);
+        await tick();
+        expect(document.activeElement).to.equal(worksheet.getCell('A2'));
+        worksheet.deleteRow(1);
+        expect(document.activeElement?.tagName).to.equal('TD');
+        expect((document.activeElement as HTMLElement).tabIndex).to.equal(0);
+    });
+
+    for (const [name, leave] of [
+        ['destroys the spreadsheet', () => jspreadsheet.destroy(root as Jspreadsheet.JspreadsheetInstanceElement)],
+        ['deletes the worksheet', (worksheet: Jspreadsheet.WorksheetInstance) => worksheet.deleteWorksheet(0)],
+    ] as const) {
+        it(`closes a custom editor when an oncreateeditor handler ${name}`, () => {
+            const type: Jspreadsheet.CustomEditor = {
+                createCell: (cell, value) => {
+                    cell.textContent = `${value}`;
+                    return cell;
+                },
+                openEditor: (cell) => void (cell.innerHTML = '<input>'),
+            };
+            const [worksheet] = jspreadsheet(root, {
+                tabs: true,
+                worksheets: [{ data: [['a']], columns: [{ type }] }, { data: [['c']] }],
+                oncreateeditor: (instance) => void leave(instance),
+            });
+            const cell = worksheet.getCell('A1')!;
+            worksheet.openEditor(cell);
+            expect(worksheet.editor.isOpen()).to.equal(false);
+            expect(cell.innerHTML).to.equal('a');
+        });
+    }
+
+    it('gives the focus to the selected cell when Escape closes the editor of another one (issue #343)', async () => {
+        const [worksheet] = jspreadsheet(root, { worksheets: [{ data: [['a', 'b']] }] });
+        await tick();
+        worksheet.updateSelectionFromCoords(0, 0, 0, 0);
+        const cell = worksheet.getCell('B1')!;
+        worksheet.openEditor(cell);
+        worksheet.element.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, keyCode: 27, which: 27 } as KeyboardEventInit));
+        await tick();
+        expect(document.activeElement).to.equal(worksheet.getCell('A1'));
+        expect(cell.tabIndex).to.equal(-1);
+    });
+
     it('closes an open picker without an event when the spreadsheet is destroyed', async () => {
         let ends = 0;
         const [worksheet] = jspreadsheet(root, { worksheets: [{ data: [['x']], columns: [{ type: 'dropdown', source: ['x'] }] }], oneditionend: () => ends++ });
