@@ -122,6 +122,28 @@ describe('Render the cells', () => {
         expect(worksheet.getCell('A1').innerHTML).to.equal('<i>Italic</i>');
     });
 
+    it('gives a hidden cell its HTML from the start when parseHTML is on (issue #341)', () => {
+        for (const parseHTML of [true, false]) {
+            const [worksheet] = jspreadsheet(root, {
+                parseHTML,
+                worksheets: [{ data: [['<b>Bold</b><script>window.x = 1</script>', 'b']], columns: [{ type: 'hidden' }, {}] }],
+            });
+            const label = worksheet.getLabel('A1');
+            expect(label).to.equal(parseHTML ? '<b>Bold</b>' : '&lt;b&gt;Bold&lt;/b&gt;&lt;script&gt;window.x = 1&lt;/script&gt;');
+            worksheet.setValue('A1', worksheet.getValue('A1')!);
+            expect(worksheet.getLabel('A1')).to.equal(label);
+            root.innerHTML = '';
+        }
+    });
+
+    it('removes the scripts from the HTML of a custom column when parseHTML is on', () => {
+        const [worksheet] = jspreadsheet(root, {
+            parseHTML: true,
+            worksheets: [{ data: [['<b>Bold</b><script>window.x = 1</script>']], columns: [{ type: {} }] }],
+        });
+        expect(worksheet.getCell('A1')!.innerHTML).to.equal('<b>Bold</b>');
+    });
+
     it('shows the text of the items of a dropdown column', () => {
         const worksheet = jspreadsheet(root, {
             worksheets: [

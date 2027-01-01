@@ -610,7 +610,7 @@ export class Cells {
         // Custom column
         if (column && typeof column.type === 'object') {
             if (worksheet.parent.config.parseHTML === true) {
-                td.innerHTML = value as string;
+                td.innerHTML = stripScript(value);
             } else {
                 td.textContent = value as string;
             }
@@ -622,7 +622,11 @@ export class Cells {
             if (column?.type === 'hidden') {
                 // showColumn can show the column
                 td.style.display = worksheet.headers[i]?.style.display ?? 'none';
-                td.textContent = this.parseValue(i, j, value, td) as string;
+                if (worksheet.parent.config.parseHTML === true) {
+                    td.innerHTML = stripScript(this.parseValue(i, j, value, td));
+                } else {
+                    td.textContent = this.parseValue(i, j, value, td) as string;
+                }
             } else if (column && (column.type === 'checkbox' || column.type === 'radio')) {
                 // Create input
                 const element = document.createElement('input');

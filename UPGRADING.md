@@ -1313,6 +1313,12 @@ next `undo()` removes the text, and a `redo()` of an action that was undone befo
 change. Before, no undo could remove the text. The same applies to `shiftRows` and `shiftColumns`. An editor whose text did
 not change adds no record.
 
+## parseHTML applies to hidden and custom columns as to others
+
+With `parseHTML: true`, the cells of a column with the type `hidden` have their HTML from the build. Before, they had it as text
+until their value changed, so `getLabel` gave another text. The HTML that a custom column gets before `createCell` has no scripts
+now, as in the other columns.
+
 ## An open editor stays when its row or column moves
 
 `moveRow` and `moveColumn` keep an editor in the moved row or column open, with its text and the focus. Before, the move took
