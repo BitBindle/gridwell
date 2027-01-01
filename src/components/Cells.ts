@@ -26,11 +26,11 @@ function validDate(date: jspreadsheet.CellValue | string[] | undefined) {
 }
 
 /**
- * Strip tags. a is the HTML, then the scripts in it. The DOM converts a number, a boolean or undefined to text.
+ * Strip tags. a is the HTML, then the scripts in it. The DOM converts a number or a boolean to text.
  */
 function stripScript(a: jspreadsheet.CellValue | undefined | HTMLCollectionOf<HTMLScriptElement>) {
     const b = new Option();
-    b.innerHTML = a as string;
+    b.innerHTML = (a ?? '') as string;
     let c;
     // A script in b has a parent
     for (a = b.getElementsByTagName('script'); (c = a[0]);) c.parentNode!.removeChild(c);
@@ -727,7 +727,7 @@ export class Cells {
         // Custom column
         if (column && typeof column.type === 'object') {
             if (worksheet.parent.config.parseHTML === true) {
-                td.innerHTML = value as string;
+                td.innerHTML = stripScript(value);
             } else {
                 td.textContent = value as string;
             }
@@ -739,7 +739,11 @@ export class Cells {
             if (column?.type === 'hidden') {
                 // showColumn can show the column
                 td.style.display = worksheet.headers[i]?.style.display ?? 'none';
-                td.textContent = this.parseValue(i, j, value, td) as string;
+                if (worksheet.parent.config.parseHTML === true) {
+                    td.innerHTML = stripScript(this.parseValue(i, j, value, td));
+                } else {
+                    td.textContent = this.parseValue(i, j, value, td) as string;
+                }
             } else if (column && (column.type === 'checkbox' || column.type === 'radio')) {
                 const element = this.createInput(td, c, value);
 
