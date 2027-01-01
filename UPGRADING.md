@@ -1516,3 +1516,19 @@ Before, it showed an empty page.
 
 The cells of the column have their class names again: they are read-only when they were before, and a dropdown cell has its arrow,
 a cell with a comment its marker, and a sorted column the arrow of its header. The classes of `options.classes` come back too.
+
+## The cell names of a formula are in upper case
+
+A formula with a cell name in lower case, such as `=a1+1`, showed `#ERROR`. Now the worksheet writes the cell names of each new
+formula in upper case, so this one becomes `=A1+1` and calculates. This applies to what the user types or pastes, and to the
+formulas that the application gives: the data, `setValue`, new rows and columns, footers, the value that `onbeforechange` returns,
+and `executeFormula`.
+
+- `getValue`, `getData`, `onbeforechange` and `onchange` give the formula with the new names. The worksheet changes it in the data
+  array of the application too.
+- Texts in quotes, the names of functions, and the names of other worksheets with their cells stay as they are. `secureFormulas`
+  still shows the whole formula in upper case, and now `getValue` gives the cell names in upper case with it too.
+- A name of one to three letters and a number, such as `tax1`, is a cell. A longer name, such as `rate1`, stays.
+- `onbeforeformula` and the `formulaEngine` of the application get the formula with the new names too.
+- With `parseFormulas: false`, the cells and the footers keep their texts.
+- This applies to each column type, so the `source` of a dropdown column needs the names of a formula in upper case too.

@@ -67,24 +67,23 @@ describe('Render the cells', () => {
     });
 
     it('calculates the formula in capitals outside the quotes when secureFormulas is on', () => {
-        const create = (secureFormulas: boolean) =>
-            jspreadsheet(root, {
-                worksheets: [
-                    {
-                        data: [['ab', '=a1&"cd"']],
-                        secureFormulas,
-                    },
-                ],
-            })[0];
-
-        expect(create(false).getCell('B1').textContent).to.equal('#ERROR');
-
-        root.innerHTML = '';
-
-        const worksheet = create(true);
-        expect(worksheet.getCell('B1').textContent).to.equal('abcd');
-        // The data keeps the formula as it was written
-        expect(worksheet.getValue('B1')).to.equal('=a1&"cd"');
+        for (const [secureFormulas, expected] of [
+            [false, '=sum(A1)&"cd"'],
+            [true, '=SUM(A1)&"cd"'],
+        ] as const) {
+            const texts: string[] = [];
+            const [worksheet] = jspreadsheet(root, {
+                worksheets: [{ data: [['1', '=sum(a1)&"cd"']], secureFormulas }],
+                formulaEngine: (instance, text) => {
+                    texts.push(text);
+                    return 'x';
+                },
+            });
+            expect(texts).to.eql([expected]);
+            // The data keeps the name of the function as it was written
+            expect(worksheet.getValue('B1')).to.equal('=sum(A1)&"cd"');
+            root.innerHTML = '';
+        }
     });
 
     it('marks a negative number red when the mask asks for it', () => {

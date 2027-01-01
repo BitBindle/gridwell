@@ -1009,7 +1009,7 @@ export class Editor {
 
             // Ignore changes if the value is the same
             // eslint-disable-next-line eqeqeq -- a value equals its text, for example 1 and "1"
-            if (worksheet.options.data[y][x] == value) {
+            if (worksheet.options.data[y][x] == worksheet.formulas.toText(value)) {
                 this.restore(cell, x, y);
             } else {
                 // A built-in editor goes first, so that a change that onbeforechange cancels leaves the cell as it was

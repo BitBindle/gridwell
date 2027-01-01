@@ -824,7 +824,7 @@ declare namespace jspreadsheet {
          * The worksheet still calculates the dependent cells again when a referenced cell changes.
          * A formula that refers to its own cell shows "#ERROR", and the engine does not get it.
          * @param instance - Worksheet of the formula.
-         * @param expression - Formula text as typed, with the "=", or the text that `onbeforeformula` returned.
+         * @param expression - Formula text as typed, with the "=" and the cell names in upper case, or the text that `onbeforeformula` returned.
          * @param x - Column index of the cell. Undefined for a footer, and when `executeFormula` gets no coordinates.
          * @param y - Row index of the cell. Undefined for a footer, and when `executeFormula` gets no coordinates.
          * @returns Value that the cell shows. If the function throws, the cell shows "#ERROR".

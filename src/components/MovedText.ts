@@ -62,7 +62,7 @@ export class MovedText {
         const given = worksheet.records[fromY]?.[fromX]
             ? worksheet.options.data[fromY]
             : worksheet.rowSource!.values(fromY, worksheet.rowSource!.columns ? [fromX] : undefined);
-        const value = given?.[fromX] ?? '';
+        const value = worksheet.cells.toData(fromX, given?.[fromX]);
         const name = getColumnNameFromId([x, y]);
         this.moved.set(name, first);
         const element = worksheet.records[y][x].element;

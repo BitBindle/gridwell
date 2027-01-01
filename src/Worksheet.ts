@@ -3,6 +3,7 @@ import { request } from './utils/request.js';
 import libraryBase from './utils/libraryBase.js';
 import { parseCSV } from './utils/helpers.js';
 import { getIdFromColumnName } from './utils/internalHelpers.js';
+import { upperCaseNames } from './utils/values.js';
 import { applyZoom } from './utils/zoom.js';
 import { cutControls } from './events/clipboard.js';
 import type jspreadsheet from './jspreadsheet';
@@ -514,7 +515,7 @@ export class Worksheet {
     }
 
     executeFormula(expression: string, x?: number, y?: number) {
-        return this.formulas.execute(expression, x, y);
+        return this.formulas.execute(upperCaseNames(expression), x, y);
     }
 
     getDataFromRange(range: string, processed?: boolean) {
