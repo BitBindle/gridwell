@@ -950,6 +950,7 @@ export class Cells {
                     value = val;
                 }
             }
+            value = worksheet.formulas.toText(value);
 
             // On change
             const cell = worksheet.records[y][x];
@@ -961,7 +962,7 @@ export class Cells {
                 return null;
             }
             if (val != null) {
-                value = val;
+                value = worksheet.formulas.toText(val);
             }
 
             // The handler can have moved or deleted the cell. After setData, and for a row that the row source mode refreshes, the
@@ -986,7 +987,7 @@ export class Cells {
                 );
 
                 if (result !== undefined) {
-                    value = result;
+                    value = worksheet.formulas.toText(result);
                 }
             }
 
@@ -1030,15 +1031,15 @@ export class Cells {
     }
 
     /**
-     * The value that the data gets for a value of the application, as create writes it: an empty text for a missing value, and
-     * a boolean in a checkbox or radio column. So a formula that calculates before create finds it too.
+     * The value that the data gets for a value of the application, as create writes it: an empty text for a missing value,
+     * a boolean in a checkbox or radio column, and upper case for the cell names of a formula. So a formula that calculates before create finds it too.
      */
     toData(x: number, value: jspreadsheet.CellValue | undefined) {
         const type = this.worksheet.options.columns?.[x]?.type;
         if (type === 'checkbox' || type === 'radio') {
             return isChecked(value);
         }
-        return value ?? '';
+        return this.worksheet.formulas.toText(value ?? '');
     }
 
     /** The values of a new column x, as toData gives them. Of a radio column, only the last checked cell is checked. */

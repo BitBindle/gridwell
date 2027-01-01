@@ -166,7 +166,16 @@ export class Data {
             finalNumber = worksheet.options.data.length;
         }
 
-        // The checkboxes and radios have booleans before the first formula calculates, and each radio column one checked radio
+        // The cell names of the formulas are in upper case, and the checkboxes and radios have booleans, before the first formula
+        // calculates. Each radio column has one checked radio.
+        for (const row of worksheet.options.data) {
+            for (const [x, value] of row.entries()) {
+                const text = worksheet.formulas.toText(value);
+                if (text !== value) {
+                    row[x] = text;
+                }
+            }
+        }
         for (const [x, { type }] of worksheet.options.columns.entries()) {
             if (type === 'checkbox' || type === 'radio') {
                 for (const row of worksheet.options.data) {

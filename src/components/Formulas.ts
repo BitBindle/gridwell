@@ -1,7 +1,7 @@
 import libraryBase from '../utils/libraryBase.js';
 import { getColumnName } from '../utils/helpers.js';
 import { getColumnNameFromId, getIdFromColumnName } from '../utils/internalHelpers.js';
-import { isFormula } from '../utils/values.js';
+import { isFormula, upperCaseNames } from '../utils/values.js';
 import { renameInput } from '../utils/inputNames.js';
 import type { CellRecord, FormulaText, HistoryCellChange, MergeInfo, Worksheet } from '../types/internal';
 
@@ -213,6 +213,15 @@ export class Formulas {
         const sign = parts[1].includes('-') ? '-' : '';
 
         return Number(`${sign}${parts[2].replace(/\D/g, '')}.${parts[3] || '0'}`);
+    }
+
+    /** A new value of a cell or a footer, as the data keeps it: the cell names of a formula are in upper case. */
+    toText<T>(value: T): T {
+        // Most values are no formula, and the data can have many
+        if (typeof value !== 'string' || value[0] !== '=' || this.worksheet.parent.config.parseFormulas === false) {
+            return value;
+        }
+        return upperCaseNames(value) as T & string;
     }
 
     /**
@@ -1517,7 +1526,10 @@ export class Formulas {
                         td.style.textAlign = colAlign;
                     }
                     // A footer is in no cell, so its formula runs without coordinates. The DOM converts the result to text.
-                    const value = worksheet.options.footers[j][i];
+                    const value = this.toText(worksheet.options.footers[j][i]);
+                    if (value !== worksheet.options.footers[j][i]) {
+                        worksheet.options.footers[j][i] = value;
+                    }
                     td.textContent = (
                         `${value}`.substr(0, 1) === '=' && worksheet.parent.config.parseFormulas !== false ? worksheet.formulas.execute(value as string) : value
                     ) as string;
