@@ -383,7 +383,7 @@ export class Clipboard {
                 worksheet.clipboard.write(written);
             }
             worksheet.clipboard.keep(text, [], written);
-            const covered = this.getCoveredInSource(selectedRange);
+            const covered = text ? this.getCoveredInSource(selectedRange) : null;
             if (covered && hasShape(text, covered.length, covered[0].length)) {
                 this.keepCovered(covered.flat(), text);
             }

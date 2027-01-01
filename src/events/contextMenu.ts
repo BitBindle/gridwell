@@ -212,11 +212,7 @@ export function contextMenuControls(e: TargetEvent<PointerEvent>) {
                 y = cellElement.getAttribute('data-y');
                 x = cellElement.getAttribute('data-x');
 
-                // The user can select from the last cell to the first one
-                const [x1, y1, x2, y2] = (current.selection.range ?? [NaN, NaN, NaN, NaN]).map(Number);
-                const isInside =
-                    Number(x) >= Math.min(x1, x2) && Number(x) <= Math.max(x1, x2) && Number(y) >= Math.min(y1, y2) && Number(y) <= Math.max(y1, y2);
-                if (!isInside) {
+                if (!current.selection.contains(Number(x), Number(y))) {
                     current.selection.updateFromCoords(parseInt(x), parseInt(y), parseInt(x), parseInt(y), e);
                 }
             } else if (role === 'row' || role === 'header') {

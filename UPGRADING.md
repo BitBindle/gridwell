@@ -1332,13 +1332,13 @@ own value. Now:
 - When the text has another value for a merged range of rows in its next row, the range keeps the first one.
 - When there is no next column or row, and the worksheet cannot add one, the paste leaves out the values. Before, they could
   overwrite the last cell.
-- A copy leaves out the hidden columns and rows of a merged range, as it does for other cells.
+- A copy leaves out the hidden columns and rows of a merged range, as it does for other cells. When the first cell of the range
+  is hidden, the first one that shows gives the value of the range.
 - Ctrl+V and the context menu fill the selected area, which grows over the merged ranges that it touches. They start at its first
   column and row that are not hidden. Before, they started at the cell where the user started the selection, for example at the
   last one after a selection from right to left, and they ended at the last selected cell without the merged ranges. When the
   area is one merged range, the text is pasted once.
 - The selected area now also grows over a merged range that only another range of the area touches.
-
 - `oncopy` gets this area as `selectedRange`, so that a text that the handler makes from it fits the paste. One merged range
   gives its first cell. Before, it got the cells where the selection starts and ends, without the merged ranges between them.
 

@@ -555,6 +555,15 @@ describe('The context menu', () => {
         expect(worksheet.getSelected(true)).to.eql(['D2']);
     });
 
+    it('keeps the selection when it opens on a cell that a merged range adds to the selected area', async () => {
+        const [worksheet] = await load({ worksheets: [{ minDimensions: [3, 3], mergeCells: { A2: [2, 1] } }] });
+        worksheet.updateSelectionFromCoords(0, 0, 0, 1);
+        open(worksheet.getCell('B1')!);
+        expect(worksheet.selection.range).to.eql([0, 0, 0, 1]);
+        open(worksheet.getCell('C1')!);
+        expect(worksheet.selection.range).to.eql([2, 0, 2, 0]);
+    });
+
     it('is a menu of items and lines, with the attributes of the items', async () => {
         const [worksheet] = await load(options([]));
 

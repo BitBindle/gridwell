@@ -1430,6 +1430,15 @@ export class Selection {
         return area;
     }
 
+    /** Whether a cell is in the selection, with the merged ranges that it touches. */
+    contains(x: number, y: number) {
+        if (!this.range) {
+            return false;
+        }
+        const [x1, y1, x2, y2] = this.growOverMerges(...this.range);
+        return x >= x1 && x <= x2 && y >= y1 && y <= y2;
+    }
+
     /** The area between two cells, with the merged ranges that it touches. */
     private growOverMerges(x1: number, y1: number, x2: number, y2: number): Range {
         const { records, rowSource } = this.worksheet;
