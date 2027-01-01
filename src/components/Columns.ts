@@ -668,16 +668,9 @@ export class Columns {
             return false;
         }
 
-        return applyQuietly(worksheet, () => {
-            // After the last column, the columns go after it
-            const result = !insert ? this.delete(at, count) : at < length ? this.insert(count, at, true) : this.insert(count, length - 1, false);
-            // The last column can stay after a delete, so the difference is the real change
-            const changed = Math.abs(worksheet.headers.length - length);
-            if (result !== false && changed) {
-                worksheet.history.shift({ axis: 0, at, count: changed, insert });
-            }
-            return result;
-        });
+        // After the last column, the columns go after it
+        const change = () => (!insert ? this.delete(at, count) : at < length ? this.insert(count, at, true) : this.insert(count, length - 1, false));
+        return applyQuietly(worksheet, () => worksheet.history.shiftTable(change));
     }
 
     /**

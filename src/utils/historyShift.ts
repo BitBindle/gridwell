@@ -2,7 +2,14 @@ import { getColumnNameFromId, getIdFromColumnName } from './internalHelpers.js';
 import type { HistoryCellChange, Worksheet, WorksheetHistoryRecord } from '../types/internal';
 
 /** An insert or a delete of rows (axis 1) or columns (axis 0) that another source made, as shiftRows and shiftColumns do. */
-export type Shift = { axis: 0 | 1; at: number; count: number; insert: boolean };
+export type Shift = {
+    axis: 0 | 1;
+    at: number;
+    count: number;
+    insert: boolean;
+    /** An insert for minSpareRows or minSpareCols, at the end of the table. */
+    spare?: boolean;
+};
 
 type StructureRecord = Extract<WorksheetHistoryRecord, { action: 'insertRow' | 'deleteRow' | 'insertColumn' | 'deleteColumn' }>;
 type MoveRecord = Extract<WorksheetHistoryRecord, { action: 'moveRow' | 'moveColumn' }>;
@@ -324,7 +331,8 @@ function carryStructure(record: StructureRecord, given: Shift[], undo: boolean):
         let left = size;
         let kept = record;
         if (insert) {
-            if (at <= first) {
+            // Spare rows also stay after the rows that the record gives back at the end of the table
+            if (at < first || (at === first && (present || !shift.spare))) {
                 moved = count;
             } else if (present && at < end) {
                 // The undo would have to remove two separate parts
