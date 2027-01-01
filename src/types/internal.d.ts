@@ -290,6 +290,8 @@ export type WorksheetHistoryRecord =
           data: jspreadsheet.CellValue[][];
           /** The filters of the columns that the action, its undo or its redo removed last. They come back with the columns. */
           filters?: ColumnFilter[];
+          /** An insert for minSpareCols: it is undone and redone with the record before it. */
+          spare?: boolean;
           /** The merged ranges that the action removed: the spans by first cell before the action. Undo merges them again. */
           merges?: Record<string, [number, number]>;
           /** The formula cells whose texts a delete changed, at their positions before the delete. Undo gives the texts back. */
@@ -306,6 +308,8 @@ export type WorksheetHistoryRecord =
           rowNode: Worksheet['rows'];
           /** The radios that the new rows unchecked. Undo checks them again. */
           unchecked?: CellRecord[];
+          /** An insert for minSpareRows: it is undone and redone with the record before it. */
+          spare?: boolean;
           /** The merged ranges that the action removed: the spans by first cell before the action. Undo merges them again. */
           merges?: Record<string, [number, number]>;
           /** The formula cells whose texts a delete changed, at their positions before the delete. Undo gives the texts back. */

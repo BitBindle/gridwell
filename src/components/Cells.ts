@@ -25,17 +25,20 @@ function validDate(date: jspreadsheet.CellValue | string[] | undefined) {
     return false;
 }
 
+// A document that no page shows, so the images in it do not load, and their handlers do not run
+let inert: Document | undefined;
+
 /**
- * Remove the scripts from HTML. The elements in a template are in no page, so their images load, and their handlers run, only when
- * the cell gets the HTML. The DOM converts a number or a boolean to text.
+ * Remove the scripts from HTML. The DOM converts a number or a boolean to text.
  */
 function stripScript(html: jspreadsheet.CellValue | undefined) {
-    const template = document.createElement('template');
-    template.innerHTML = (html ?? '') as string;
-    for (const script of template.content.querySelectorAll('script')) {
+    inert ??= document.implementation.createHTMLDocument('');
+    const element = inert.createElement('option');
+    element.innerHTML = (html ?? '') as string;
+    for (const script of element.querySelectorAll('script')) {
         script.remove();
     }
-    return template.innerHTML;
+    return element.innerHTML;
 }
 
 /**

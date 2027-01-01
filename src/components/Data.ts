@@ -518,12 +518,13 @@ export class Data {
     updateTable() {
         const worksheet = this.worksheet;
 
-        // Check for spare. The new rows and columns are no step of the undo: it would only add them again.
-        const rows = this.missingSpareRows();
+        // Check for spare. An undo and a redo of a change also undo and redo the spare rows and columns that it added.
+        const holds = worksheet.history.holdsSpare();
+        const rows = holds ? 0 : this.missingSpareRows();
         if (rows) {
             worksheet.rowManager.insert(rows, undefined, undefined, true);
         }
-        const columns = this.missingSpareColumns();
+        const columns = holds ? 0 : this.missingSpareColumns();
         if (columns) {
             worksheet.columns.insert(columns, undefined, undefined, undefined, true);
         }

@@ -143,8 +143,7 @@ describe('Render the cells', () => {
             configurable: true,
             get,
             set(this: Element, value: string) {
-                // The content of a template is in no page
-                if (value === html && this.localName !== 'template') {
+                if (value === html && this.ownerDocument.defaultView) {
                     elements.push(this.localName);
                 }
                 set!.call(this, value);

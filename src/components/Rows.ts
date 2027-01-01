@@ -452,7 +452,7 @@ export class Rows {
      * @param mixed - The number of rows, or the data of one new row.
      * @param rowNumber - The row next to which the rows go. The last row by default.
      * @param insertBefore - Put the rows before that row instead of after it.
-     * @param spare - The rows are for minSpareRows: they get no record in the history.
+     * @param spare - The rows are for minSpareRows: their record belongs to the change that needs them.
      */
     insert(mixed?: number | string | jspreadsheet.CellValue[], rowNumber?: number | string, insertBefore?: boolean | number, spare = false): false | undefined {
         const worksheet = this.worksheet;
@@ -579,10 +579,9 @@ export class Rows {
                 rowData,
                 rowNode,
                 ...(merges && { merges }),
+                ...(spare && { spare }),
             };
-            if (!spare) {
-                worksheet.history.add(historyRecord);
-            }
+            worksheet.history.add(historyRecord);
 
             // The selection and the editor stay on their cells
             worksheet.editor.shift(1, rowIndex, numOfRows);

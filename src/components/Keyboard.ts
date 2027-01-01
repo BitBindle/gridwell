@@ -5,6 +5,18 @@ import { isCtrl } from '../events/helpers.js';
 import type { EditingWorksheet, SelectedWorksheet, TargetEvent, Worksheet } from '../types/internal';
 import { askConfirm } from '../utils/dialogs.js';
 
+/** The position nearest to `from` that shows, of `count` positions, or null. */
+function nearest(from: number, count: number, shows: (index: number) => boolean) {
+    for (let distance = 0; distance <= Math.max(from, count); distance++) {
+        for (const index of [from - distance, from + distance]) {
+            if (index >= 0 && index < count && shows(index)) {
+                return index;
+            }
+        }
+    }
+    return null;
+}
+
 /**
  * Type text at the caret of a focused field with the insertText command, as the user does. False when the browser does
  * not do the command.
@@ -164,15 +176,26 @@ export class Keyboard {
 
     /**
      * Run an undo or a redo, which can remove the selected rows or columns. The keys need a selection, so the nearest cell that
-     * stays gets it, and the next key works too.
+     * shows gets it, and the next key works too.
      */
     private keepSelection(change: () => void) {
-        const { headers, rowSource, rows, selection } = this.worksheet;
+        const worksheet = this.worksheet;
+        const { selection } = worksheet;
         const before = selection.range;
         change();
-        const count = rowSource ? rowSource.count : rows.length;
-        if (before && !selection.range && count && headers.length && libraryBase.jspreadsheet.current === this.worksheet) {
-            this.worksheet.updateSelectionFromCoords(Math.min(before[0], headers.length - 1), Math.min(before[1], count - 1));
+        // The row source mode inserts and removes no rows and columns
+        if (!before || selection.range || worksheet.rowSource || libraryBase.jspreadsheet.current !== worksheet) {
+            return;
+        }
+        const { results } = worksheet.view;
+        const x = nearest(
+            before[0],
+            worksheet.headers.length,
+            (i) => worksheet.options.columns[i]?.type !== 'hidden' && worksheet.cols[i].colElement.style.display !== 'none'
+        );
+        const y = nearest(before[1], worksheet.rows.length, (j) => worksheet.rows[j].element.style.display !== 'none' && (!results || results.includes(j)));
+        if (x !== null && y !== null) {
+            worksheet.updateSelectionFromCoords(x, y);
         }
     }
 

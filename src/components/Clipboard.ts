@@ -750,7 +750,7 @@ export class Clipboard {
         const worksheet = this.worksheet;
 
         // The worksheet can add rows and columns only after the last ones
-        if (!(x >= 0 && y >= 0)) {
+        if (x < 0 || y < 0) {
             return false;
         }
 

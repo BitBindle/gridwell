@@ -856,14 +856,20 @@ describe('The undo of deleteColumn', () => {
 });
 
 describe('The undo of a worksheet with spare rows and columns', () => {
-    it('takes back the value with the first undo, and does not add rows or columns with a redo', () => {
-        const [worksheet] = jspreadsheet(root, { worksheets: [{ data: [['a', 'b']], minSpareRows: 1, minSpareCols: 1 }] });
-        worksheet.undo();
-        worksheet.redo();
-        expect(worksheet.getData()).to.eql([
+    it('takes back the value and the spare cells with one undo, and keeps the spare cells of the data', () => {
+        const undone: unknown[] = [];
+        const [worksheet] = jspreadsheet(root, {
+            worksheets: [{ data: [['a', 'b']], minSpareRows: 1, minSpareCols: 1 }],
+            onundo: (instance, record) => void undone.push((record as { action?: string } | undefined)?.action),
+        });
+        const start = [
             ['a', 'b', ''],
             ['', '', ''],
-        ]);
+        ];
+        expect(worksheet.history.canUndo()).to.equal(false);
+        worksheet.undo();
+        worksheet.redo();
+        expect(worksheet.getData()).to.eql(start);
         worksheet.setValue('C2', 'x');
         const filled = [
             ['a', 'b', '', ''],
@@ -872,31 +878,65 @@ describe('The undo of a worksheet with spare rows and columns', () => {
         ];
         expect(worksheet.getData()).to.eql(filled);
         worksheet.undo();
-        expect(worksheet.getValue('C2')).to.equal('');
-        worksheet.redo();
+        expect(worksheet.getData()).to.eql(start);
+        expect(worksheet.history.canUndo()).to.equal(false);
         worksheet.redo();
         expect(worksheet.getData()).to.eql(filled);
-        worksheet.setValue('A3', 'y');
-        worksheet.undo();
-        worksheet.undo();
-        expect(worksheet.getValue('A3')).to.equal('');
-        expect(worksheet.getValue('C2')).to.equal('');
+        expect(worksheet.history.canRedo()).to.equal(false);
+        expect(undone).to.eql([undefined, 'setValue']);
     });
 
-    it('gives the value of an inserted row back', () => {
-        const [worksheet] = jspreadsheet(root, { worksheets: [{ data: [['a']], minSpareRows: 1 }] });
-        worksheet.setValue('A2', 'b');
-        worksheet.insertRow(['new'], 0, true);
-        worksheet.deleteRow(1);
-        expect(worksheet.getColumnData(0)).to.eql(['new', 'b', '']);
-        worksheet.undo();
-        worksheet.undo();
-        worksheet.undo();
-        expect(worksheet.getColumnData(0)).to.eql(['a', '', '']);
-        worksheet.redo();
-        worksheet.redo();
-        worksheet.redo();
-        expect(worksheet.getColumnData(0)).to.eql(['new', 'b', '']);
+    it('gives the exact table of each step back with an undo and a redo', () => {
+        const [worksheet] = jspreadsheet(root, {
+            worksheets: [
+                {
+                    data: [
+                        ['b', '2'],
+                        ['a', '1'],
+                    ],
+                    minSpareRows: 1,
+                    minSpareCols: 1,
+                },
+            ],
+        });
+        const getState = () => {
+            for (const [y, row] of worksheet.records.entries()) {
+                expect(row.length).to.equal(worksheet.headers.length);
+                expect(row.map(({ element }) => element.textContent)).to.eql(worksheet.getRowData(y));
+            }
+            return worksheet.getData();
+        };
+        const states = [getState()];
+        for (const step of [
+            () => worksheet.paste(1, 2, '1\t2\t3\n4\t5\t6'),
+            () => worksheet.setValue('C5', 'z'),
+            () => worksheet.insertColumn(),
+            () => worksheet.setValue(['A5', 'F6'], 'y'),
+            () => worksheet.deleteColumn(0),
+            () => worksheet.setValue('A7', 'x'),
+            () => worksheet.orderBy(0, 1),
+            () => worksheet.setValue('B8', 'w'),
+            () => worksheet.deleteRow(0, 2),
+            () => worksheet.insertRow(2, 0, true),
+            () => worksheet.moveRow(0, 6),
+        ]) {
+            step();
+            states.push(getState());
+        }
+        // A paste can have a step for the columns that it adds
+        const undone = [getState()];
+        while (worksheet.history.canUndo()) {
+            worksheet.undo();
+            undone.unshift(getState());
+        }
+        expect(undone[0]).to.eql(states[0]);
+        expect(undone).to.deep.include.members(states);
+        const redone = [getState()];
+        while (worksheet.history.canRedo()) {
+            worksheet.redo();
+            redone.push(getState());
+        }
+        expect(redone).to.eql(undone);
     });
 });
 
@@ -923,5 +963,30 @@ describe('Ctrl+Z and Ctrl+Y', () => {
             ['a', 'x', ''],
             ['', '', ''],
         ]);
+    });
+
+    it('select a cell that shows after an undo that removes the selected row', async () => {
+        const [worksheet] = jspreadsheet(root, {
+            worksheets: [
+                {
+                    data: [
+                        ['a', 'b'],
+                        ['c', 'd'],
+                        ['e', 'f'],
+                    ],
+                },
+            ],
+        });
+        await new Promise((resolve) => setTimeout(resolve));
+        worksheet.hideRow(2);
+        worksheet.hideColumn(1);
+        worksheet.insertColumn();
+        worksheet.insertRow();
+        worksheet.updateSelectionFromCoords(2, 3, 2, 3);
+        const press = () => worksheet.element.dispatchEvent(new window.KeyboardEvent('keydown', { keyCode: 90, which: 90, ctrlKey: true, bubbles: true }));
+        press();
+        expect(worksheet.getSelection()).to.eql([2, 1, 2, 1]);
+        press();
+        expect(worksheet.getSelection()).to.eql([0, 1, 0, 1]);
     });
 });
