@@ -3,7 +3,7 @@ import { getColumnName } from '../utils/helpers.js';
 import { getIdFromColumnName, injectArray, toNumber } from '../utils/internalHelpers.js';
 import { setHeaderRole } from './Accessibility.js';
 import type jspreadsheet from '../jspreadsheet';
-import type { ColumnFilter, Worksheet, WorksheetHistoryRecord } from '../types/internal';
+import type { ColumnFilter, NestedColumn, Worksheet, WorksheetHistoryRecord } from '../types/internal';
 import type { DropdownElement } from '../utils/dropdown.js';
 import { clippedWidth, isRendered, markClippedLines } from '../utils/position.js';
 import { toGrid, toScreen } from '../utils/zoom.js';
@@ -26,6 +26,14 @@ function hasCrossing(ranges: Worksheet['options']['mergeCells'], freezeColumns: 
 function given<T>(width: T | undefined | null | ''): width is T {
     return width !== undefined && width !== null && width !== '' && !Number.isNaN(width);
 }
+
+/** The number of columns that the colspan of a nested header counts. */
+function countShown(columns: jspreadsheet.Column[]) {
+    return columns.filter(({ type }) => type !== 'hidden').length;
+}
+
+/** A nested header in the table: its row, its first column and the column after its last column. */
+type NestedPlace = Omit<NestedColumn, 'later'> & { first: number; end: number };
 
 /**
  * The columns of a worksheet: it counts them, creates their headers, inserts, moves, deletes, hides and shows them, gets
@@ -367,25 +375,105 @@ export class Columns {
     }
 
     /**
-     * Widen the last nested header of each row over the new columns.
+     * Take columns from their nested headers, before the worksheet removes the columns. A nested header without columns goes.
+     * @param index - The first column.
+     * @param count - The number of columns.
+     * @param filled - For the undo of an insert, the number of columns in each row that widened no nested header.
+     * @returns The nested headers of the columns, for addNested.
      */
-    private widenNestedHeaders(columnIndex: number, numOfColumns: number) {
-        const worksheet = this.worksheet;
-
-        if (worksheet.options.nestedHeaders && worksheet.options.nestedHeaders.length > 0 && worksheet.options.nestedHeaders[0]?.[0]) {
-            for (let j = 0; j < worksheet.options.nestedHeaders.length; j++) {
-                const colspan = parseInt(worksheet.options.nestedHeaders[j][worksheet.options.nestedHeaders[j].length - 1].colspan) + numOfColumns;
-                worksheet.options.nestedHeaders[j][worksheet.options.nestedHeaders[j].length - 1].colspan = colspan;
-                worksheet.thead.children[j].children[worksheet.thead.children[j].children.length - 1].setAttribute('colspan', colspan);
-                const o: (string | number)[] = worksheet.thead.children[j].children[worksheet.thead.children[j].children.length - 1]
-                    .getAttribute('data-column')!
-                    .split(',');
-                for (let col = columnIndex; col < numOfColumns + columnIndex; col++) {
-                    o.push(col);
+    removeNested(index: number, count: number, filled: number[] = []): NestedColumn[] {
+        const { options } = this.worksheet;
+        const removed: NestedColumn[] = [];
+        const keep = [...filled];
+        const all = [...this.nestedHeaders()];
+        for (const [i, { row, header, cell, first, end }] of all.entries()) {
+            let own = 0;
+            for (let x = Math.max(first, index); x < Math.min(end, index + count); x++) {
+                // The colspan does not count the columns with the type hidden
+                if (options.columns[x]?.type === 'hidden') {
+                    continue;
                 }
-                worksheet.thead.children[j].children[worksheet.thead.children[j].children.length - 1].setAttribute('data-column', o.join(','));
+                if (keep[row]) {
+                    keep[row]--;
+                } else {
+                    own++;
+                }
+            }
+            if (!own) {
+                continue;
+            }
+            const later = all.slice(i + 1).flatMap((other) => (other.row === row ? [other.cell] : []));
+            removed.push(...new Array<NestedColumn>(own).fill({ row, header, cell, later }));
+            header.colspan = (Number(header.colspan) || 1) - own;
+            if (!header.colspan) {
+                const headers = options.nestedHeaders![row];
+                headers.splice(headers.indexOf(header), 1);
+                cell.remove();
             }
         }
+        return removed;
+    }
+
+    /**
+     * Give columns to their nested headers, before the worksheet adds the columns.
+     * @param added - The nested headers of the columns. Those that the worksheet does not have any more come back.
+     */
+    addNested(added: NestedColumn[]) {
+        for (const { row, header, cell, later } of added) {
+            const headers = this.worksheet.options.nestedHeaders?.[row];
+            const tr = this.worksheet.thead.children[row];
+            if (!headers || !tr) {
+                continue;
+            }
+            // By the cells, because the application can have replaced the options
+            const cells = Array.from(tr.children).slice(1);
+            const own = headers[cells.indexOf(cell)];
+            if (own) {
+                own.colspan = (Number(own.colspan) || 1) + 1;
+            } else if (!cells.includes(cell)) {
+                const next = later.find((other) => cells.includes(other)) ?? null;
+                header.colspan = 1;
+                headers.splice(next ? cells.indexOf(next) : cells.length, 0, header);
+                tr.insertBefore(cell, next);
+            }
+        }
+    }
+
+    /**
+     * Give new columns to nested headers, before the worksheet adds them: to those of the column next to which they go.
+     * New columns at the end first fill the places that the nested headers have after the last column.
+     * @param next - The column next to which the columns go.
+     * @param index - The place of the first new column.
+     * @param properties - The options of the new columns.
+     * @returns For each row, the number of new columns that fill such a place.
+     */
+    private insertNested(next: number, index: number, properties: jspreadsheet.Column[]) {
+        const { headers, options } = this.worksheet;
+        const count = countShown(properties);
+        const rows: NestedPlace[][] = [];
+        for (const place of this.nestedHeaders()) {
+            (rows[place.row] ??= []).push(place);
+        }
+        const filled: number[] = [];
+        for (const [row, places = []] of rows.entries()) {
+            let free = 0;
+            if (index === headers.length) {
+                for (const { header, first, end } of places) {
+                    free += (Number(header.colspan) || 1) - countShown(options.columns.slice(first, end));
+                }
+            }
+            // Hidden columns after the last nested header have none
+            let x = next;
+            while (x > 0 && options.columns[x]?.type === 'hidden' && !places.some(({ end }) => x < end)) {
+                x--;
+            }
+            const owner = free > 0 ? places.at(-1) : places.find(({ first, end }) => x >= first && x < end);
+            filled[row] = Math.min(free, count);
+            if (owner) {
+                owner.header.colspan = (Number(owner.header.colspan) || 1) + count - filled[row];
+            }
+        }
+        return filled;
     }
 
     /**
@@ -469,6 +557,8 @@ export class Columns {
                 }
             }
 
+            properties = properties.slice(0, numOfColumns);
+
             const columns = this.getInserted(mixed, columnNumber, numOfColumns, insertBefore, properties);
 
             // Onbeforeinsertcolumn
@@ -489,6 +579,7 @@ export class Columns {
 
             // Insert before
             const columnIndex = !insertBefore ? columnNumber + 1 : columnNumber;
+            const filled = this.insertNested(columnNumber, columnIndex, properties);
             worksheet.options.columns = injectArray(worksheet.options.columns, columnIndex, properties);
 
             // Open space in the containers
@@ -517,8 +608,7 @@ export class Columns {
                 }
             }
 
-            // Adjust nested headers
-            this.widenNestedHeaders(columnIndex, numOfColumns);
+            this.updateNestedSpans();
 
             // Keep history
             worksheet.history.add({
@@ -532,6 +622,7 @@ export class Columns {
                 records: historyRecords,
                 footers: historyFooters,
                 data: historyData,
+                ...(filled.some(Boolean) && { filled }),
                 ...(merges && { merges }),
                 ...(spare && { spare }),
             });
@@ -644,6 +735,9 @@ export class Columns {
         // The selection and the editor stay on their cells
         worksheet.editor.move(0, Number(o), Number(d));
         worksheet.selection.move(0, Number(o), Number(d));
+
+        // A column with the type hidden can move to another nested header
+        this.updateNestedSpans();
 
         // Update table references
         worksheet.formulas.updateTableReferences({ column: Math.min(Number(o), Number(d)) });
@@ -761,6 +855,8 @@ export class Columns {
                     // An editor in a deleted column closes without a save
                     worksheet.editor.closeIn(0, columnNumber, columnNumber + numOfColumns - 1);
 
+                    const nested = this.removeNested(columnNumber, numOfColumns);
+
                     // Delete the column properties
                     const columns = worksheet.options.columns ? worksheet.options.columns.splice(columnNumber, numOfColumns) : undefined;
 
@@ -805,14 +901,7 @@ export class Columns {
                         }
                     }
 
-                    // Adjust nested headers
-                    if (worksheet.options.nestedHeaders && worksheet.options.nestedHeaders.length > 0 && worksheet.options.nestedHeaders[0]?.[0]) {
-                        for (let j = 0; j < worksheet.options.nestedHeaders.length; j++) {
-                            const colspan = parseInt(worksheet.options.nestedHeaders[j][worksheet.options.nestedHeaders[j].length - 1].colspan) - numOfColumns;
-                            worksheet.options.nestedHeaders[j][worksheet.options.nestedHeaders[j].length - 1].colspan = colspan;
-                            worksheet.thead.children[j].children[worksheet.thead.children[j].children.length - 1].setAttribute('colspan', colspan);
-                        }
-                    }
+                    this.updateNestedSpans();
 
                     // Keeping history of changes
                     const historyRecord: WorksheetHistoryRecord = {
@@ -826,6 +915,7 @@ export class Columns {
                         records: historyRecords,
                         footers: historyFooters,
                         data: historyData,
+                        nested,
                         ...(merges && { merges }),
                     };
                     worksheet.history.add(historyRecord);
@@ -1435,7 +1525,7 @@ export class Columns {
      * The cells of the nested headers, each with its first column and the column after its last column. The colspan of a
      * nested header in the options does not count the columns with the type hidden.
      */
-    private *nestedHeaders() {
+    private *nestedHeaders(): Generator<NestedPlace> {
         const worksheet = this.worksheet;
         for (const [j, headers] of (worksheet.options.nestedHeaders ?? []).entries()) {
             const row = worksheet.thead.children[j];
@@ -1450,18 +1540,29 @@ export class Columns {
                         count--;
                     }
                 }
-                yield { cell: row.children[k + 1] as HTMLElement, first, end };
+                // The application can have replaced the options, and then a header can have no cell
+                const cell = row.children[k + 1] as HTMLElement | undefined;
+                if (cell) {
+                    yield { row: j, header, cell, first, end };
+                }
             }
         }
     }
 
-    /** Give each nested header a colspan of its columns that are not hidden. A nested header without such a column hides. */
-    private updateNestedSpans() {
+    /**
+     * Give each nested header its columns, and a colspan of those that are not hidden. A nested header without such a column
+     * hides.
+     */
+    updateNestedSpans() {
         const headers = this.worksheet.headers;
         for (const { cell, first, end } of this.nestedHeaders()) {
             const count = headers.slice(first, end).filter((header) => header.style.display !== 'none').length;
             cell.style.display = count ? '' : 'none';
             cell.setAttribute('colspan', count || 1);
+            const columns = Array.from({ length: end - first }, (_, i) => first + i).join(',');
+            if (columns && cell.getAttribute('data-column') !== columns) {
+                cell.setAttribute('data-column', columns);
+            }
         }
     }
 

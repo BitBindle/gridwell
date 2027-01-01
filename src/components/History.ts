@@ -717,6 +717,7 @@ export class History {
             // The record keeps the elements as they are now, because shiftRows can have changed them. Its data is as for rows.
             const deletes = historyRecord.action === 'deleteColumn';
             const data: typeof historyRecord.data = [];
+            historyRecord.nested = worksheet.columns.removeNested(columnIndex, numOfColumns, historyRecord.filled);
             historyRecord.columns = worksheet.options.columns.splice(columnIndex, numOfColumns);
             for (let i = columnIndex; i < numOfColumns + columnIndex; i++) {
                 worksheet.headers[i].parentNode!.removeChild(worksheet.headers[i]);
@@ -744,6 +745,7 @@ export class History {
             }
         } else {
             // Insert data
+            worksheet.columns.addNested(historyRecord.nested ?? []);
             // The worksheet always has column options, so deleteColumn stored them
             worksheet.options.columns = injectArray(worksheet.options.columns, columnIndex, historyRecord.columns!);
             worksheet.headers = injectArray(worksheet.headers, columnIndex, historyRecord.headers);
@@ -786,20 +788,7 @@ export class History {
             }
         }
 
-        // Adjust nested headers
-        if (worksheet.options.nestedHeaders && worksheet.options.nestedHeaders.length > 0 && worksheet.options.nestedHeaders[0]?.[0]) {
-            for (let j = 0; j < worksheet.options.nestedHeaders.length; j++) {
-                let colspan;
-
-                if (type === 1) {
-                    colspan = parseInt(worksheet.options.nestedHeaders[j][worksheet.options.nestedHeaders[j].length - 1].colspan) - historyRecord.numOfColumns;
-                } else {
-                    colspan = parseInt(worksheet.options.nestedHeaders[j][worksheet.options.nestedHeaders[j].length - 1].colspan) + historyRecord.numOfColumns;
-                }
-                worksheet.options.nestedHeaders[j][worksheet.options.nestedHeaders[j].length - 1].colspan = colspan;
-                worksheet.thead.children[j].children[worksheet.thead.children[j].children.length - 1].setAttribute('colspan', colspan);
-            }
-        }
+        worksheet.columns.updateNestedSpans();
 
         const numOfColumns = historyRecord.numOfColumns;
         const restored = type === 0 ? historyRecord.filters : undefined;

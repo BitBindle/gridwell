@@ -766,20 +766,193 @@ describe('Calendar columns', () => {
     });
 });
 
-describe('Insert a column with nested headers', () => {
-    it('widens the last nested header', () => {
-        const worksheet = jspreadsheet(root, {
-            worksheets: [{ minDimensions: [3, 2], nestedHeaders: [[{ title: 'All', colspan: 3 }]] }],
-        })[0];
+describe('Nested headers when columns change (issue #357)', () => {
+    /** The title, the columns and the colspan of each nested header, from the options and from the table. */
+    function nested(worksheet: Worksheet, row = 0) {
+        const options = worksheet.options.nestedHeaders![row].map(({ title, colspan }) => `${title}${colspan}`);
+        const cells = Array.from(worksheet.thead.children[row].children).slice(1) as HTMLTableCellElement[];
+        expect(cells.map((cell) => cell.textContent)).to.eql(worksheet.options.nestedHeaders![row].map(({ title }) => title));
+        expect(cells.map((cell) => cell.getAttribute('aria-colindex'))).to.eql(
+            cells.map((cell) => `${Number(cell.getAttribute('data-column')!.split(',')[0]) + 2}`)
+        );
+        return [options.join(), cells.map((cell) => `${cell.getAttribute('data-column')}:${cell.colSpan}`).join(' ')];
+    }
 
-        worksheet.insertColumn(2);
+    function create(nestedHeaders: Jspreadsheet.NestedHeaderCell[][], options: Partial<Jspreadsheet.WorksheetOptions> = {}) {
+        return jspreadsheet(root, { confirm: () => true, worksheets: [{ data: [['a', 'b', 'c', 'd']], nestedHeaders, ...options }] })[0];
+    }
 
-        expect(worksheet.options.nestedHeaders![0][0].colspan).to.equal(5);
-        const header = worksheet.thead.children[0].lastElementChild!;
-        expect(header.getAttribute('colspan')).to.equal('5');
-        expect(header.getAttribute('data-column')).to.equal('0,1,2,3,4');
-        expect(worksheet.headers.map((header) => header.textContent)).to.eql(['A', 'B', 'C', 'D', 'E']);
-        expect(worksheet.cols.map((col) => col.x)).to.eql([0, 1, 2, 3, 4]);
+    const xy = () => [
+        { title: 'X', colspan: 2 },
+        { title: 'Y', colspan: 2 },
+    ];
+
+    /** Check the nested headers before a change, after it, after its undo and after its redo. */
+    function check(worksheet: Worksheet, change: () => void, after: string[], row = 0) {
+        const before = nested(worksheet, row);
+        change();
+        expect(nested(worksheet, row)).to.eql(after);
+        worksheet.undo();
+        expect(nested(worksheet, row)).to.eql(before);
+        worksheet.redo();
+        expect(nested(worksheet, row)).to.eql(after);
+        worksheet.undo();
+        expect(nested(worksheet, row)).to.eql(before);
+    }
+
+    it('widens the nested header of the column next to which the columns go', () => {
+        const worksheet = create([xy()]);
+        check(worksheet, () => worksheet.insertColumn(1, 0, true), ['X3,Y2', '0,1,2:3 3,4:2']);
+        check(worksheet, () => worksheet.insertColumn(2, 1), ['X4,Y2', '0,1,2,3:4 4,5:2']);
+        check(worksheet, () => worksheet.insertColumn(1, 2, true), ['X2,Y3', '0,1:2 2,3,4:3']);
+        check(worksheet, () => worksheet.insertColumn(2), ['X2,Y4', '0,1:2 2,3,4,5:4']);
+    });
+
+    it('narrows the nested headers of the deleted columns, and removes one without columns', () => {
+        const worksheet = create([xy(), [{ title: 'All', colspan: 4 }]]);
+        check(worksheet, () => worksheet.deleteColumn(0), ['X1,Y2', '0:1 1,2:2']);
+        check(worksheet, () => worksheet.deleteColumn(1, 2), ['X1,Y1', '0:1 1:1']);
+        check(worksheet, () => worksheet.deleteColumn(0, 3), ['Y1', '0:1']);
+        check(worksheet, () => worksheet.deleteColumn(1, 3), ['X1', '0:1']);
+        check(worksheet, () => worksheet.deleteColumn(0, 3), ['All1', '0:1'], 1);
+    });
+
+    it('gives a removed nested header its place again', () => {
+        const worksheet = create([[{ title: 'X' }, { title: 'Y' }, { title: 'Z', colspan: 2 }]]);
+        check(worksheet, () => worksheet.deleteColumn(1), ['X1,Z2', '0:1 1,2:2']);
+        check(worksheet, () => worksheet.deleteColumn(0, 3), ['Z1', '0:1']);
+        worksheet.deleteColumn(1);
+        worksheet.deleteColumn(0);
+        worksheet.undo();
+        worksheet.undo();
+        expect(nested(worksheet)).to.eql(['X1,Y1,Z2', '0:1 1:1 2,3:2']);
+    });
+
+    it('keeps the order of the nested headers when shiftColumns inserts a column before the undo', () => {
+        const worksheet = create([[{ title: 'X' }, { title: 'Y', colspan: 3 }]]);
+        worksheet.deleteColumn(0);
+        worksheet.shiftColumns(0, 1, true);
+        expect(nested(worksheet)).to.eql(['Y4', '0,1,2,3:4']);
+        worksheet.undo();
+        expect(nested(worksheet)).to.eql(['X1,Y4', '0:1 1,2,3,4:4']);
+    });
+
+    it('does not count columns with the type hidden', () => {
+        const columns = (): Jspreadsheet.Column[] => [{}, { type: 'hidden' }, {}, {}];
+        const worksheet = create([[{ title: 'X' }, { title: 'Y', colspan: 2 }]], { columns: columns() });
+        check(worksheet, () => worksheet.deleteColumn(1), ['X1,Y2', '0:1 1,2:2']);
+        check(worksheet, () => worksheet.deleteColumn(1, 2), ['X1,Y1', '0:1 1:1']);
+        check(worksheet, () => worksheet.insertColumn(1, 2, false, [{ type: 'hidden' }]), ['X1,Y2', '0:1 1,2,3,4:2']);
+        check(worksheet, () => worksheet.deleteColumn(0), ['Y2', '0,1,2:2']);
+    });
+
+    it('widens no nested header for a column that has none', () => {
+        const worksheet = create([[{ title: 'X', colspan: 2 }]]);
+        check(worksheet, () => worksheet.insertColumn(1), ['X2', '0,1:2']);
+        check(worksheet, () => worksheet.deleteColumn(2, 2), ['X2', '0,1:2']);
+        check(worksheet, () => worksheet.deleteColumn(0, 2), ['', '']);
+    });
+
+    it('shows the second row when the first one has no nested headers, as after a delete', () => {
+        const worksheet = create([[], xy()]);
+        expect(nested(worksheet, 0)).to.eql(['', '']);
+        expect(nested(worksheet, 1)).to.eql(['X2,Y2', '0,1:2 2,3:2']);
+    });
+
+    it('undoes a delete after the application replaced the nested headers of the options', () => {
+        const worksheet = create([xy()]);
+        worksheet.deleteColumn(0);
+        worksheet.setConfig({
+            nestedHeaders: [
+                [
+                    { title: 'X', colspan: 1 },
+                    { title: 'Y', colspan: 2 },
+                ],
+            ],
+        });
+        worksheet.undo();
+        expect(nested(worksheet)).to.eql(['X2,Y2', '0,1:2 2,3:2']);
+        worksheet.setConfig({ nestedHeaders: [[...xy(), { title: 'Z' }]] });
+        worksheet.deleteColumn(0);
+        expect(worksheet.headers).to.have.length(3);
+    });
+
+    it('names the first column of a nested header after a move of a hidden column', () => {
+        const worksheet = create([xy()], { data: [['a', 'b', 'c', 'd', 'e']], columns: [{}, {}, { type: 'hidden' }, {}, {}] });
+        check(worksheet, () => worksheet.moveColumn(0, 3), ['X2,Y2', '0,1,2:2 3,4:2']);
+    });
+
+    it('ignores the options of more columns than it inserts', () => {
+        const worksheet = create([xy()]);
+        check(worksheet, () => worksheet.insertColumn(1, 0, false, [{}, {}, {}]), ['X3,Y2', '0,1,2:3 3,4:2']);
+        expect(worksheet.options.columns).to.have.length(4);
+    });
+
+    describe('with nested headers over more columns than the table has', () => {
+        const narrow = (options: Partial<Jspreadsheet.WorksheetOptions> = {}) => create([xy()], { data: [['a', 'b']], ...options });
+
+        it('fills them with the columns of new data', () => {
+            const worksheet = narrow({ data: [['']] });
+            worksheet.setData([['a', 'b', 'c', 'd']]);
+            expect(nested(worksheet)).to.eql(['X2,Y2', '0,1:2 2,3:2']);
+            worksheet.setData([['a', 'b', 'c', 'd', 'e']]);
+            expect(nested(worksheet)).to.eql(['X2,Y3', '0,1:2 2,3,4:3']);
+        });
+
+        it('fills them with more columns than they have', () => {
+            const worksheet = narrow();
+            worksheet.setData([['a', 'b', 'c', 'd', 'e']]);
+            expect(nested(worksheet)).to.eql(['X2,Y3', '0,1:2 2,3,4:3']);
+        });
+
+        it('fills them with spare columns and with pasted columns', () => {
+            expect(nested(narrow({ minSpareCols: 2 }))).to.eql(['X2,Y2', '0,1:2 2,3:2']);
+            const worksheet = narrow();
+            worksheet.paste(1, 0, '1\t2\t3');
+            expect(nested(worksheet)).to.eql(['X2,Y2', '0,1:2 2,3:2']);
+        });
+
+        it('undoes and redoes only the widening', () => {
+            const worksheet = narrow();
+            const spans = () => worksheet.options.nestedHeaders![0].map(({ colspan }) => colspan);
+            worksheet.insertColumn(1);
+            worksheet.insertColumn(3);
+            expect(nested(worksheet)).to.eql(['X2,Y4', '0,1:2 2,3,4,5:4']);
+            worksheet.undo();
+            expect(spans()).to.eql([2, 2]);
+            worksheet.undo();
+            expect(spans()).to.eql([2, 2]);
+            expect((worksheet.thead.children[0].lastElementChild as HTMLElement).style.display).to.equal('none');
+            worksheet.redo();
+            worksheet.redo();
+            expect(nested(worksheet)).to.eql(['X2,Y4', '0,1:2 2,3,4,5:4']);
+        });
+
+        it('widens the nested header of a column in the table', () => {
+            const worksheet = narrow();
+            worksheet.insertColumn(1, 0);
+            expect(worksheet.options.nestedHeaders![0].map(({ colspan }) => colspan)).to.eql([3, 2]);
+        });
+    });
+
+    it('keeps the nested headers of the application and of other worksheets', () => {
+        const blank = { title: '', colspan: 1 };
+        const row = [blank, { title: 'X', colspan: 2 }, blank];
+        const first = create([row, row]);
+        const second = create([row]);
+        check(first, () => first.deleteColumn(3), ['1,X2', '0:1 1,2:2']);
+        check(first, () => first.deleteColumn(0), ['X2,1', '0,1:2 2:1'], 1);
+        first.deleteColumn(3);
+        expect(nested(second)).to.eql(['1,X2,1', '0:1 1,2:2 3:1']);
+        expect(row).to.eql([blank, { title: 'X', colspan: 2 }, blank]);
+        expect(blank).to.eql({ title: '', colspan: 1 });
+    });
+
+    it('keeps the span of a nested header with a hidden column', () => {
+        const worksheet = create([xy()]);
+        worksheet.hideColumn(3);
+        check(worksheet, () => worksheet.deleteColumn(0), ['X1,Y2', '0:1 1,2:1']);
+        check(worksheet, () => worksheet.insertColumn(1, 2), ['X2,Y3', '0,1:2 2,3,4:2']);
     });
 });
 

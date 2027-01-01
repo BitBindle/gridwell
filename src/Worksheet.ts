@@ -844,7 +844,10 @@ export class Worksheet {
         this.colgroupContainer.appendChild(tempCol);
 
         // Nested
-        if (this.options.nestedHeaders && this.options.nestedHeaders.length > 0 && this.options.nestedHeaders[0]?.[0]) {
+        // A delete of columns can leave a row without headers
+        if (this.options.nestedHeaders?.some((row) => row?.[0])) {
+            // The changes of the columns change the nested headers, and the application can use the same ones more than once
+            this.options.nestedHeaders = this.options.nestedHeaders.map((row) => (row ?? []).map((header) => ({ ...header })));
             for (const nestedHeader of this.options.nestedHeaders) {
                 this.thead.appendChild(this.columns.createNestedHeader(nestedHeader));
             }
