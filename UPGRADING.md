@@ -1372,10 +1372,6 @@ The paste knows the covered cells of a copy from a worksheet of the same page, a
 many rows and columns. Of another text, for example of an `onbeforepaste` handler, only the empty values have no effect on a
 covered cell.
 
-call has no effect. With other arguments each time, it stops after a few times.
-
-- When such a handler throws an error, the rows that are not in the table have no values. The next window creates them.
-
 ## A radio column has one checked radio
 
 The data could have more than one `true` in a radio column, for example in the first data or after `setData`. The browser checked
@@ -1383,6 +1379,7 @@ only the last one. Now the data has one `true` too, for the radio that is checke
 
 - Of the first data, of `setData` and of a new column, the last `true` stays, and the others get `false`.
 - `insertRow` with a `true` unchecks the other radio of the column, without an `onchange`. The undo checks it again.
+- The `render` function of the column also runs for a radio that another one unchecks.
 - A cell that a merged range covers stays checked only when no other cell of the column is.
 - In the row source mode, this applies to the rows of the window. The application keeps the values of the other rows.
 
@@ -1391,16 +1388,16 @@ with the text `"true"` calculates with the boolean.
 
 ## The checkboxes and radios in cells have a name
 
-The input of a checkbox or radio cell has the name of its cell as its `aria-label`, for example `A1`. The name follows the cell. A
-name that the `render` function of the column or an `oncreatecell` handler gives the input stays: an `aria-label`, an
-`aria-labelledby`, a `title`, or a `<label>` in the cell that names it with a text or an image. The HTML that `getLabel` and the processed values of `getData` give, and
-that a search reads, has no `aria-label` of the grid. A `<label for>` outside the cell does not name the input now, and neither
-does a `title` that the input gets later. Then give the input an `aria-label` or an `aria-labelledby`.
+The input of a checkbox or radio cell has the name of its cell as its `aria-label`, for example `A1`. The name follows the cell.
+A name that the `render` function of the column or an `oncreatecell` handler gives the input stays: an `aria-label`, an
+`aria-labelledby`, a `title`, or a `<label>` in the cell that names it with a text, an image or an attribute. The HTML that
+`getLabel` and the processed values of `getData` give, and that a search reads, has no `aria-label` of the grid. These names do not
+count now: a `<label for>` outside the cell, a `title` that the input gets later, and a label whose text comes only from CSS
+(`content`) or that only a CSS class hides. Then give the input an `aria-label` or an `aria-labelledby`.
 
 A cell can show the input in another element, such as a `<label>`. A change of the value, an undo and `openEditor` now change this
 input too. A cell that shows a text in place of the input can change its value. Before, this threw an error.
 
 In the row source mode, a merged range whose first cell is outside the window shows the checkbox or the radio with its state. It
 is disabled, and the space key does nothing, because the cell to change is outside the window. F2, a double click and Delete
-scroll to this cell and change it, as before. Before, it was always unchecked, and a click changed only the
-picture.
+scroll to this cell and change it, as before. Before, it was always unchecked, and a click changed only the picture.

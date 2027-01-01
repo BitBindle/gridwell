@@ -407,6 +407,52 @@ describe('Checkbox and radio cells', () => {
         expect(checked(worksheet)).to.eql([true, true]);
     });
 
+    it('keeps the text of the cell next to a radio off the radio that another one unchecks', () => {
+        const [worksheet] = jspreadsheet(root, {
+            worksheets: [
+                {
+                    data: [
+                        ['a', true],
+                        ['b', false],
+                    ],
+                    columns: [{}, { type: 'radio' }],
+                    textOverflow: true,
+                },
+            ],
+        });
+        const overflow = () => ['A1', 'A2'].map((name) => worksheet.getCell(name)!.style.overflow);
+        expect(overflow()).to.eql(['hidden', 'hidden']);
+        worksheet.setValue('B2', true);
+        expect(overflow()).to.eql(['hidden', 'hidden']);
+        worksheet.undo();
+        expect(overflow()).to.eql(['hidden', 'hidden']);
+    });
+
+    it('checks a radio when the render function of the one that it unchecks throws an error', () => {
+        let fails = false;
+        const [worksheet] = jspreadsheet(root, {
+            worksheets: [
+                {
+                    data: [[false], [true], [false]],
+                    columns: [
+                        {
+                            type: 'radio',
+                            render: (cell, value, x, y) => {
+                                if (fails && Number(y) === 1) {
+                                    throw new Error('render');
+                                }
+                            },
+                        },
+                    ],
+                },
+            ],
+        });
+        fails = true;
+        expect(() => worksheet.setValue('A1', true)).to.throw('render');
+        expect(worksheet.getData()).to.eql([[true], [false], [false]]);
+        expect([...worksheet.tbody.querySelectorAll('input')].map((input) => input.checked)).to.eql([true, false, false]);
+    });
+
     it('unchecks a radio on another page', () => {
         const worksheet = load('radio', { pagination: 2 });
         worksheet.setValue('A3', true);
@@ -791,7 +837,11 @@ describe('The accessible names of checkboxes and radios (issue #333)', () => {
             ['<i></i><label>Other</label>', 'A1'],
             ['<i></i><label>Note <input type="text"></label>', 'A1'],
             ['<label><i></i><img alt=""></label>', 'A1'],
+            ['<label><i></i><span aria-hidden="true">check_box</span><b style="display: none">x</b><style>b {}</style></label>', 'A1'],
             ['<label><i></i><img alt="Paid"></label>', null],
+            ['<label title="Paid"><i></i></label>', null],
+            ['<label><i></i><b aria-labelledby="paid"></b></label>', null],
+            ['<label><i></i><input type="text" value="Paid"></label>', null],
         ] as const) {
             const [worksheet] = jspreadsheet(root, {
                 worksheets: [{ data: [[true]], columns: [{ type: 'checkbox' }] }],
@@ -803,6 +853,50 @@ describe('The accessible names of checkboxes and radios (issue #333)', () => {
             });
             expect(worksheet.getCell('A1')!.querySelector('input')!.getAttribute('aria-label')).to.equal(expected);
             root.innerHTML = '';
+        }
+    });
+
+    it('give way to a label while the cell is not in the document, as in a browser', () => {
+        // jsdom has the labels of an input in any tree
+        const labels = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'labels')!;
+        const control = Object.getOwnPropertyDescriptor(window.HTMLLabelElement.prototype, 'control')!;
+        Object.defineProperty(window.HTMLInputElement.prototype, 'labels', {
+            configurable: true,
+            get(this: HTMLInputElement) {
+                return this.isConnected ? labels.get!.call(this) : [];
+            },
+        });
+        Object.defineProperty(window.HTMLLabelElement.prototype, 'control', {
+            configurable: true,
+            get(this: HTMLLabelElement) {
+                return this.isConnected || !this.htmlFor ? control.get!.call(this) : null;
+            },
+        });
+        try {
+            for (const [html, expected] of [
+                ['<label><i></i> Paid</label>', null],
+                ['<i id="paid"></i><label for="paid">Paid</label>', null],
+                ['<i id="paid"></i><label for="other">Other</label>', 'A1'],
+            ] as const) {
+                const [worksheet] = jspreadsheet(root, {
+                    worksheets: [{ data: [[true]], columns: [{ type: 'checkbox' }] }],
+                    oncreatecell: (instance, td) => {
+                        const input = td.querySelector('input')!;
+                        td.innerHTML = html;
+                        const place = td.querySelector('i')!;
+                        input.id = place.id;
+                        place.replaceWith(input);
+                    },
+                });
+                const input = worksheet.getCell('A1')!.querySelector('input')!;
+                expect(input.getAttribute('aria-label')).to.equal(expected);
+                worksheet.setValue('A1', false);
+                expect(input.getAttribute('aria-label')).to.equal(expected);
+                root.innerHTML = '';
+            }
+        } finally {
+            Object.defineProperty(window.HTMLInputElement.prototype, 'labels', labels);
+            Object.defineProperty(window.HTMLLabelElement.prototype, 'control', control);
         }
     });
 

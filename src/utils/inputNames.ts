@@ -64,15 +64,31 @@ function getCopiedInput(td: HTMLTableCellElement): HTMLInputElement | null {
     return copy;
 }
 
-/** Whether a label names an input: with a text, or with the name of an element in it, such as an image. */
-function hasNamedLabel(input: HTMLInputElement) {
-    return Array.from(input.labels ?? []).some(
-        (label) =>
-            label.textContent.trim() !== '' ||
-            Array.from(label.querySelectorAll('[alt], [aria-label], [title]')).some(
-                (element) => element !== input && ['alt', 'aria-label', 'title'].some((name) => element.getAttribute(name)?.trim())
-            )
+/** Whether an element in a label, or the label, gives the name of an input: with a text that shows, or with an attribute. */
+function givesName(element: Element, input: HTMLInputElement): boolean {
+    if (element === input || element.matches('[aria-hidden="true"], [hidden], style, script, template')) {
+        return false;
+    }
+    const { style, value } = element as HTMLInputElement;
+    if (style?.display === 'none' || style?.visibility === 'hidden') {
+        return false;
+    }
+    return (
+        ['aria-labelledby', 'aria-label', 'alt', 'title', 'placeholder'].some((name) => element.getAttribute(name)?.trim()) ||
+        (element.matches('input:not([type="checkbox"], [type="radio"]), textarea') && value.trim() !== '') ||
+        Array.from(element.childNodes).some((node) =>
+            node instanceof Element ? givesName(node, input) : node.nodeType === Node.TEXT_NODE && node.textContent!.trim() !== ''
+        )
     );
+}
+
+/** Whether a label in the cell names the input. */
+function hasNamedLabel(td: HTMLTableCellElement, input: HTMLInputElement) {
+    return Array.from(td.querySelectorAll('label')).some((label) => {
+        // While the cell is not in the document, browsers give no labels for an input, and no input for the attribute "for"
+        const isLabel = label.htmlFor && !td.isConnected ? label.htmlFor === input.id : label.control === input;
+        return isLabel && givesName(label, input);
+    });
 }
 
 /**
@@ -84,7 +100,7 @@ export function keepOwnName(td: HTMLTableCellElement) {
     if (!input) {
         return;
     }
-    if (input.title || input.hasAttribute('aria-labelledby') || (td.querySelector('label') && hasNamedLabel(input))) {
+    if (input.title || input.hasAttribute('aria-labelledby') || hasNamedLabel(td, input)) {
         if (hasCellName(input)) {
             input.removeAttribute('aria-label');
         }

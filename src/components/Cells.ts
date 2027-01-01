@@ -298,8 +298,17 @@ export class Cells {
             // Native functions
             if (column && (column.type === 'checkbox' || column.type === 'radio')) {
                 const checked = isChecked(value);
+
+                // Update data and cell
+                const input = getShownInput(worksheet.records[y][x].element);
+                // The application can show a text in place of the input
+                if (input) {
+                    input.checked = checked;
+                }
+
                 // A checked radio unchecks the other cells of its column
                 if (column.type === 'radio' && write && checked) {
+                    const others: number[] = [];
                     // The row source mode has values only for the rows of the window
                     forEachRecordRow(worksheet, (row) => {
                         const oldValue = worksheet.options.data[row][c];
@@ -310,19 +319,17 @@ export class Cells {
                         worksheet.options.data[row][c] = false;
                         const cell = worksheet.records[row][c];
                         if (row !== Number(y) && isChecked(oldValue) && cell) {
-                            // Also a cell outside the table, for example on another page, which is not in the group of the radio
-                            this.showValue(c, row);
+                            others.push(row);
                             this.unchecked.push({ cell, change: { x: c, y: row, col: c, row, value: false, oldValue, unchecked: true } });
                         }
                     });
                     worksheet.rowSource?.texts.uncheck(c);
-                }
-
-                // Update data and cell
-                const input = getShownInput(worksheet.records[y][x].element);
-                // The application can show a text in place of the input
-                if (input) {
-                    input.checked = checked;
+                    // A render function can throw an error, so the data comes first
+                    worksheet.options.data[y][x] = checked;
+                    for (const row of others) {
+                        // Also a cell outside the table, for example on another page, which is not in the group of the radio
+                        this.showValue(c, row);
+                    }
                 }
                 if (write) {
                     worksheet.options.data[y][x] = checked;
@@ -394,7 +401,9 @@ export class Cells {
         // Overflow
         // The column window can leave out the column on the left
         if (x > 0 && worksheet.records[y][x - 1]) {
-            worksheet.records[y][x - 1].element.style.overflow = value ? 'hidden' : '';
+            // A checkbox or a radio shows for each value
+            const isShown = value || column?.type === 'checkbox' || column?.type === 'radio';
+            worksheet.records[y][x - 1].element.style.overflow = isShown ? 'hidden' : '';
         }
 
         if (column && typeof column.render === 'function') {
