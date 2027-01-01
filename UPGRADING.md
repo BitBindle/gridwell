@@ -1391,4 +1391,4 @@ In all other pastes, the items are the same as before.
 `setValue`, `setValueFromCoords`, `setRowData` and `setColumnData` threw an error for a cell, a row or a column that the
 worksheet does not have. Now they change nothing there, and the other cells of a list still get their values. `setRowData(-1, …)`
 no longer writes in the first row, and `setValue` leaves out a text that is not a cell name in upper case, such as `A0`, `12`
-or `A1:B2`. Before, it could change another cell.
+or `A1:B2`. Before, it could change another cell. It also leaves out `A01` and `A$1`, which changed A1 before. Use `A1`.

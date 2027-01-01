@@ -688,8 +688,14 @@ export class Clipboard {
                                 [column, line] = range;
                             }
                         }
-                        pasted.push({ cell: worksheet.records[place[1]]?.[place[0]], x: place[0], y: place[1], value: row[i] });
+                        const item = { cell: worksheet.records[place[1]]?.[place[0]], x: place[0], y: place[1], value: row[i] };
+                        pasted.push(item);
+                        const { loads } = worksheet.data;
                         this.pasteValue(column, line, row[i], style?.[styleIndex], step, changed);
+                        if (worksheet.data.loads !== loads) {
+                            // After setData, the new cell of the same place got the value
+                            item.cell = worksheet.records[place[1]]?.[place[0]];
+                        }
                         if (!worksheet.rowSource && !worksheet.records[rowIndex]) {
                             break;
                         }
@@ -724,10 +730,10 @@ export class Clipboard {
         const { records, rowSource, data } = this.worksheet;
         const items: { x: number; y: number; value: jspreadsheet.CellValue }[] = [];
         for (const { cell, x, y, value } of pasted) {
-            if (rowSource || (data.loads !== loads && records[y]?.[x])) {
-                items.push({ x, y, value });
-            } else if (cell && records[cell.y]?.[cell.x] === cell) {
+            if (!rowSource && cell && records[cell.y]?.[cell.x] === cell) {
                 items.push({ x: cell.x, y: cell.y, value });
+            } else if (rowSource || (data.loads !== loads && records[y]?.[x])) {
+                items.push({ x, y, value });
             }
         }
         return items;

@@ -1329,10 +1329,10 @@ declare namespace jspreadsheet {
         /**
          * Occurs after a paste action is performed in the javascript table.
          * @param instance - Instance of the worksheet where the change occurred.
-         * @param pastedInfo - The cells that the paste wrote, in the order of the text, each with its value of the text. A hidden
-         * cell or a cell that a merged range covers has no item. A read-only cell, and one whose change `onbeforechange`
-         * cancels, has an item, but keeps its own value. The event has the value of the text, also when `onbeforechange`
-         * returned another one.
+         * @param pastedInfo - The cells that the paste wrote, in the order of the text, each with its value of the text. A cell
+         * that the paste skips, for example in a hidden column or under a merged range, has no item. A read-only cell, and one
+         * whose change `onbeforechange` cancels, has an item, but keeps its own value. The event has the value of the text, also
+         * when `onbeforechange` returned another one.
          */
         onpaste?: (
             instance: WorksheetInstance,

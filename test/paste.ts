@@ -928,6 +928,29 @@ describe('onpaste with a handler that changes the worksheet', () => {
         });
     }
 
+    it('follows the cells that move after a handler calls setData', () => {
+        const items: string[] = [];
+        let count = 0;
+        const [worksheet] = jspreadsheet(root, {
+            worksheets: [{ minDimensions: [3, 3] }],
+            onbeforechange: (instance) => {
+                count++;
+                if (count === 1) {
+                    instance.setData([
+                        ['a', 'b', 'c'],
+                        ['d', 'e', 'f'],
+                    ]);
+                } else if (count === 3) {
+                    instance.insertRow(1, 0, true);
+                }
+            },
+            onpaste: (instance, pasted) => void items.push(...pasted.map(({ x, y, value }) => `${jspreadsheet.helpers.getCellNameFromCoords(x, y)} ${value}`)),
+        });
+        worksheet.paste(0, 0, '1\t2\t3');
+        expect(items).to.eql(['A2 1', 'B2 2', 'C2 3']);
+        expect(worksheet.getRowData(1)).to.eql(['1', '2', '3']);
+    });
+
     it('names the first cell of a merged range outside the window of the row source mode', () => {
         const items: string[] = [];
         const [worksheet] = jspreadsheet(root, {
