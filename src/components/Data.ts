@@ -1,6 +1,6 @@
 import { getIdFromColumnName } from '../utils/internalHelpers.js';
 import { getCoordsFromRange } from '../utils/helpers.js';
-import type { Worksheet } from '../types/internal';
+import type { CellRecord, HistoryCellChange, Worksheet } from '../types/internal';
 import { RowSource, checkMerges, forEachRecordRow, optionSpans, reportRefusedMerges } from './RowSource.js';
 import { applyQuietly } from '../utils/quiet.js';
 import type { CellValue, WorksheetInstance } from '../jspreadsheet';
@@ -263,10 +263,6 @@ export class Data {
      * @param force - Also change read-only cells.
      */
     setValue(cell: Parameters<WorksheetInstance['setValue']>[0], value?: CellValue, force?: boolean): void {
-        const worksheet = this.worksheet;
-
-        const records = [];
-
         // The cells to change, with their coordinates as numbers, as for a cell name. A list can also be a NodeList.
         const cells: [number, number, CellValue | undefined][] = [];
         for (const item of typeof cell === 'string' || 'getAttribute' in cell ? [cell] : Object.values(cell)) {
@@ -284,17 +280,25 @@ export class Data {
                 cells.push([item.x, item.y, item.value != null ? item.value : value]);
             }
         }
+        this.change(
+            cells.map(([x, y, cellValue]) => ({ x, y, value: cellValue, force })),
+            force
+        );
+    }
 
-        const changed = [];
+    /**
+     * Change the values of cells in one step of the history.
+     * @param cells - The cells. With force, a read-only cell changes too.
+     * @param force - Whether the undo and the redo of the step change read-only cells too.
+     */
+    change(cells: { x: number; y: number; value: CellValue | undefined; force?: boolean }[], force?: boolean): void {
+        const worksheet = this.worksheet;
+
+        const records: HistoryCellChange[] = [];
+        const changed: CellRecord[] = [];
         try {
-            for (const [x, y, cellValue] of cells) {
-                const cellRecord = worksheet.records[y]?.[x];
-                const record = worksheet.cells.update(x, y, cellValue, force);
-                // A cell that did not change has no record
-                if (record) {
-                    records.push(record);
-                    changed.push(cellRecord);
-                }
+            for (const { x, y, value, force } of cells) {
+                worksheet.cells.change(x, y, value, records, changed, force);
             }
         } finally {
             // Update all formulas in the chain, once after all changes, also when a handler throws
@@ -310,6 +314,7 @@ export class Data {
         worksheet.history.add({
             action: 'setValue',
             records,
+            ...(force && { force }),
             selection: worksheet.selection.range && [...worksheet.selection.range],
         });
 
@@ -337,45 +342,7 @@ export class Data {
      * @param force - Also change a read-only cell.
      */
     setValueFromCoords(x: number, y: number, value: CellValue, force?: boolean): void {
-        const worksheet = this.worksheet;
-
-        const records = [];
-        const cellRecord = worksheet.records[y]?.[x];
-        const record = worksheet.cells.update(x, y, value, force);
-        // A cell that did not change has no record
-        if (record) {
-            records.push(record);
-
-            // Update all formulas in the chain
-            worksheet.formulas.updateChain([cellRecord], records);
-        }
-
-        // Nothing changed, for example in a read-only cell
-        if (!records.length) {
-            return;
-        }
-
-        // Update history
-        worksheet.history.add({
-            action: 'setValue',
-            records,
-            selection: worksheet.selection.range && [...worksheet.selection.range],
-        });
-
-        // Update table with custom configurations if applicable
-        this.updateTable();
-
-        // On after changes
-        const onafterchangesRecords = records.map((record) => {
-            return {
-                x: record.x,
-                y: record.y,
-                value: record.value,
-                oldValue: record.oldValue,
-            };
-        });
-
-        worksheet.dispatch('onafterchanges', worksheet, onafterchangesRecords);
+        this.change([{ x, y, value, force }], force);
     }
 
     /**

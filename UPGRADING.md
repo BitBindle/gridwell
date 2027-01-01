@@ -1200,6 +1200,37 @@ show their new results at once. Before, they showed the old results until anothe
 formulas. So a `setMerge` over cells with values costs as much as a change of these cells. `replaceMerges` calculates the
 formulas once for all its ranges, so it is faster than many calls of `setMerge`.
 
+## A checked radio gives the change of the other cell
+
+When a radio cell gets checked, the cell of its column that was checked before gets the value `false`, as before. This
+change is now also in the history, in `onafterchanges` and in the formulas that name the cell. So an undo checks the old
+cell again. No `onbeforechange` and no `onchange` occur for it. A `setValue` that gives a radio the value `false` no longer
+unchecks the other cells.
+
+The space key on a checkbox or a radio now works as `setValue`: the formulas that name the cell calculate again, and
+`updateTable` runs. With several selected radios, the last one that was not checked gets checked. The text `TRUE` in the first
+data now checks a checkbox or a radio, as `setValue` does.
+
+## An undo changes read-only cells back
+
+The undo and the redo of `setValue` with `force` now also change the read-only cells. Before, these cells kept the forced
+value, and the history had no step for it any more. The undo of a change without `force` still keeps a cell that became
+read-only after the change. In a radio column, the undo can still uncheck such a cell, when it checks another one.
+
+## A copy of empty cells replaces the clipboard
+
+A copy of an empty cell puts a line break on the clipboard, as spreadsheet applications do. Before, the clipboard kept the
+text of the last copy, and the paste gave this text.
+
+- In the text of the clipboard, a line break ends a row. So the text of a copy whose last row is empty has one more line break,
+  and `oncopy` gets this text. A text that `oncopy` returns also needs it.
+- A paste changes the cells of all rows of the text, also of the empty rows at its end, which were left out before. This also
+  applies to a text of another application.
+- A cell that shows only text gives this text to the clipboard and to a download with the shown values, for example `a & b`.
+  Before, it gave HTML: `a &amp; b`. A cell of an html column still gives HTML, and so do all cells with `parseHTML: true`.
+- A paste of an empty text, for example when the clipboard has an image, changes nothing. Before, it threw an error.
+- A copy of two or more rows also pastes its styles when the browser changes the line breaks of the text.
+
 ## setData removes the filters and the search
 
 `setData` shows all the new rows, as before. It now also removes the texts of the filters, the values in `view.filters` and

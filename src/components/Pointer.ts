@@ -3,7 +3,7 @@ import libraryBase from '../utils/libraryBase.js';
 import { getIndex } from '../events/helpers.js';
 import type { DragColumnInfo, DragRowInfo, ResizeColumnInfo, ResizeRowInfo, CellValue } from '../jspreadsheet';
 import { toGrid } from '../utils/zoom.js';
-import type { Worksheet, TargetEvent } from '../types/internal';
+import type { CellRecord, HistoryCellChange, Worksheet, TargetEvent } from '../types/internal';
 
 function doubleDigitFormat(v: number | string) {
     v = `${v}`;
@@ -78,8 +78,8 @@ export class Pointer {
         const y2 = parseInt(d.getAttribute('data-y'));
 
         // Records
-        const records = [];
-        const changed = [];
+        const records: HistoryCellChange[] = [];
+        const changed: CellRecord[] = [];
         let breakControl = false;
 
         let rowNumber, colNumber;
@@ -197,13 +197,7 @@ export class Pointer {
                             }
                         }
 
-                        const cellRecord = worksheet.records[j]?.[i];
-                        const record = worksheet.cells.update(i, j, value);
-                        // A cell that did not change has no record
-                        if (record) {
-                            records.push(record);
-                            changed.push(cellRecord);
-                        }
+                        worksheet.cells.change(i, j, value, records, changed);
                     }
                     posx++;
                     if (left !== x1) {

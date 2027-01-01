@@ -420,18 +420,23 @@ export class History {
                 worksheet.view.updateOrder(rows);
             } else if (historyRecord.action === 'setValue') {
                 // The last change first, because a call of setValue can change a cell twice
-                for (const record of historyRecord.records.filter(isChange).reverse()) {
-                    records.push({
-                        x: record.x,
-                        y: record.y,
-                        value: record.oldValue,
-                    });
+                const { force } = historyRecord;
+                let keeps = false;
+                for (const { x, y, oldValue, unchecked } of historyRecord.records.filter(isChange).reverse()) {
+                    // A checked radio comes before the one that it unchecked. When the application made it read-only after the
+                    // change, both keep their values.
+                    if (!unchecked) {
+                        keeps = !force && !!worksheet.records[y]?.[x] && worksheet.cells.isReadOnly(x, y);
+                    }
+                    if (!keeps) {
+                        records.push({ x, y, value: oldValue ?? undefined, force: force || unchecked });
+                    }
                 }
                 if (historyRecord.oldStyle) {
                     worksheet.styles.reset(historyRecord.oldStyle, true, true);
                 }
                 // Update records
-                worksheet.setValue(records);
+                worksheet.data.change(records);
 
                 // Update selection
                 if (historyRecord.selection) {
@@ -511,7 +516,10 @@ export class History {
                 worksheet.view.updateOrderArrow(historyRecord.column, historyRecord.order);
                 worksheet.view.updateOrder(historyRecord.rows);
             } else if (historyRecord.action === 'setValue') {
-                worksheet.setValue(historyRecord.records.filter(isChange));
+                const { force } = historyRecord;
+                // A radio unchecks the other one itself
+                const changes = historyRecord.records.filter((record) => isChange(record) && !record.unchecked);
+                worksheet.data.change(changes.map(({ x, y, value }) => ({ x, y, value: value ?? undefined, force })));
                 // Redo for changes in cells
                 if (historyRecord.newStyle) {
                     worksheet.styles.reset(historyRecord.newStyle, true, true);
