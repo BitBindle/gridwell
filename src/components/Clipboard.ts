@@ -8,6 +8,12 @@ import type { CellRecord, HistoryCellChange, Worksheet } from '../types/internal
 /** The changes of a paste for the history: of the values and of the styles. */
 type PasteStep = { records: HistoryCellChange[]; newStyle: Record<string, string>; oldStyle: Record<string, string> };
 
+/** The rows of a paste, the style of each value, by row, and whether each value can be left out. */
+type PasteContent = { rows: jspreadsheet.CellValue[][]; style: string[] | null; spare: boolean[][] };
+
+/** The last column and the last row for the repeated values of a paste. Null when it does not repeat them in this direction. */
+type PasteEnd = [lastColumn: number | null, lastRow: number | null];
+
 /**
  * Put a text in double quotes when it has the delimiter, a comma, a line break or a double quote, and double the double
  * quotes in it. A value that is not text stays as it is.
@@ -25,50 +31,50 @@ function quote<T>(value: T, div: RegExp): T | string {
 /**
  * Repeat the rows and the styles of a paste to fill the selection, when the selection is a multiple of their width or
  * their height.
+ * @param spare - Whether each value can be left out, by row: see Clipboard.pasteRows.
  * @param w - The width of the selection.
  * @param h - The height of the selection.
  */
-function repeatToSelection<T>(rows: T[][], style: string[] | null, w: number, h: number) {
+function repeatToSelection<T>(rows: T[][], style: string[] | null, spare: boolean[][], w: number, h: number) {
     const srcW = rows[0].length;
-    if (w > 1 && Number.isInteger(w / srcW)) {
-        const repeats = w / srcW;
+    const repeatColumns = w > 1 && Number.isInteger(w / srcW) ? w / srcW : 1;
+    if (repeatColumns > 1) {
         if (style) {
             const newStyle = [];
             for (let i = 0; i < style.length; i += srcW) {
                 const chunk = style.slice(i, i + srcW);
-                for (let j = 0; j < repeats; j++) {
+                for (let j = 0; j < repeatColumns; j++) {
                     newStyle.push(...chunk);
                 }
             }
             style = newStyle;
         }
-
-        const arrayB = rows.map((row, i) => {
-            const arrayC = Array.from({ length: repeats * row.length }, (e: unknown, i: number) => {
-                return row[i % row.length];
-            });
-            return arrayC;
-        });
-        rows = arrayB;
+        rows = rows.map((row) => Array.from({ length: repeatColumns * row.length }, (_, i) => row[i % row.length]));
+        spare = spare.map((row) => Array.from({ length: repeatColumns * row.length }, (_, i) => row[i] ?? true));
     }
     const srcH = rows.length;
-    if (h > 1 && Number.isInteger(h / srcH)) {
-        const repeats = h / srcH;
+    const repeatRows = h > 1 && Number.isInteger(h / srcH) ? h / srcH : 1;
+    if (repeatRows > 1) {
         if (style) {
             const newStyle = [];
-            for (let j = 0; j < repeats; j++) {
+            for (let j = 0; j < repeatRows; j++) {
                 newStyle.push(...style);
             }
             style = newStyle;
         }
-        const arrayB = Array.from({ length: repeats * srcH }, (e: unknown, i: number) => {
-            return rows[i % srcH];
-        });
-        rows = arrayB;
+        const { length } = rows;
+        rows = Array.from({ length: repeatRows * srcH }, (_, j) => rows[j % length]);
+        spare = Array.from({ length: repeatRows * srcH }, (_, j) => spare[j] ?? spare[j % length].map(() => true));
     }
 
-    return { rows, style };
+    return { rows, style, spare, repeatColumns, repeatRows };
 }
+
+/**
+ * The hash of the text with the shown values that the last copy of a worksheet put on the system clipboard, and whether a
+ * merged range covers each copied cell, by row. Other worksheets paste this text too.
+ */
+let lastCopy: { hash: number; covered: boolean[] } | null = null;
 
 /**
  * The clipboard of a worksheet: the text it copied last, the styles of the copied cells, the hidden textarea that puts
@@ -92,6 +98,9 @@ export class Clipboard {
     /** The styles of the copied cells, one entry for each cell, by row. */
     style: string[] = [];
 
+    /** Whether a merged range covers each copied cell, by row. */
+    private covered: boolean[] = [];
+
     /** The hidden textarea that the copy selects, to put the text on the system clipboard. */
     textarea: HTMLTextAreaElement;
 
@@ -111,7 +120,18 @@ export class Clipboard {
         this.data = data;
         this.text = text;
         this.style = style;
+        this.covered = [];
+        lastCopy = null;
         this.hash = hashText(data);
+    }
+
+    /**
+     * Keep which cells of the copy a merged range covers, after keep.
+     * @param shown - The text on the clipboard, which also has a value for each covered cell.
+     */
+    private keepCovered(covered: boolean[], shown: string) {
+        this.covered = covered;
+        lastCopy = { hash: hashText(shown), covered };
     }
 
     /** Whether text is the text of the last copy, so that a paste of it can use the data and the styles of the copy. */
@@ -186,8 +206,28 @@ export class Clipboard {
         return nestedHeaders;
     }
 
+    /** Whether a copy of the selection has the cell: a highlighted cell, without the hidden cells of a merged range. */
+    private isCopied(x: number, y: number) {
+        const { records, selection } = this.worksheet;
+        // The record of a covered cell has the element of the first cell, which shows also when this cell is hidden
+        const { element } = records[y][x];
+        return element.classList.contains('highlight') && !(element.getAttribute('data-merged') && (selection.columnHidden(x) || selection.rowHidden(y)));
+    }
+
     /**
-     * The rows of the copied cells: the data and the shown values as text, and the styles of the cells.
+     * The cell whose value a copy gives for a cell. The first cell of a merged range can be hidden, and then the first one that
+     * shows gives its value.
+     */
+    private getValuePlace(x: number, y: number) {
+        const { merges, selection } = this.worksheet;
+        const range = merges.rangeOf(x, y);
+        const isFirst = range && selection.nextColumn(range[0] - 1) === x && selection.nextRow(range[1] - 1) === y;
+        return isFirst ? range : [x, y];
+    }
+
+    /**
+     * The rows of the copied cells: the data and the shown values as text, the styles of the cells, and whether a merged range
+     * covers them.
      * @param highlighted - Copy only the highlighted cells.
      * @param div - The delimiter, as a regular expression.
      * @param copyHeader - Put the headers before the first row.
@@ -205,6 +245,7 @@ export class Clipboard {
 
         // The styles of the copied cells, which a paste of the same text applies
         const style: string[] = [];
+        const covered: boolean[] = [];
 
         // Go through the columns to get the data
         for (let j = 0; j < y; j++) {
@@ -213,12 +254,13 @@ export class Clipboard {
 
             for (let i = 0; i < x; i++) {
                 // If cell is highlighted
-                if (!highlighted || worksheet.records[j][i].element.classList.contains('highlight')) {
+                if (!highlighted || this.isCopied(i, j)) {
                     if (copyHeader === true) {
                         header.push(worksheet.headers[i].textContent);
                     }
                     // Values
-                    const value = quote(worksheet.options.data[j][i], div);
+                    const [valueX, valueY] = highlighted ? this.getValuePlace(i, j) : [i, j];
+                    const value = quote(worksheet.options.data[valueY][valueX], div);
                     col.push(value);
 
                     // Labels
@@ -242,6 +284,9 @@ export class Clipboard {
                     }
                     colLabel.push(label);
 
+                    const range = worksheet.merges.rangeOf(i, j);
+                    covered.push(!!range && (valueX !== range[0] || valueY !== range[1]));
+
                     // Get style
                     style.push(getStyleText(worksheet.records[j][i].element).replace('display: none;', ''));
                 }
@@ -264,7 +309,42 @@ export class Clipboard {
             }
         }
 
-        return { row, rowLabel, style, numOfCols, numOfRows };
+        return { row, rowLabel, style, covered, numOfCols, numOfRows };
+    }
+
+    /**
+     * In the row source mode: which of the shown cells of an area a merged range covers, by row, or null without a merged range.
+     * @param area - The area, as [left, top, right, bottom].
+     */
+    private getCoveredInSource([x1, y1, x2, y2]: [number, number, number, number]) {
+        const { rowSource, selection } = this.worksheet;
+        const ranges = rowSource!.mergesIn(y1, y2);
+        if (!ranges.length || (x1 === x2 && y1 === y2)) {
+            return null;
+        }
+        const columns: number[] = [];
+        for (let x = x1; x !== -1 && x <= x2; x = selection.nextColumn(x)) {
+            columns.push(x);
+        }
+        const index = new Map<number, number>();
+        const covered: boolean[][] = [];
+        for (let y = y1; y !== -1 && y <= y2; y = selection.nextRow(y)) {
+            index.set(y, covered.length);
+            covered.push(columns.map(() => false));
+        }
+        for (const range of ranges) {
+            // The first cell that shows has the value of the range, as in a copied text
+            const [firstX, firstY] = [selection.nextColumn(range.x1 - 1), selection.nextRow(range.y1 - 1)];
+            for (let y = Math.max(y1, range.y1); y <= Math.min(y2, range.y2); y++) {
+                const row = covered[index.get(y) ?? -1];
+                for (let i = 0; row && i < columns.length; i++) {
+                    if (columns[i] >= range.x1 && columns[i] <= range.x2 && (columns[i] !== firstX || y !== firstY)) {
+                        row[i] = true;
+                    }
+                }
+            }
+        }
+        return covered;
     }
 
     /**
@@ -291,13 +371,7 @@ export class Clipboard {
             return worksheet.data.get(highlighted, processed, delimiter) as string;
         }
         if (worksheet.rowSource && worksheet.selection.range) {
-            const range = worksheet.selection.range;
-            const selectedRange: [number, number, number, number] = [
-                Math.min(range[0], range[2]),
-                Math.min(range[1], range[3]),
-                Math.max(range[0], range[2]),
-                Math.max(range[1], range[3]),
-            ];
+            const selectedRange = worksheet.selection.getCopiedArea()!;
             const result = worksheet.dispatch('oncopy', worksheet, selectedRange, '', isCut);
             if (result === false) {
                 return false;
@@ -309,6 +383,10 @@ export class Clipboard {
                 worksheet.clipboard.write(written);
             }
             worksheet.clipboard.keep(text, [], written);
+            const covered = text ? this.getCoveredInSource(selectedRange) : null;
+            if (covered && hasShape(text, covered.length, covered[0].length)) {
+                this.keepCovered(covered.flat(), text);
+            }
             worksheet.clipboard.clearBorder();
             worksheet.clipboard.showBorder(worksheet.selection.highlighted);
             return text;
@@ -330,7 +408,7 @@ export class Clipboard {
             copyHeader = true;
         }
 
-        const { row, rowLabel, style, numOfCols, numOfRows } = this.getCopiedRows(highlighted, delimiter, div, copyHeader);
+        const { row, rowLabel, style, covered, numOfCols, numOfRows } = this.getCopiedRows(highlighted, delimiter, div, copyHeader);
 
         if (x === numOfCols && y === numOfRows) {
             headers = nestedHeaders;
@@ -341,6 +419,7 @@ export class Clipboard {
         let strLabel = headers + rowLabel.join('\r\n');
         // The text that oncopy gives instead, which has its own line breaks
         let replaced = false;
+        const shown = endRows(strLabel);
 
         // Create a hidden textarea to copy the values
         if (!returnData) {
@@ -350,15 +429,8 @@ export class Clipboard {
             }
 
             // Paste event
-            const selectedRange: [number, number, number, number] = [
-                Math.min(worksheet.selection.range[0], worksheet.selection.range[2]),
-                Math.min(worksheet.selection.range[1], worksheet.selection.range[3]),
-                Math.max(worksheet.selection.range[0], worksheet.selection.range[2]),
-                Math.max(worksheet.selection.range[1], worksheet.selection.range[3]),
-            ];
-
-            const text = endRows(strLabel);
-            const result = worksheet.dispatch('oncopy', worksheet, selectedRange, text, isCut);
+            const selectedRange = worksheet.selection.getCopiedArea()!;
+            const result = worksheet.dispatch('oncopy', worksheet, selectedRange, shown, isCut);
 
             if (result === false) {
                 return false;
@@ -367,7 +439,7 @@ export class Clipboard {
                 strLabel = result;
                 replaced = true;
             }
-            worksheet.clipboard.write(result || text);
+            worksheet.clipboard.write(result || shown);
         }
 
         const data = processed === true ? strLabel : str;
@@ -376,6 +448,10 @@ export class Clipboard {
         // download keeps what was copied before.
         if (!returnData) {
             worksheet.clipboard.keep(data, style, replaced ? data : endRows(data));
+            // A text of oncopy with as many rows and columns has the same cells
+            if (!replaced || hasShape(strLabel, numOfRows, covered.length / numOfRows)) {
+                this.keepCovered(covered, replaced ? strLabel : shown);
+            }
 
             // Any exiting border should go
             worksheet.clipboard.clearBorder();
@@ -391,9 +467,9 @@ export class Clipboard {
 
     /**
      * Insert the columns and the rows that the paste needs after the target cell, counting the hidden ones, and then update
-     * the references once.
+     * the references once. The repeated values are in the selection, so they need none.
      */
-    private insertSpaceForPaste(colIndex: number, rowIndex: number, rows: jspreadsheet.CellValue[][]) {
+    private insertSpaceForPaste(colIndex: number, rowIndex: number, rows: jspreadsheet.CellValue[][], [lastColumn, lastRow]: PasteEnd) {
         const worksheet = this.worksheet;
 
         // The row source mode keeps its rows and columns
@@ -404,14 +480,14 @@ export class Clipboard {
         const hiddenColCount = worksheet.headers.slice(colIndex).filter((x) => x.style.display === 'none').length;
         const expandedColCount = colIndex + hiddenColCount + rows[0].length;
         const currentColCount = worksheet.headers.length;
-        if (expandedColCount > currentColCount) {
+        if (lastColumn === null && expandedColCount > currentColCount) {
             worksheet.skipUpdateTableReferences = true;
             worksheet.insertColumn(expandedColCount - currentColCount);
         }
         const hiddenRowCount = worksheet.rows.slice(rowIndex).filter((x) => x.element.style.display === 'none').length;
         const expandedRowCount = rowIndex + hiddenRowCount + rows.length;
         const currentRowCount = worksheet.rows.length;
-        if (expandedRowCount > currentRowCount) {
+        if (lastRow === null && expandedRowCount > currentRowCount) {
             worksheet.skipUpdateTableReferences = true;
             worksheet.insertRow(expandedRowCount - currentRowCount);
         }
@@ -423,25 +499,72 @@ export class Clipboard {
     }
 
     /**
+     * Write a value of a paste in a cell, with the style of the copied cell.
+     * @param style - An empty style also replaces the style of the cell. Undefined when the paste has no styles.
+     * @param step - Gets the change, and the new and the old style, for the history.
+     * @param changed - Gets the cell when it changed.
+     */
+    private pasteValue(x: number, y: number, value: jspreadsheet.CellValue, style: string | undefined, step: PasteStep, changed: CellRecord[]) {
+        const worksheet = this.worksheet;
+
+        // The options of the column that gets the value: for the first cell of a merged range over a hidden column,
+        // the first visible column of the range
+        const column = worksheet.options.columns?.[worksheet.cells.getColumnIndex(x, y)];
+        if (column?.type === 'calendar') {
+            // A date in the ISO format is kept, and a date in the format of the column is read as one
+            if (typeof value !== 'string' || !toDateParts(value)) {
+                value = parseDate(`${value}`, column.options?.format || 'YYYY-MM-DD');
+            }
+        }
+
+        // Update and keep history. A cell that did not change, such as a read-only cell, has no record.
+        const cell = worksheet.records[y]?.[x];
+        worksheet.cells.change(x, y, value, step.records, changed);
+        if (!worksheet.rowSource && !worksheet.records[y]?.[x]) {
+            // A handler deleted it
+            return;
+        }
+
+        if (style !== undefined) {
+            // The cell with the value, which a handler can have moved
+            const place = cell && worksheet.records[cell.y]?.[cell.x] === cell ? [cell.x, cell.y] : [x, y];
+            const columnName = getColumnNameFromId(place);
+            // The style text of one cell, with the own style of a cell that shows the text of a merged range
+            const shown = worksheet.getStyle(columnName) as string;
+            const ownStyle = worksheet.rowSource?.texts.ownStyleText(columnName, shown) ?? shown;
+            // A cell without a style that gets no style stays as it is
+            if (style || ownStyle) {
+                step.newStyle[columnName] = style;
+                // The next value can go to the same cell, after a handler moved it
+                step.oldStyle[columnName] ??= ownStyle;
+                const element = worksheet.records[place[1]]?.[place[0]]?.element;
+                if (element) {
+                    setStyleText(element, style);
+                }
+                worksheet.rowSource?.texts.styled(columnName);
+            }
+        }
+    }
+
+    /**
      * Write the rows in the cells from the target cell, skipping the hidden cells, with the styles of the copied cells.
      * Insert a column or a row when the data goes past the last one, if the worksheet allows it.
+     * @param content - The rows, with the style of each value, and whether the value can be left out: a value of a covered cell
+     * of a merged range, or a repeated one. A covered cell leaves out these values and the empty ones. The other values go to
+     * the cell after the merged range.
+     * @param end - The last column and the last row that the repeated values can have, or null when they have no limit.
      * @param step - Gets the changes, and the new and the old styles, for the history.
      * @returns The last cell written.
      */
-    private pasteRows(x: number, y: number, rows: jspreadsheet.CellValue[][], style: string[] | null, step: PasteStep) {
+    private pasteRows(x: number, y: number, { rows, style, spare }: PasteContent, [lastColumn, lastRow]: PasteEnd, step: PasteStep) {
         const worksheet = this.worksheet;
 
-        // Records
-        let i;
-        let j = 0;
-        const { records, newStyle, oldStyle } = step;
         const changed: CellRecord[] = [];
         let styleIndex = 0;
 
         // Index
         let colIndex = parseInt(x);
         let rowIndex = parseInt(y);
-        let row;
 
         // A handler of a change can delete the cell or the next ones. The values for deleted cells are left out, and the values
         // after them get new columns and rows when they are past the last one.
@@ -449,89 +572,137 @@ export class Clipboard {
             return !worksheet.rowSource && !worksheet.records[rowIndex]?.[colIndex];
         }
 
-        try {
-            while ((row = rows[j])) {
-                i = 0;
-                colIndex = parseInt(x);
+        /**
+         * Whether a cell of a merged range is the first one that shows. Such a cell writes to the range. Another cell of a range
+         * that starts before the cells of the paste is covered.
+         */
+        function startsRange(range: [number, number, number, number] | null, column: number, row: number) {
+            if (!range) {
+                return true;
+            }
+            const firstColumn = worksheet.selection.nextColumn(range[0] - 1);
+            const firstRow = worksheet.selection.nextRow(range[1] - 1);
+            return (firstColumn === -1 || firstColumn >= column) && (firstRow === -1 || firstRow >= row);
+        }
 
-                while (row[i] != null && !isDeleted()) {
-                    let value = row[i];
+        // The merged ranges that have a value of this paste
+        const written = new Set<unknown>();
+        function getMerge(column: number, row: number) {
+            const range = worksheet.merges.rangeOf(column, row);
+            // In the row source mode, a first cell above the window has no element
+            return range && (worksheet.rowSource ? String(range) : worksheet.records[row][column].element);
+        }
 
-                    // The options of the column that gets the value: for the first cell of a merged range over a hidden column,
-                    // the first visible column of the range
-                    const column = worksheet.options.columns?.[worksheet.cells.getColumnIndex(colIndex, rowIndex)];
-                    if (column?.type === 'calendar') {
-                        // A date in the ISO format is kept, and a date in the format of the column is read as one
-                        if (typeof value !== 'string' || !toDateParts(value)) {
-                            value = parseDate(`${value}`, column.options?.format || 'YYYY-MM-DD');
-                        }
+        /**
+         * Go to the next row or column that shows. After the last one, insert the missing ones, if the worksheet allows it.
+         * @param down - Go to the next row.
+         * @param spares - Whether each value of the row, or the first value of each row, can be left out.
+         * @param index - The index of the value for the next cell.
+         * @returns Whether the next cell gets the value, or null when there is no cell for it.
+         */
+        function goNext(down: boolean, spares: boolean[], index: number) {
+            const spare = spares[index];
+            if (!worksheet.rowSource) {
+                // A handler can have deleted the last rows or columns
+                colIndex = Math.min(colIndex, worksheet.headers.length - 1);
+                rowIndex = Math.min(rowIndex, worksheet.rows.length - 1);
+            }
+            const merge = getMerge(colIndex, rowIndex);
+            function getNext() {
+                return down ? worksheet.selection.nextRow(rowIndex) : worksheet.selection.nextColumn(colIndex);
+            }
+            for (;;) {
+                let next = getNext();
+                // The repeated values stay in the selection, also when a value before them skipped a merged range
+                const limit = down ? lastRow : lastColumn;
+                if (spare && limit !== null && (next === -1 || next > limit)) {
+                    return null;
+                }
+                if (next === -1 && !worksheet.rowSource) {
+                    // With a limit, the paste ends at the next value that can be left out
+                    const end = limit === null ? -1 : spares.indexOf(true, index);
+                    const missing = (end === -1 ? spares.length : end) - index;
+                    if (down && worksheet.options.allowInsertRow !== false) {
+                        worksheet.insertRow(missing);
+                    } else if (!down && worksheet.options.allowInsertColumn !== false) {
+                        worksheet.insertColumn(missing);
                     }
+                    next = getNext();
+                }
+                if (next === -1) {
+                    return null;
+                }
+                if (down) {
+                    rowIndex = next;
+                } else {
+                    colIndex = next;
+                }
+                const nextMerge = getMerge(colIndex, rowIndex);
+                if (!nextMerge || !written.has(nextMerge)) {
+                    return !spare || startsRange(worksheet.merges.rangeOf(colIndex, rowIndex), colIndex, rowIndex);
+                }
+                // The cell shows a value of this paste. A text of another application can have no value for it: then the value
+                // goes to the cell after the merged range.
+                if (spare || (!down && nextMerge !== merge)) {
+                    return false;
+                }
+            }
+        }
 
-                    // Update and keep history. A cell that did not change, such as a read-only cell, has no record.
-                    const cell = worksheet.records[rowIndex]?.[colIndex];
-                    worksheet.cells.change(colIndex, rowIndex, value, records, changed);
-                    if (!worksheet.rowSource && !worksheet.records[rowIndex]) {
+        try {
+            const spares = rows.map((row, j) => row.map((value, i) => value === '' || !!spare[j]?.[i]));
+            const firstSpares = spares.map(([first]) => first);
+            for (const [j, row] of rows.entries()) {
+                const isSpare = spares[j];
+                let i = 0;
+                const last = colIndex;
+                colIndex = parseInt(x);
+                let isWritten: boolean | null = !isSpare[0] || startsRange(worksheet.merges.rangeOf(colIndex, rowIndex), colIndex, rowIndex);
+                if (j > 0) {
+                    if (!worksheet.rowSource && !worksheet.headers[x]) {
                         break;
                     }
-                    // Style. An empty style also replaces the style of the cell, and each value has its own style in the list.
-                    const newCellStyle = style?.[styleIndex++];
-                    if (newCellStyle !== undefined && !isDeleted()) {
-                        // The cell with the value, which a handler can have moved
-                        const place = cell && worksheet.records[cell.y]?.[cell.x] === cell ? [cell.x, cell.y] : [colIndex, rowIndex];
-                        const columnName = getColumnNameFromId(place);
-                        // The style text of one cell, with the own style of a cell that shows the text of a merged range
-                        const shown = worksheet.getStyle(columnName) as string;
-                        const ownStyle = worksheet.rowSource?.texts.ownStyleText(columnName, shown) ?? shown;
-                        // A cell without a style that gets no style stays as it is
-                        if (newCellStyle || ownStyle) {
-                            newStyle[columnName] = newCellStyle;
-                            // The next value can go to the same cell, after a handler moved it
-                            oldStyle[columnName] ??= ownStyle;
-                            const element = worksheet.records[place[1]]?.[place[0]]?.element;
-                            if (element) {
-                                setStyleText(element, newCellStyle);
+                    isWritten = goNext(true, firstSpares, j);
+                    if (isWritten === null) {
+                        colIndex = last;
+                        break;
+                    }
+                }
+
+                while (row[i] != null && !isDeleted()) {
+                    if (isWritten) {
+                        const merge = getMerge(colIndex, rowIndex);
+                        const range = worksheet.merges.rangeOf(colIndex, rowIndex);
+                        let [column, line] = [colIndex, rowIndex];
+                        if (range && startsRange(range, column, line)) {
+                            written.add(merge);
+                            // The first cell of a merged range can be hidden, and still gets the value. In the row source mode, it
+                            // can be outside the window, which has no cell to change.
+                            if (worksheet.records[range[1]]?.[range[0]]) {
+                                [column, line] = range;
                             }
-                            worksheet.rowSource?.texts.styled(columnName);
+                        }
+                        this.pasteValue(column, line, row[i], style?.[styleIndex], step, changed);
+                        if (!worksheet.rowSource && !worksheet.records[rowIndex]) {
+                            break;
                         }
                     }
+                    styleIndex++;
                     i++;
                     if (row[i] != null) {
-                        if (colIndex >= worksheet.headers.length - 1) {
-                            // If the pasted column is out of range, create it if possible
-                            if (worksheet.options.allowInsertColumn !== false) {
-                                worksheet.insertColumn();
-                                // Otherwise skip the pasted data that overflows
-                            } else {
-                                break;
-                            }
+                        isWritten = goNext(false, isSpare, i);
+                        if (isWritten === null) {
+                            break;
                         }
-                        colIndex = worksheet.selection.rightGet(colIndex, rowIndex);
                     }
                 }
 
                 // The values that the row had no column for have styles too
                 styleIndex += row.length - i;
-
-                j++;
-                if (!worksheet.rowSource && !worksheet.headers[x]) {
-                    break;
-                }
-                if (rows[j]) {
-                    if (rowIndex >= worksheet.rows.length - 1) {
-                        // If the pasted row is out of range, create it if possible
-                        if (worksheet.options.allowInsertRow !== false) {
-                            worksheet.insertRow();
-                            // Otherwise skip the pasted data that overflows
-                        } else {
-                            break;
-                        }
-                    }
-                    rowIndex = worksheet.selection.downGet(x, rowIndex);
-                }
             }
         } finally {
             // Update all formulas in the chain, once after all changes, also when a handler throws
-            worksheet.formulas.updateChain(changed, records);
+            worksheet.formulas.updateChain(changed, step.records);
         }
 
         return { lastColumn: colIndex, lastRow: rowIndex };
@@ -548,7 +719,6 @@ export class Clipboard {
 
         // Controls
         const isCopy = worksheet.clipboard.matches(data);
-        let style = isCopy ? worksheet.clipboard.style : null;
 
         // The clipboard has no text, for example when it has an image
         const copied = isCopy ? this.text : data;
@@ -560,24 +730,27 @@ export class Clipboard {
         const text = parseText(copied);
 
         // The end of the selection, to repeat the data over it. Without a selection, the data is pasted once.
-        const ex = worksheet.selection.range ? worksheet.selection.range[2] : x;
-        const ey = worksheet.selection.range ? worksheet.selection.range[3] : y;
+        const [, , ex, ey] = worksheet.selection.getFilledArea() ?? [x, y, x, y];
 
         const w = ex - x + 1;
         const h = ey - y + 1;
 
         // Modify data to allow wor extending paste range in multiples of input range
-        const repeated = repeatToSelection(text, style, w, h);
-        style = repeated.style;
+        const coveredCells = isCopy ? this.covered : lastCopy?.hash === hashText(copied) ? lastCopy.covered : [];
+        let cells = 0;
+        const covered = text.map((row) => row.map(() => !!coveredCells[cells++]));
+        const { rows: repeated, style, spare: repeatedSpare, repeatColumns, repeatRows } = repeatToSelection(text, isCopy ? this.style : null, covered, w, h);
+        let spare = repeatedSpare;
+        let end: PasteEnd = [repeatColumns > 1 ? ex : null, repeatRows > 1 ? ey : null];
 
         // The rows to paste, which onbeforepaste can replace
-        let rows: jspreadsheet.CellValue[][] = repeated.rows;
+        let rows: jspreadsheet.CellValue[][] = repeated;
 
         // Paste filter
         const ret = worksheet.dispatch(
             'onbeforepaste',
             worksheet,
-            repeated.rows.map((row) => {
+            repeated.map((row) => {
                 return row.map((item) => {
                     return { value: item };
                 });
@@ -600,6 +773,12 @@ export class Clipboard {
             });
         }
 
+        // Other rows of a handler have no covered and no repeated values
+        if (rows !== repeated && (typeof ret === 'string' || rows.length !== repeated.length || rows.some((row, j) => row.length !== repeated[j].length))) {
+            spare = [];
+            end = [null, null];
+        }
+
         if (x != null && y != null && rows.length) {
             // Index
             const colIndex = parseInt(x);
@@ -610,11 +789,11 @@ export class Clipboard {
                 rows = rows.slice(0, Math.max(1, worksheet.rowSource.count - rowIndex));
             }
 
-            this.insertSpaceForPaste(colIndex, rowIndex, rows);
+            this.insertSpaceForPaste(colIndex, rowIndex, rows, end);
 
             // Go through the columns to get the data
             const step: PasteStep = { records: [], newStyle: {}, oldStyle: {} };
-            const { lastColumn, lastRow } = worksheet.history.collect(step, () => this.pasteRows(x, y, rows, style, step));
+            const { lastColumn, lastRow } = worksheet.history.collect(step, () => this.pasteRows(x, y, { rows, style, spare }, end, step));
             const { records } = step;
 
             // Select the new cells
@@ -719,6 +898,12 @@ function parseText(text: string) {
     const rows = text.replace(/(\r\n|\r|\n)$/, '');
     // parseCSV leaves out one line break at the end and an empty row after it. A text with an open quote has no such row.
     return parseCSV(rows.split('"').length % 2 ? `${rows}\n\n` : rows, '\t');
+}
+
+/** Whether a text has a value for each cell of the given number of rows and columns. */
+function hasShape(text: string, rows: number, columns: number) {
+    const parsed = text ? parseText(text) : [];
+    return parsed.length === rows && parsed.every((row) => row.length === columns);
 }
 
 /** A 32-bit hash of a text. The clipboard can change the line breaks, so each kind of line break counts as the same. */

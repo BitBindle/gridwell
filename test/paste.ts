@@ -1017,16 +1017,16 @@ describe('The paste of empty cells', () => {
         });
     }
 
-    for (const [name, columns] of [
-        ['a square of a color', [{ type: 'color', render: 'square' }, {}, {}]],
-        ['a square of a color over a hidden column', [{ type: 'hidden' }, { type: 'color', render: 'square' }, {}]],
-        ['a checkbox', [{ type: 'checkbox' }, {}, {}]],
-    ] as [string, Jspreadsheet.Column[]][]) {
+    for (const [name, columns, text] of [
+        ['a square of a color', [{ type: 'color', render: 'square' }, {}, {}], 'true\ttrue'],
+        ['a square of a color over a hidden column', [{ type: 'hidden' }, { type: 'color', render: 'square' }, {}], 'true'],
+        ['a checkbox', [{ type: 'checkbox' }, {}, {}], 'true\ttrue'],
+    ] as [string, Jspreadsheet.Column[], string][]) {
         it(`copies no HTML for a merged range that shows ${name}`, () => {
             const worksheet = jspreadsheet(root, { worksheets: [{ data: [['true', '', '']], columns, mergeCells: { A1: [2, 1] } }] })[0];
             worksheet.updateSelectionFromCoords(0, 0, 0, 0);
             worksheet.copy();
-            expect(worksheet.clipboard.textarea.value).to.equal('true\ttrue');
+            expect(worksheet.clipboard.textarea.value).to.equal(text);
         });
     }
 
@@ -1127,5 +1127,466 @@ describe('The paste of empty cells', () => {
         worksheet.parent.config.onbeforepaste = () => '';
         worksheet.paste(1, 0, 'text');
         expect(worksheet.getValue('B1')).to.equal('');
+    });
+});
+
+describe('The paste over merged ranges (issue #330)', () => {
+    const names = () => Array.from({ length: 4 }, (_, y) => ['a', 'b', 'c', 'd'].map((column) => `${column}${y + 1}`));
+
+    function copyAndPaste(worksheet: Worksheet, from: [number, number, number, number], to: [number, number, number, number], own: boolean) {
+        worksheet.updateSelectionFromCoords(...from);
+        worksheet.copy();
+        worksheet.updateSelectionFromCoords(...to);
+        // The browser gives the text of the clipboard, and worksheet.paste also takes the data of the copy
+        worksheet.paste(to[0], to[1], own ? worksheet.clipboard.data : worksheet.clipboard.textarea.value);
+    }
+
+    for (const own of [true, false]) {
+        for (const [name, mergeCells, selection, hide] of [
+            ['a range of columns', { A1: [2, 1] }, [0, 0, 2, 0]],
+            ['only a range', { A1: [2, 2] }, [0, 0, 1, 1]],
+            ['a range of rows in the first column', { A1: [1, 2] }, [0, 0, 2, 2]],
+            ['a range of rows in another column', { B1: [1, 2] }, [0, 0, 2, 2]],
+            ['a range at the last column and row', { C3: [2, 2] }, [1, 1, 3, 3]],
+            ['two ranges', { A1: [3, 2], B3: [2, 1] }, [0, 0, 3, 3]],
+            ['a range with a hidden column', { A1: [3, 1] }, [0, 0, 3, 1], (worksheet: Worksheet) => worksheet.hideColumn(1)],
+            ['a range whose first column is hidden', { B1: [2, 1] }, [0, 0, 3, 1], (worksheet: Worksheet) => worksheet.hideColumn(1)],
+            ['a range with a hidden row', { A1: [1, 3] }, [0, 0, 1, 3], (worksheet: Worksheet) => worksheet.hideRow(1)],
+            ['a range whose first row is hidden', { B2: [1, 2] }, [0, 0, 1, 3], (worksheet: Worksheet) => worksheet.hideRow(1)],
+        ] as [string, Record<string, [number, number]>, [number, number, number, number], ((worksheet: Worksheet) => void)?][]) {
+            it(`changes nothing when ${name} is pasted on itself, with the ${own ? 'data' : 'text'} of the copy`, () => {
+                const [worksheet] = jspreadsheet(root, { worksheets: [{ data: names(), mergeCells }] });
+                hide?.(worksheet);
+                worksheet.setStyle('C3', 'color', 'red');
+                const before = worksheet.getData();
+                copyAndPaste(worksheet, selection, selection, own);
+                expect(worksheet.getData()).to.eql(before);
+                expect(['D3', 'C4', 'C2'].filter((cell) => !mergeCells.C3 && (worksheet.getStyle(cell) as string).includes('red'))).to.eql([]);
+            });
+        }
+    }
+
+    it('keeps the checked radio of a merged range that is pasted on itself', () => {
+        const [worksheet] = jspreadsheet(root, {
+            worksheets: [{ data: [[false], [true], [false]], columns: [{ type: 'radio' }], mergeCells: { A2: [1, 2] } }],
+        });
+        copyAndPaste(worksheet, [0, 1, 0, 2], [0, 1, 0, 2], false);
+        expect(worksheet.getData()).to.eql([[false], [true], [false]]);
+    });
+
+    it('fills a merged range with one value, and not the cells next to it', () => {
+        const [worksheet] = jspreadsheet(root, { worksheets: [{ data: names(), mergeCells: { A1: [2, 2] } }] });
+        worksheet.updateSelectionFromCoords(0, 0, 1, 1);
+        worksheet.paste(0, 0, 'x');
+        const expected = names();
+        [expected[0][0], expected[0][1], expected[1][0], expected[1][1]] = ['x', '', '', ''];
+        expect(worksheet.getData()).to.eql(expected);
+    });
+
+    it('fills a selection with hidden cells, and not the cells after it', () => {
+        const [worksheet] = jspreadsheet(root, { worksheets: [{ data: names() }] });
+        worksheet.hideColumn(1);
+        worksheet.hideRow(1);
+        worksheet.updateSelectionFromCoords(0, 0, 2, 2);
+        worksheet.paste(0, 0, 'x');
+        const expected = names();
+        for (const [x, y] of [
+            [0, 0],
+            [2, 0],
+            [0, 2],
+            [2, 2],
+        ]) {
+            expected[y][x] = 'x';
+        }
+        expect(worksheet.getData()).to.eql(expected);
+    });
+
+    for (const [name, mergeCells, text, expected] of [
+        // Another spreadsheet application has an empty value for a covered cell
+        ['leaves out the empty values of covered cells', { A1: [2, 1] }, 'x\t\ty', ['x', '', 'y', 'd1']],
+        ['puts a value after a range that has a value already', { A1: [2, 1] }, 'x\ty', ['x', '', 'y', 'd1']],
+        ['adds a column for a value after the last range', { C1: [2, 1] }, 'w\tx\ty\tz', ['w', 'x', 'y', '', 'z']],
+    ] as [string, Record<string, [number, number]>, string, string[]][]) {
+        it(`${name} in a text of another application`, () => {
+            const [worksheet] = jspreadsheet(root, { worksheets: [{ data: names(), mergeCells }] });
+            worksheet.paste(0, 0, text);
+            expect(worksheet.getRowData(0)).to.eql(expected);
+        });
+    }
+
+    it('keeps the value of a range of rows when the next row of the text has another value for it', () => {
+        const [worksheet] = jspreadsheet(root, { worksheets: [{ data: names(), mergeCells: { B1: [1, 2] } }] });
+        worksheet.paste(0, 0, 'x\t1\tu\ny\t2\tz');
+        expect(worksheet.getData().slice(0, 2)).to.eql([
+            ['x', '1', 'u', 'd1'],
+            ['y', '', 'z', 'd2'],
+        ]);
+    });
+
+    it('leaves out the values after the last column or row that cannot be added', () => {
+        const [worksheet] = jspreadsheet(root, {
+            worksheets: [{ data: names(), mergeCells: { C3: [2, 2] }, allowInsertColumn: false, allowInsertRow: false }],
+        });
+        worksheet.paste(2, 2, 'x\ty\nz');
+        expect(worksheet.getValue('C3')).to.equal('x');
+        expect(worksheet.getData().map((row) => row.length)).to.eql([4, 4, 4, 4]);
+        worksheet.undo();
+        expect(worksheet.getValue('C3')).to.equal('c3');
+    });
+
+    it('leaves out the empty values of covered cells in the row source mode', () => {
+        const [worksheet] = jspreadsheet(root, {
+            worksheets: [
+                {
+                    columns: [{}, {}, {}],
+                    tableOverflow: true,
+                    mergeCells: { A1: [2, 2] },
+                    rowSource: { count: 4, row: (y) => [`a${y + 1}`, `b${y + 1}`, `c${y + 1}`] },
+                },
+            ],
+        });
+        worksheet.paste(0, 0, 'x\t\ty\n\t\tz');
+        expect(['A1', 'C1', 'C2', 'A3', 'C3'].map((cell) => worksheet.getCell(cell)!.textContent)).to.eql(['x', 'y', 'z', 'a3', 'c3']);
+    });
+});
+
+describe('A paste next to a merged range that starts before it (issue #330)', () => {
+    const names = () => ['1', '2', '3', '4', '5'].map((y) => ['a', 'b', 'c', 'd'].map((x) => x + y));
+
+    it('keeps the value of a range that starts above or to the left for an empty value', () => {
+        const [worksheet] = jspreadsheet(root, { worksheets: [{ data: names(), mergeCells: { B1: [1, 2], A4: [2, 1] } }] });
+        worksheet.paste(0, 1, 'x\t\tz');
+        expect(worksheet.getData().slice(0, 2)).to.eql([
+            ['a1', 'b1', 'c1', 'd1'],
+            ['x', '', 'z', 'd2'],
+        ]);
+        worksheet.paste(1, 2, 'x\n\nz');
+        expect(worksheet.getColumnData(0)).to.eql(['a1', 'x', 'a3', 'a4', 'a5']);
+        expect(worksheet.getColumnData(1)).to.eql(['b1', '', 'x', '', 'z']);
+    });
+
+    it('keeps the value of the range for the covered cell of a copy', () => {
+        const [worksheet] = jspreadsheet(root, { worksheets: [{ data: names(), mergeCells: { B1: [1, 2], A4: [2, 1] } }] });
+        worksheet.updateSelectionFromCoords(0, 3, 1, 3);
+        worksheet.copy();
+        worksheet.paste(0, 1, worksheet.clipboard.textarea.value);
+        expect(worksheet.getData().slice(0, 2)).to.eql([
+            ['a1', 'b1', 'c1', 'd1'],
+            ['a4', '', 'c2', 'd2'],
+        ]);
+    });
+
+    it('writes to a range whose first column or row is hidden, also in the row source mode', () => {
+        for (const options of [
+            { data: names() },
+            { tableOverflow: true, minDimensions: [4, 1] as [number, number], rowSource: { count: 5, row: (y: number) => names()[y] } },
+        ]) {
+            const [worksheet] = jspreadsheet(root, { worksheets: [{ ...options, mergeCells: { B1: [2, 1], A2: [1, 2] } }] });
+            worksheet.hideColumn(1);
+            worksheet.hideRow(1);
+            worksheet.paste(0, 0, 'X\tY\nZ');
+            expect(worksheet.getValue('B1')).to.equal('Y');
+            expect(worksheet.getValue('A2')).to.equal('Z');
+            expect(worksheet.getValue('C1')).to.not.equal('Y');
+            root.innerHTML = '';
+        }
+    });
+});
+
+describe('A paste with the keyboard over an area with merged ranges (issue #330)', () => {
+    const names = (columns = 3, rows = 3) => Array.from({ length: rows }, (_, y) => Array.from({ length: columns }, (_, x) => 'abcd'[x] + (y + 1)));
+
+    /** Select the cells and paste the text as Ctrl+V does, or the text of a copy of the cells. */
+    async function press(
+        options: Jspreadsheet.WorksheetOptions,
+        selection: [number, number, number, number],
+        text?: string,
+        prepare?: (worksheet: Worksheet) => void
+    ) {
+        const [worksheet] = jspreadsheet(root, { worksheets: [options] });
+        // The document listeners attach a microtask after creation
+        await new Promise((resolve) => setTimeout(resolve));
+        prepare?.(worksheet);
+        worksheet.updateSelectionFromCoords(...selection);
+        worksheet.copy();
+        const data = text ?? worksheet.clipboard.textarea.value;
+        const event = Object.assign(new Event('paste', { bubbles: true, cancelable: true }), { clipboardData: { getData: () => data } });
+        document.body.dispatchEvent(event);
+        return worksheet;
+    }
+
+    for (const hide of ['type', 'hideColumn']) {
+        it(`does not write in a column that is hidden by ${hide} and that a merged range adds to the area`, async () => {
+            const sheet = (): Jspreadsheet.WorksheetOptions => ({
+                data: names(),
+                columns: [hide === 'type' ? { type: 'hidden' } : {}, {}, {}],
+                mergeCells: { A2: [2, 1] },
+            });
+            const prepare = (worksheet: Worksheet) => void (hide === 'hideColumn' && worksheet.hideColumn(0));
+            expect((await press(sheet(), [1, 0, 1, 2], '1\n2\n3', prepare)).getData()).to.eql([
+                ['a1', '1', 'c1'],
+                ['2', '', 'c2'],
+                ['a3', '3', 'c3'],
+            ]);
+            root.innerHTML = '';
+            expect((await press(sheet(), [1, 0, 2, 2], '1\tx\n2\ty\n3\tz', prepare)).getData()).to.eql([
+                ['a1', '1', 'x'],
+                ['2', '', 'y'],
+                ['a3', '3', 'z'],
+            ]);
+            root.innerHTML = '';
+            expect((await press(sheet(), [1, 0, 1, 2], undefined, prepare)).getData()).to.eql([
+                ['a1', 'b1', 'c1'],
+                ['a2', '', 'c2'],
+                ['a3', 'b3', 'c3'],
+            ]);
+        });
+    }
+
+    it('does not write in a hidden row that a merged range adds to the area', async () => {
+        const worksheet = await press({ data: names(), mergeCells: { B1: [1, 2] } }, [0, 1, 2, 1], '1\t2\t3', (sheet) => sheet.hideRow(0));
+        expect(worksheet.getData()).to.eql([
+            ['a1', '2', 'c1'],
+            ['1', '', '3'],
+            ['a3', 'b3', 'c3'],
+        ]);
+    });
+
+    it('gives each value its column when the first column of the range is hidden', async () => {
+        const options = { data: [['m', '', 'c', 'd']], columns: [{ type: 'hidden' as const }, {}, {}, {}], mergeCells: { A1: [2, 1] as [number, number] } };
+        expect((await press(options, [1, 0, 1, 0], '1\t\t2')).getData()).to.eql([['1', '', '', '2']]);
+    });
+
+    it('changes nothing when a range with a hidden first column or row and an empty cell after it is pasted on itself', async () => {
+        const row = ['a', 'b', 'm', '', '', 'f'];
+        expect((await press({ data: [[...row]], mergeCells: { C1: [2, 1] } }, [2, 0, 5, 0], undefined, (sheet) => sheet.hideColumn(2))).getData()).to.eql([
+            row,
+        ]);
+        root.innerHTML = '';
+        const column = [['m'], [''], [''], ['d']];
+        expect(
+            (await press({ data: structuredClone(column), mergeCells: { A1: [1, 2] } }, [0, 0, 0, 3], undefined, (sheet) => sheet.hideRow(0))).getData()
+        ).to.eql(column);
+    });
+
+    for (const [name, selection] of [
+        ['above', [0, 0, 1, 0]],
+        ['below', [0, 1, 1, 1]],
+        ['from the last cell to the first one', [1, 1, 0, 1]],
+    ] as [string, [number, number, number, number]][]) {
+        it(`fills each cell of the area that a merged range grows, with a selection ${name}`, async () => {
+            expect((await press({ data: names(), mergeCells: { B1: [1, 2] } }, selection, 'x')).getData()).to.eql([
+                ['x', 'x', 'c1'],
+                ['x', '', 'c2'],
+                ['a3', 'b3', 'c3'],
+            ]);
+        });
+    }
+
+    it('does not repeat the values over one merged range', async () => {
+        expect((await press({ data: names(), mergeCells: { A1: [2, 1] } }, [0, 0, 0, 0], '1\n2')).getData()).to.eql([
+            ['1', '', 'c1'],
+            ['2', 'b2', 'c2'],
+            ['a3', 'b3', 'c3'],
+        ]);
+    });
+
+    it('grows the area over a merged range that only another range touches', async () => {
+        const worksheet = await press({ data: names(), mergeCells: { A1: [2, 1], B2: [2, 1] } }, [2, 1, 2, 0]);
+        expect(worksheet.selection.bounds).to.eql([0, 0, 2, 1]);
+        expect(worksheet.getData()).to.eql([
+            ['a1', '', 'c1'],
+            ['a2', 'b2', ''],
+            ['a3', 'b3', 'c3'],
+        ]);
+    });
+
+    it('writes to a merged range that starts beside the selection in the row source mode', async () => {
+        const changes: unknown[] = [];
+        const [worksheet] = jspreadsheet(root, {
+            worksheets: [
+                {
+                    columns: [{}, {}, {}],
+                    tableOverflow: true,
+                    mergeCells: { A2: [2, 1], C2: [1, 2] },
+                    rowSource: { count: 5, row: (y) => names(3, 5)[y] },
+                },
+            ],
+            onchange: (instance, cell, x, y, value) => changes.push([Number(x), Number(y), value]),
+        });
+        await new Promise((resolve) => setTimeout(resolve));
+        worksheet.updateSelectionFromCoords(2, 0, 1, 1);
+        const event = Object.assign(new Event('paste', { bubbles: true, cancelable: true }), { clipboardData: { getData: () => 'x' } });
+        document.body.dispatchEvent(event);
+        expect(changes).to.eql([
+            [0, 0, 'x'],
+            [1, 0, 'x'],
+            [2, 0, 'x'],
+            [0, 1, 'x'],
+            [2, 1, 'x'],
+            [0, 2, 'x'],
+            [1, 2, 'x'],
+        ]);
+    });
+
+    it('inserts the missing rows and columns at once when the text has values for the covered cells', async () => {
+        const merges = Object.fromEntries([1, 3, 5].map((y) => [`A${y}`, [1, 2] as [number, number]]));
+        const worksheet = await press(
+            { data: names(2, 6), mergeCells: merges },
+            [0, 0, 0, 0],
+            ['1', '2', '3', '4', '5', '6'].map((y) => `t${y}\tu${y}`).join('\n')
+        );
+        expect(worksheet.getColumnData(0)).to.eql(['t1', '', 't2', '', 't3', '', 't4', 't5', 't6']);
+        // The insert and the paste
+        expect(worksheet.history.records.length).to.equal(2);
+        root.innerHTML = '';
+        const wide = await press({ data: [['a', '', 'c', '']], mergeCells: { A1: [2, 1], C1: [2, 1] } }, [0, 0, 0, 0], '1\t2\t3\t4');
+        expect(wide.getData()).to.eql([['1', '', '2', '', '3', '4']]);
+        expect(wide.history.records.length).to.equal(2);
+    });
+});
+
+describe('The rows that an onbeforepaste handler gives', () => {
+    it('are all pasted when the text was repeated to fill the selection', () => {
+        const [worksheet] = jspreadsheet(root, {
+            worksheets: [{ data: [['a', 'b']] }],
+            onbeforepaste: () => '1\t2\n3\t4\n\t6\n7\t8',
+        });
+        worksheet.updateSelectionFromCoords(0, 0, 1, 0);
+        worksheet.paste(0, 0, 'x');
+        expect(worksheet.getData()).to.eql([
+            ['1', '2'],
+            ['3', '4'],
+            ['', '6'],
+            ['7', '8'],
+        ]);
+        expect(worksheet.history.records.length).to.equal(2);
+    });
+
+    it('have a value for each cell when the handler changes the number of values', () => {
+        const [worksheet] = jspreadsheet(root, {
+            worksheets: [{ data: [['a', '', 'c', 'd']], mergeCells: { A1: [2, 1] } }],
+            onbeforepaste: (instance, rows) => rows.map((row) => row.slice(1)),
+        });
+        worksheet.updateSelectionFromCoords(0, 0, 2, 0);
+        worksheet.copy();
+        worksheet.paste(0, 0, worksheet.clipboard.textarea.value);
+        // The first value is the one of the covered cell
+        expect(worksheet.getData()).to.eql([['a', '', 'c', 'd']]);
+    });
+});
+
+describe('A copy of merged ranges', () => {
+    const options = () => ({ data: [['a', '', 'c', 'd']], mergeCells: { A1: [2, 1] as [number, number] } });
+
+    it('fits the same ranges of another worksheet', () => {
+        const [first] = jspreadsheet(root, { worksheets: [options()] });
+        const other = document.createElement('div');
+        document.body.appendChild(other);
+        const [second] = jspreadsheet(other, { worksheets: [{ ...options(), data: [['', '', '', 'z']] }] });
+        first.updateSelectionFromCoords(0, 0, 2, 0);
+        first.copy();
+        second.paste(0, 0, first.clipboard.textarea.value);
+        expect(second.getData()).to.eql([['a', '', 'c', 'z']]);
+        jspreadsheet.destroy(other as Jspreadsheet.JspreadsheetInstanceElement);
+        other.remove();
+    });
+
+    it('fits its ranges when an oncopy handler returns the same text', () => {
+        const [worksheet] = jspreadsheet(root, { worksheets: [options()], oncopy: (instance, range, text) => text });
+        worksheet.updateSelectionFromCoords(0, 0, 2, 0);
+        worksheet.copy();
+        worksheet.paste(0, 0, worksheet.clipboard.textarea.value);
+        expect(worksheet.getData()).to.eql([['a', '', 'c', 'd']]);
+    });
+
+    it('goes back to its cells when the user selects from the last cell to the first one', () => {
+        for (const [selection, mergeCells] of [
+            [[2, 0, 0, 0], { A1: [2, 1] }],
+            [[2, 2, 1, 1], { A1: [1, 2] }],
+            [[0, 1, 1, 1], { B1: [1, 2] }],
+        ] as [[number, number, number, number], Record<string, [number, number]>][]) {
+            const data = ['1', '2', '3'].map((y) => ['a', 'b', 'c'].map((x) => x + y));
+            const [worksheet] = jspreadsheet(root, { worksheets: [{ data, mergeCells }] });
+            const before = worksheet.getData();
+            worksheet.updateSelectionFromCoords(...selection);
+            worksheet.copy();
+            const event = new window.Event('paste', { bubbles: true, cancelable: true });
+            Object.assign(event, { clipboardData: { getData: () => worksheet.clipboard.textarea.value } });
+            worksheet.table.dispatchEvent(event);
+            expect(worksheet.getData()).to.eql(before);
+            expect(worksheet.history.records.length).to.be.greaterThan(0);
+            root.innerHTML = '';
+        }
+    });
+
+    it('goes back to its cells when oncopy makes the text from the selected range', async () => {
+        const names = () => ['1', '2', '3', '4'].map((y) => ['a', 'b', 'c', 'd'].map((x) => x + y));
+        for (const inSource of [true, false]) {
+            for (const [selection, mergeCells, hidden, selected] of [
+                // A range of rows, which the selection grows over
+                [[0, 0, 2, 0], { C1: [1, 2] }, null, [0, 0, 2, 1]],
+                // A range of columns whose covered cell has a value
+                [[0, 0, 1, 0], { B1: [2, 1] }, null, [0, 0, 2, 0]],
+                [[2, 1, 0, 0], { A1: [2, 1], B2: [1, 2] }, null, [0, 0, 2, 2]],
+                // One merged range gives its first cell
+                [[1, 1, 1, 1], { B2: [2, 2] }, null, [1, 1, 1, 1]],
+                [[1, 1, 2, 2], { B2: [2, 2] }, null, [1, 1, 1, 1]],
+                [[1, 0, 1, 0], { A1: [2, 2] }, 0, [0, 0, 0, 0]],
+                // The hidden column is not in the area
+                [[0, 0, 1, 1], { B1: [2, 1] }, 0, [1, 0, 2, 1]],
+            ] as [[number, number, number, number], Record<string, [number, number]>, number | null, number[]][]) {
+                const data = names();
+                const columns = data[0].map((_, x): Jspreadsheet.Column => (x === hidden ? { type: 'hidden' } : {}));
+                let copied: number[] = [];
+                const [worksheet] = jspreadsheet(root, {
+                    worksheets: [{ columns, mergeCells, ...(inSource ? { tableOverflow: true, rowSource: { count: 4, row: (y) => data[y] } } : { data }) }],
+                    onchange: (instance, cell, x, y, value) => {
+                        data[Number(y)][Number(x)] = value as string;
+                    },
+                    oncopy: (instance, [x1, y1, x2, y2]) => {
+                        copied = [x1, y1, x2, y2];
+                        const rows = inSource ? data : (instance.getData() as string[][]);
+                        return rows
+                            .slice(y1, y2 + 1)
+                            .map((row) => row.slice(x1, x2 + 1).join('\t'))
+                            .join('\n');
+                    },
+                });
+                await new Promise((resolve) => setTimeout(resolve));
+                const before = inSource ? names() : worksheet.getData();
+                worksheet.updateSelectionFromCoords(...selection);
+                worksheet.copy();
+                expect(copied).to.eql(selected);
+                const event = new window.Event('paste', { bubbles: true, cancelable: true });
+                Object.assign(event, { clipboardData: { getData: () => worksheet.clipboard.textarea.value } });
+                worksheet.table.dispatchEvent(event);
+                expect(inSource ? data : worksheet.getData(), JSON.stringify([inSource, selection, mergeCells])).to.eql(before);
+                root.innerHTML = '';
+            }
+        }
+    });
+
+    it('writes each other value of a text in the covered cells of a range that starts before the paste', () => {
+        const names = () => ['1', '2', '3'].map((y) => ['a', 'b', 'c', 'd'].map((x) => x + y));
+        const [first] = jspreadsheet(root, { worksheets: [{ data: names(), mergeCells: { B1: [2, 2] } }] });
+        first.paste(0, 1, '1\t2\t3\t4');
+        expect(first.getData()[1]).to.eql(['1', '2', '3', '4']);
+        root.innerHTML = '';
+        const [second] = jspreadsheet(root, { worksheets: [{ data: names(), mergeCells: { B1: [1, 3] } }] });
+        second.paste(1, 1, '1\n2');
+        expect(second.getData().map((row) => row[1])).to.eql(['b1', '1', '2']);
+    });
+
+    it('goes to the cell that an insert moved when onbeforeselection cancels the new selection', () => {
+        let cancel = false;
+        const [worksheet] = jspreadsheet(root, { worksheets: [{ data: [['a', 'b', 'c', 'd']] }], onbeforeselection: () => (cancel ? false : undefined) });
+        worksheet.updateSelectionFromCoords(2, 0, 2, 0);
+        cancel = true;
+        worksheet.insertColumn(1, 0, true);
+        const event = new window.Event('paste', { bubbles: true, cancelable: true });
+        Object.assign(event, { clipboardData: { getData: () => 'x' } });
+        worksheet.table.dispatchEvent(event);
+        expect(worksheet.getData()).to.eql([['', 'a', 'b', 'x', 'd']]);
     });
 });

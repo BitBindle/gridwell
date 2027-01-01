@@ -1313,3 +1313,35 @@ rows, or change the same cell again. An undo then wrote to another cell, or gave
 - An `onbeforechange` handler can also move or delete the cell. The value then goes to the moved cell, and a deleted cell gets
   none. Before, the value went to the cell at the old place, or the change threw an error. The other values of a list or a paste
   go to the places that the action gave them.
+
+## A paste over merged ranges keeps the cells next to them
+
+A copy has a value for each cell of a merged range, also for the covered ones. A paste over a merged range gave the value of a
+covered cell to the next cell that is not covered, so a range that was pasted on itself overwrote the cells next to it, or its
+own value. Now:
+
+- The value of a covered cell of the copy, and an empty value of another text, have no effect where the paste meets a covered cell.
+  A covered cell has this empty value in the text of other spreadsheet applications. The other values still go to the cells
+  after the range. When they need more rows or columns than the worksheet has, one insert adds all of them.
+- The same applies to the covered cells of a range that starts above the cells of the paste, or to the left of them. Each
+  other value is written in the data of its covered cell. Before, only the first one was, and the next values went to the cells
+  after the range.
+- The values that a paste repeats to fill the selection stay in the selection. Before, each merged range or hidden row or column
+  in the selection moved the last values to the cells after it, or added rows and columns. The values of the text itself still
+  go to the cells after the range.
+- When the text has another value for a merged range of rows in its next row, the range keeps the first one.
+- When there is no next column or row, and the worksheet cannot add one, the paste leaves out the values. Before, they could
+  overwrite the last cell.
+- A copy leaves out the hidden columns and rows of a merged range, as it does for other cells. When the first cell of the range
+  is hidden, the first one that shows gives the value of the range.
+- Ctrl+V and the context menu fill the selected area, which grows over the merged ranges that it touches. They start at its first
+  column and row that are not hidden. Before, they started at the cell where the user started the selection, for example at the
+  last one after a selection from right to left, and they ended at the last selected cell without the merged ranges. When the
+  area is one merged range, the text is pasted once.
+- The selected area now also grows over a merged range that only another range of the area touches.
+- `oncopy` gets this area as `selectedRange`, so that a text that the handler makes from it fits the paste. One merged range
+  gives its first cell. Before, it got the cells where the selection starts and ends, without the merged ranges between them.
+
+The paste knows the covered cells of a copy from a worksheet of the same page, also when an `oncopy` handler gives a text with as
+many rows and columns. Of another text, for example of an `onbeforepaste` handler, only the empty values have no effect on a
+covered cell.
