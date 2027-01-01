@@ -270,6 +270,16 @@ export interface ColumnFilter {
     text: string | null;
 }
 
+/** The nested header of a column. */
+export type NestedColumn = {
+    /** Its row in the options. */
+    row: number;
+    header: jspreadsheet.NestedHeaderCell;
+    cell: HTMLElement;
+    /** The cells after it in its row, so that it gets its place again when it comes back. */
+    later: HTMLElement[];
+};
+
 /**
  * A record of the undo history, by its action. Undo and redo read the fields of the action. Type aliases, not
  * interfaces, so that a record is a public HistoryRecord too.
@@ -290,6 +300,10 @@ export type WorksheetHistoryRecord =
           data: jspreadsheet.CellValue[][];
           /** The filters of the columns that the action, its undo or its redo removed last. They come back with the columns. */
           filters?: ColumnFilter[];
+          /** The nested headers of the columns that the action, its undo or its redo removed last. They come back with the columns. */
+          nested?: NestedColumn[];
+          /** For each row of nested headers, the number of inserted columns that the nested headers covered before the insert. */
+          filled?: number[];
           /** An insert for minSpareCols: it is undone and redone with the record before it. */
           spare?: boolean;
           /** The merged ranges that the action removed: the spans by first cell before the action. Undo merges them again. */

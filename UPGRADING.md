@@ -1494,6 +1494,24 @@ error, or the selection moved to the last row of `minSpareRows`. A selection in 
 `minSpareCols` stays at its place. A worksheet with pagination shows the last page when the new data does not have the page.
 Before, it showed an empty page.
 
+## Nested headers stay over their columns
+
+`insertColumn` and `deleteColumn`, and their undo and redo, changed the `colspan` of the last nested header of each row only.
+Now the nested headers stay over their columns:
+
+- New columns belong to the nested header of the column next to which they go. So `insertColumn(1, 2, true)` widens the nested
+  header of the column C, and `insertColumn(1, 1)` that of the column B.
+- New columns next to a column without a nested header have none either.
+- When the nested headers of a row cover more columns than the table has, new columns at the end fill these places first. So
+  `colspan` does not grow when `setData` or `minSpareCols` adds the columns that the nested headers already cover.
+- A delete narrows the nested headers of the deleted columns. A nested header without columns is removed from
+  `options.nestedHeaders` and from the table, and comes back with an undo. A row without nested headers stays in the table.
+
+When the first row of `nestedHeaders` is empty, the worksheet now shows the other rows. Before, it showed none.
+
+The worksheet now copies the nested headers of the options, so a change of its columns does not change the objects of the
+application. Read the current ones from `worksheet.options.nestedHeaders`.
+
 ## Calls for places outside the table change nothing
 
 - `moveRow` and `moveColumn` return `false` and change nothing when the table does not have one of the two places. Before, they
