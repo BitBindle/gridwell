@@ -400,6 +400,11 @@ export class Editor {
                 this.creating = false;
             }
         }
+        if (this.cell === cell && this.opens === opens && !worksheet.parent.element.contains(cell)) {
+            // The handler destroyed the spreadsheet or deleted the worksheet
+            cell.innerHTML = this.html;
+            this.finish(cell, opens);
+        }
         return this.cell === cell && this.opens === opens;
     }
 

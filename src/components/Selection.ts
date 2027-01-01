@@ -1408,16 +1408,18 @@ export class Selection {
     restoreActiveCell() {
         const worksheet = this.worksheet;
         const cell = this.activeCell;
-        if (!cell) {
-            return;
+        // A handler can have opened the editor of this cell, which takes the focus in its place
+        if (worksheet.table.contains(cell) && cell && worksheet.editor.cell !== cell) {
+            cell.tabIndex = 0;
+            worksheet.accessibility.setCellLabel(cell);
         }
 
-        cell.tabIndex = 0;
-        worksheet.accessibility.setCellLabel(cell);
-
         setTimeout(() => {
-            if (isFocusLost() && libraryBase.jspreadsheet.current === worksheet && worksheet.selection.activeCell === cell && !worksheet.editor.isOpen()) {
-                cell.focus({ preventScroll: true });
+            if (isFocusLost() && libraryBase.jspreadsheet.current === worksheet && !worksheet.editor.isOpen()) {
+                // Enter and Tab have moved the selection. In the row source mode, the table is the tab stop while the window does
+                // not have the active cell.
+                const target = worksheet.table.contains(this.activeCell) ? this.activeCell : worksheet.table;
+                target?.focus({ preventScroll: true });
             }
         });
     }
