@@ -1231,6 +1231,11 @@ The space key on a checkbox or a radio now works as `setValue`: the formulas tha
 `updateTable` runs. With several selected radios, the last one that was not checked gets checked. The text `TRUE` in the first
 data now checks a checkbox or a radio, as `setValue` does.
 
+The radios of each column have a `name` that no other column and no other worksheet of the document has. It starts with
+`jss_radio_`. Before, the name was the number of the column, such as `c0`, and the radios of two worksheets unchecked each
+other. After a click on a checkbox or a radio, the inputs show the values of their cells again when the cell did not get the
+new value, for example because `onbeforechange` cancelled or replaced it, or because the cell is read-only.
+
 ## An undo changes read-only cells back
 
 The undo and the redo of `setValue` with `force` now also change the read-only cells. Before, these cells kept the forced
@@ -1248,6 +1253,12 @@ text of the last copy, and the paste gave this text.
   applies to a text of another application.
 - A cell that shows only text gives this text to the clipboard and to a download with the shown values, for example `a & b`.
   Before, it gave HTML: `a &amp; b`. A cell of an html column still gives HTML, and so do all cells with `parseHTML: true`.
+- A color cell with `render: 'square'` and an image cell give their value to the clipboard and to a download with the shown
+  values. Before, they gave their HTML, and a paste wrote this HTML in the cells.
+- Each cell of a merged range gives the value that the range shows, as for text, also when the range shows a color, an image, a
+  checkbox or a radio. Before, it gave HTML. A covered cell in a checkbox or radio column still gives its own value.
+- An image cell that `setValue` clears with `null` or without a value has an empty text. Before, it had the text `null` or
+  `undefined`.
 - A paste of an empty text, for example when the clipboard has an image, changes nothing. Before, it threw an error.
 - A copy of two or more rows also pastes its styles when the browser changes the line breaks of the text.
 

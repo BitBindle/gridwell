@@ -1007,6 +1007,71 @@ describe('The paste of empty cells', () => {
         });
     }
 
+    for (const [name, column, value] of [
+        ['a square of a color', { type: 'color', render: 'square' }, '#ff0000'],
+        ['an image', { type: 'image' }, 'data:image/gif;base64,R0lGODlhAQABAAAAACw='],
+    ] as const) {
+        it(`pastes the value of a cell that shows ${name}`, () => {
+            const worksheet = jspreadsheet(root, { worksheets: [{ data: [[value, ''], ['']], columns: [{ ...column }, {}] }] })[0];
+            expect(copyAndPaste(worksheet, [0, 0, 0, 0], '\n')[0]).to.equal(value);
+        });
+    }
+
+    for (const [name, columns] of [
+        ['a square of a color', [{ type: 'color', render: 'square' }, {}, {}]],
+        ['a square of a color over a hidden column', [{ type: 'hidden' }, { type: 'color', render: 'square' }, {}]],
+        ['a checkbox', [{ type: 'checkbox' }, {}, {}]],
+    ] as [string, Jspreadsheet.Column[]][]) {
+        it(`copies no HTML for a merged range that shows ${name}`, () => {
+            const worksheet = jspreadsheet(root, { worksheets: [{ data: [['true', '', '']], columns, mergeCells: { A1: [2, 1] } }] })[0];
+            worksheet.updateSelectionFromCoords(0, 0, 0, 0);
+            worksheet.copy();
+            expect(worksheet.clipboard.textarea.value).to.equal('true\ttrue');
+        });
+    }
+
+    it('copies the text of a merged range over an html column, and the HTML of an image column with a render function', () => {
+        const [worksheet] = jspreadsheet(root, {
+            worksheets: [
+                {
+                    data: [['a & b', '', 'x.png']],
+                    columns: [
+                        {},
+                        { type: 'html' },
+                        {
+                            type: 'image',
+                            render: (td) => {
+                                (td as HTMLElement).innerHTML = '<b>x</b>';
+                            },
+                        },
+                    ],
+                    mergeCells: { A1: [2, 1] },
+                },
+            ],
+        });
+        worksheet.updateSelectionFromCoords(0, 0, 2, 0);
+        worksheet.copy();
+        expect(worksheet.clipboard.textarea.value).to.equal('a & b\ta & b\t<b>x</b>');
+    });
+
+    it('keeps the checked cell when a merged range of a radio column is pasted', () => {
+        for (const [target, checked] of [
+            [0, 0],
+            [2, 2],
+        ]) {
+            const worksheet = jspreadsheet(root, {
+                worksheets: [{ data: [[true], [false], [false], [false], [false]], columns: [{ type: 'radio' }], mergeCells: { A1: [1, 2] } }],
+            })[0];
+            worksheet.updateSelectionFromCoords(0, 0, 0, 0);
+            worksheet.copy();
+            const text = worksheet.clipboard.textarea.value;
+            expect(text).to.match(/^true\r?\nfalse$/);
+            worksheet.updateSelectionFromCoords(0, target, 0, target);
+            worksheet.paste(0, target, text);
+            expect(worksheet.getColumnData(0).indexOf(true)).to.equal(checked);
+        }
+    });
+
     it('pastes the empty rows at the end of a text of another application', () => {
         const worksheet = load();
         worksheet.paste(1, 0, 'q\r\n\r\n');

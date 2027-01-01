@@ -221,12 +221,20 @@ export class Clipboard {
                     // Labels
                     let label;
 
-                    if (worksheet.options.columns?.[i] && (worksheet.options.columns[i].type === 'checkbox' || worksheet.options.columns[i].type === 'radio')) {
+                    // A cell that a merged range covers gives what the range shows: the first cell, with the column that it uses
+                    const own = worksheet.options.columns?.[i]?.type;
+                    const { element } = worksheet.records[j][i];
+                    const shownX = parseInt(element.getAttribute('data-x'));
+                    const shownY = parseInt(element.getAttribute('data-y'));
+                    const column = worksheet.options.columns?.[worksheet.cells.getColumnIndex(shownX, shownY)];
+                    if (own === 'checkbox' || own === 'radio') {
+                        // A covered cell of these columns gives its own value, so that a paste does not check it too
                         label = value;
+                    } else if (showsValue(column)) {
+                        label = quote(worksheet.options.data[shownY][shownX], div);
                     } else {
-                        const { element } = worksheet.records[j][i];
-                        // A cell that shows only text gives this text. HTML stays HTML, for example an image.
-                        const hasHtml = element.children.length || worksheet.options.columns?.[i]?.type === 'html' || worksheet.parent.config.parseHTML;
+                        // A cell that shows only text gives this text. HTML stays HTML.
+                        const hasHtml = element.children.length || column?.type === 'html' || worksheet.parent.config.parseHTML;
                         label = quote(hasHtml ? element.innerHTML : element.textContent, div);
                     }
                     colLabel.push(label);
@@ -672,6 +680,16 @@ export class Clipboard {
             pom.parentNode!.removeChild(pom);
         }
     }
+}
+
+/** Whether the cells of a column show their value without a text: an input, a square of a color or an image. */
+function showsValue(column: Worksheet['options']['columns'][number] | undefined) {
+    return (
+        column?.type === 'checkbox' ||
+        column?.type === 'radio' ||
+        (column?.type === 'color' && column.render === 'square') ||
+        (column?.type === 'image' && typeof column.render !== 'function')
+    );
 }
 
 /**
