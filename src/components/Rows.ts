@@ -1,5 +1,5 @@
 import { translate } from '../utils/dictionary.js';
-import { getColumnNameFromId, toNumber } from '../utils/internalHelpers.js';
+import { toNumber } from '../utils/internalHelpers.js';
 import type jspreadsheet from '../jspreadsheet';
 import type { Worksheet, WorksheetHistoryRecord } from '../types/internal';
 import { toGrid } from '../utils/zoom.js';

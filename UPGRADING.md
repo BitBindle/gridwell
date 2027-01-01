@@ -1319,6 +1319,27 @@ not change adds no record.
 the focus from the editor in a browser. A text editor then saved and closed, and `moveRow` wrote the text in another row. The
 other editors stayed open without the focus.
 
+## onpaste gets the cells that the paste wrote
+
+`onpaste` gave each value of the text the place that it has in a paste without hidden cells and merged ranges. With a hidden
+column B, a paste of two values at A1 gave A1 and B1, but the values went to A1 and C1. Now each item has the column and the row
+of the cell that got the value, also when a handler of the paste moved this cell. Rows that a search or a filter hides count as
+hidden too. These values have no item now:
+
+- A value that the paste leaves out, for example the one of a covered cell, or one that has no column or row because the
+  worksheet cannot add one.
+- A `null` in the rows that `onbeforepaste` returns, and the values after it in its row, which the paste does not write.
+- A value whose cell a handler deleted.
+
+In all other pastes, the items are the same as before.
+
+## setValue leaves out a cell that the worksheet does not have
+
+`setValue`, `setValueFromCoords`, `setRowData` and `setColumnData` threw an error for a cell, a row or a column that the
+worksheet does not have. Now they change nothing there, and the other cells of a list still get their values. `setRowData(-1, …)`
+no longer writes in the first row, and `setValue` leaves out a text that is not a cell name in upper case, such as `A0`, `12`
+or `A1:B2`. Before, it could change another cell. It also leaves out `A01` and `A$1`, which changed A1 before. Use `A1`.
+
 ## An undo is right after an event handler changed the worksheet
 
 An `onchange` handler can change the worksheet during a `setValue`, a paste or a fill: for example insert, delete, move or sort

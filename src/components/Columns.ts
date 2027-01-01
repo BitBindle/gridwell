@@ -1,6 +1,6 @@
 import { translate } from '../utils/dictionary.js';
 import { getColumnName } from '../utils/helpers.js';
-import { getColumnNameFromId, getIdFromColumnName, injectArray, toNumber } from '../utils/internalHelpers.js';
+import { getIdFromColumnName, injectArray, toNumber } from '../utils/internalHelpers.js';
 import { setHeaderRole } from './Accessibility.js';
 import type jspreadsheet from '../jspreadsheet';
 import type { ColumnFilter, Worksheet, WorksheetHistoryRecord } from '../types/internal';

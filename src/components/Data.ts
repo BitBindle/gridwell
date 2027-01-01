@@ -1,4 +1,4 @@
-import { getIdFromColumnName } from '../utils/internalHelpers.js';
+import { getIdFromColumnName, isCellName } from '../utils/internalHelpers.js';
 import { getCoordsFromRange } from '../utils/helpers.js';
 import type { CellRecord, HistoryCellChange, Worksheet } from '../types/internal';
 import { RowSource, checkMerges, forEachRecordRow, optionSpans, reportRefusedMerges } from './RowSource.js';
@@ -323,8 +323,10 @@ export class Data {
         const cells: [number, number, CellValue | undefined][] = [];
         for (const item of typeof cell === 'string' || 'getAttribute' in cell ? [cell] : Object.values(cell)) {
             if (typeof item === 'string') {
-                const columnId = getIdFromColumnName(item);
-                cells.push([columnId[0], columnId[1], value]);
+                if (isCellName(item)) {
+                    const columnId = getIdFromColumnName(item);
+                    cells.push([columnId[0], columnId[1], value]);
+                }
             } else if ('getAttribute' in item) {
                 const x = item.getAttribute('data-x');
                 const y = item.getAttribute('data-y');
@@ -353,14 +355,9 @@ export class Data {
         const records: HistoryCellChange[] = [];
         const changed: CellRecord[] = [];
         const step = { records, ...(force && { force }) };
-        const isThere = cells.map(({ x, y }) => !!worksheet.records[y]?.[x]);
         worksheet.history.collect(step, () => {
             try {
-                for (const [i, { x, y, value, force }] of cells.entries()) {
-                    // A handler of an earlier change can have deleted the cell
-                    if (isThere[i] && !worksheet.records[y]?.[x]) {
-                        continue;
-                    }
+                for (const { x, y, value, force } of cells) {
                     worksheet.cells.change(x, y, value, records, changed, force);
                 }
             } finally {

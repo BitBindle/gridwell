@@ -57,6 +57,11 @@ export function getIdFromColumnName(id: string): number[] {
     return [code, number];
 }
 
+/** Whether a text is the name of a cell, for example "B3". getIdFromColumnName gives wrong coordinates for other texts. */
+export function isCellName(name: string): boolean {
+    return /^[A-Z]+[1-9][0-9]*$/.test(name);
+}
+
 /**
  * Convert the coordinates of a cell to its name
  * @param cellId - The coordinates, for example [1, 2].

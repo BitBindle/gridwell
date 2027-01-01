@@ -1,5 +1,5 @@
 import { translate } from '../utils/dictionary.js';
-import { getColumnNameFromId, getIdFromColumnName } from '../utils/internalHelpers.js';
+import { getColumnNameFromId, getIdFromColumnName, isCellName } from '../utils/internalHelpers.js';
 import type jspreadsheet from '../jspreadsheet';
 import type { CellRecord, HistoryCellChange, MergeInfo, Worksheet, WorksheetHistoryRecord } from '../types/internal';
 import { mergeProblem } from './RowSource.js';
@@ -1124,7 +1124,7 @@ export class Merges {
         const wanted: [string, number, number][] = [];
         for (const [cellName, spans] of Object.entries(merges as Record<string, unknown>)) {
             const valid =
-                /^[A-Z]+[1-9][0-9]*$/.test(cellName) &&
+                isCellName(cellName) &&
                 Array.isArray(spans) &&
                 spans.length === 2 &&
                 spans.every((span) => Number.isInteger(span) && span > 0) &&

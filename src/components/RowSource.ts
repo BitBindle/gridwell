@@ -1,4 +1,4 @@
-import { getColumnNameFromId, getIdFromColumnName } from '../utils/internalHelpers.js';
+import { getColumnNameFromId, getIdFromColumnName, isCellName } from '../utils/internalHelpers.js';
 import { ColumnSource } from './ColumnSource.js';
 import { MovedText } from './MovedText.js';
 import { RowLayout } from '../utils/rowLayout.js';
@@ -80,7 +80,7 @@ function addRowRange(list: RowRange[], [from, to]: RowRange) {
  * spans two positive whole numbers for more than one cell, and the range inside the sheet.
  */
 export function mergeProblem(name: string, span: readonly unknown[], columns: number, rows: number) {
-    if (!/^[A-Z]+[1-9][0-9]*$/.test(name) || !Array.isArray(span) || span.length !== 2) {
+    if (!isCellName(name) || !Array.isArray(span) || span.length !== 2) {
         return 'Invalid merged properties';
     }
     const [colspan, rowspan] = span as number[];

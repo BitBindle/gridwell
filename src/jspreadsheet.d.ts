@@ -1330,7 +1330,10 @@ declare namespace jspreadsheet {
         /**
          * Occurs after a paste action is performed in the javascript table.
          * @param instance - Instance of the worksheet where the change occurred.
-         * @param pastedInfo - The pasted cells, one item for each cell.
+         * @param pastedInfo - The cells that the paste wrote, in the order of the text, each with its value of the text. A cell
+         * that the paste skips, for example in a hidden column or under a merged range, has no item. A read-only cell, and one
+         * whose change `onbeforechange` cancels, has an item, but keeps its own value. The event has the value of the text, also
+         * when `onbeforechange` returned another one.
          */
         onpaste?: (
             instance: WorksheetInstance,
@@ -2963,7 +2966,7 @@ declare namespace jspreadsheet {
         selection: WorksheetSelection;
 
         /**
-         * Set the data from one column by index.
+         * Set the data from one column by index. Nothing changes when the worksheet does not have the column.
          * @param colNumber - Column index.
          * @param data - New data. Positions with the null value are not changed in the table.
          * @param force - If true, the method also changes the contents of readonly columns.
@@ -3057,7 +3060,7 @@ declare namespace jspreadsheet {
         setReadOnly: (cell: string | HTMLTableCellElement, state: boolean) => void;
 
         /**
-         * Set a row data by index.
+         * Set a row data by index. Nothing changes when the worksheet does not have the row.
          * @param rowNumber - Row index.
          * @param data - New data. Positions with the null value are not changed in the table.
          * @param force - If true, the method also changes the contents of readonly columns.
@@ -3085,7 +3088,7 @@ declare namespace jspreadsheet {
         setStyle(o: Record<string, string | string[]>, k?: null | undefined, v?: null | undefined, force?: boolean, ignoreHistoryAndEvents?: boolean): void;
 
         /**
-         * Change the value of one or more cells.
+         * Change the value of one or more cells. A cell that the worksheet does not have, or a text that is not a cell name, is left out.
          * @param cell - Name of a cell, HTML element that represents a cell or an array whose items can be any of the previous alternatives or objects. When an array item is an object, it must have the cell coordinates ("x" and "y") and can have the cell's new value ("value"), but if does not have it, the "value" parameter is used instead.
          * @param value - New cell value.
          * @param force - If true, changes the value of even read-only cells.
@@ -3097,7 +3100,7 @@ declare namespace jspreadsheet {
         ) => void;
 
         /**
-         * Set a cell value based on its coordinates.
+         * Set a cell value based on its coordinates. Nothing changes when the worksheet does not have the cell.
          * @param x - Cell column index.
          * @param y - Cell row index.
          * @param value - New value.

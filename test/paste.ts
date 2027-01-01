@@ -857,6 +857,118 @@ describe('Download', () => {
     });
 });
 
+describe('onpaste', () => {
+    for (const [name, options, [x, y], text, cells] of [
+        ['of a paste without hidden cells', {}, [1, 1], 'a\tb\nc\td', ['B2 a', 'C2 b', 'B3 c', 'C3 d']],
+        ['after a hidden column', { columns: [{}, { type: 'hidden' }, {}, {}] }, [0, 0], 'a\tb\nc\td', ['A1 a', 'C1 b', 'A2 c', 'C2 d']],
+        ['after a hidden row', { hidden: 1 }, [0, 0], 'a\nb', ['A1 a', 'A3 b']],
+        ['after a merged range', { mergeCells: { A1: [2, 1] } }, [0, 0], 'a\tb', ['A1 a', 'C1 b']],
+        ['of a text with empty values for a merged range', { mergeCells: { A1: [2, 1] } }, [0, 0], 'a\t\tb', ['A1 a', 'C1 b']],
+        ['that the paste adds', {}, [3, 2], 'a\tb\nc\td', ['D3 a', 'E3 b', 'D4 c', 'E4 d']],
+        ['without the values that have no column', { allowInsertColumn: false }, [3, 0], 'a\tb\nc\td', ['D1 a', 'D2 c']],
+    ] as [string, { hidden?: number }, [number, number], string, string[]][]) {
+        it(`gets the cells ${name}`, () => {
+            const events: string[][] = [];
+            const { hidden, ...shared } = options;
+            const [worksheet] = jspreadsheet(root, {
+                worksheets: [{ minDimensions: [4, 3], ...shared }],
+                onpaste: (instance, pasted) => {
+                    events.push(pasted.map(({ x: column, y: row, value }) => `${jspreadsheet.helpers.getCellNameFromCoords(column, row)} ${value}`));
+                    for (const item of pasted) {
+                        expect(instance.getValueFromCoords(item.x, item.y)).to.equal(item.value);
+                    }
+                },
+            });
+            if (hidden !== undefined) {
+                worksheet.hideRow(hidden);
+            }
+            worksheet.paste(x, y, text);
+            expect(events).to.eql([cells]);
+        });
+    }
+});
+
+describe('onpaste with a handler that changes the worksheet', () => {
+    for (const [name, change, cells, at] of [
+        ['moves the cell', (worksheet: Worksheet) => worksheet.insertColumn(1, 0, true), ['C2 x', 'B3 y'], 1],
+        ['moves the cells before the second change', (worksheet: Worksheet) => worksheet.insertRow(1, 0, true), ['B3 x', 'B4 y'], 2],
+        ['deletes the cell', (worksheet: Worksheet) => worksheet.deleteRow(1), ['B3 y'], 1],
+        [
+            'calls setData',
+            (worksheet: Worksheet) =>
+                worksheet.setData([
+                    ['a', 'b'],
+                    ['c', 'd'],
+                    ['e', 'f'],
+                    ['g', 'h'],
+                ]),
+            ['B2 x', 'B3 y'],
+            1,
+        ],
+    ] as [string, (worksheet: Worksheet) => void, string[], number][]) {
+        it(`names the cells that have the values after a handler ${name}`, () => {
+            const items: string[] = [];
+            let count = 0;
+            const [worksheet] = jspreadsheet(root, {
+                worksheets: [{ minDimensions: [2, 4] }],
+                onbeforechange: (instance) => {
+                    if (++count === at) {
+                        change(instance as Worksheet);
+                    }
+                },
+                onpaste: (instance, pasted) => {
+                    for (const { x, y, value } of pasted) {
+                        items.push(`${jspreadsheet.helpers.getCellNameFromCoords(x, y)} ${value}`);
+                        expect(instance.getValueFromCoords(x, y)).to.equal(value);
+                    }
+                },
+            });
+            worksheet.paste(1, 1, 'x\ny');
+            expect(items).to.eql(cells);
+        });
+    }
+
+    it('follows the cells that move after a handler calls setData', () => {
+        const items: string[] = [];
+        let count = 0;
+        const [worksheet] = jspreadsheet(root, {
+            worksheets: [{ minDimensions: [3, 3] }],
+            onbeforechange: (instance) => {
+                count++;
+                if (count === 1) {
+                    instance.setData([
+                        ['a', 'b', 'c'],
+                        ['d', 'e', 'f'],
+                    ]);
+                } else if (count === 3) {
+                    instance.insertRow(1, 0, true);
+                }
+            },
+            onpaste: (instance, pasted) => void items.push(...pasted.map(({ x, y, value }) => `${jspreadsheet.helpers.getCellNameFromCoords(x, y)} ${value}`)),
+        });
+        worksheet.paste(0, 0, '1\t2\t3');
+        expect(items).to.eql(['A2 1', 'B2 2', 'C2 3']);
+        expect(worksheet.getRowData(1)).to.eql(['1', '2', '3']);
+    });
+
+    it('names the first cell of a merged range outside the window of the row source mode', () => {
+        const items: string[] = [];
+        const [worksheet] = jspreadsheet(root, {
+            worksheets: [
+                {
+                    rowSource: { count: 200, row: (y) => [`a${y}`, `b${y}`, `c${y}`, `d${y}`] },
+                    columns: [{}, { type: 'hidden' }, {}, {}],
+                    tableOverflow: true,
+                    mergeCells: { B150: [2, 1] },
+                },
+            ],
+            onpaste: (instance, pasted) => void items.push(...pasted.map(({ x, y, value }) => `${jspreadsheet.helpers.getCellNameFromCoords(x, y)} ${value}`)),
+        });
+        worksheet.paste(0, 149, '1\t2\t3');
+        expect(items).to.eql(['A150 1', 'B150 2', 'D150 3']);
+    });
+});
+
 describe('Paste in a calendar column', () => {
     it('reads a date with the format of the column that gets the value, not of the column at its position in the text', () => {
         const worksheet = jspreadsheet(root, {
