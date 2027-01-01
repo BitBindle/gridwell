@@ -231,7 +231,8 @@ export class Cells {
 
     /**
      * Show a value in a cell, as its column type shows it, and call the render of the column. c is the column whose
-     * options the cell uses, and column its options. With write, the data of the cell gets the value too. It returns the value that the cell shows, which an image column changes to text.
+     * options the cell uses, and column its options. With write, the data of the cell gets the value too. It returns the
+     * value that the cell shows, which an image column changes to text.
      */
     private show(
         x: number,

@@ -199,8 +199,8 @@ export class Columns {
         if (removed.some(({ value }) => value?.length)) {
             view.results = null;
             view.updateResult();
-        } else if (active >= 0 && !view.results) {
-            // The rows of a search or of another filter since the delete stay
+        } else if (active >= 0 && !view.results && !view.filters.some((value) => value?.length)) {
+            // The rows of a search or of another filter since the delete stay. A filter that matches no row has no results.
             view.filters[index + active] = restored[active].value;
             filter.children[index + active + 1].textContent = restored[active].text;
             view.closeFilter(index + active);

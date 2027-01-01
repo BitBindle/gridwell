@@ -766,7 +766,7 @@ export class Pointer {
     extendSelection(e: TargetEvent<MouseEvent>, section: number) {
         const worksheet = this.worksheet;
 
-        let columnId = getIndex(e.target, 'data-x');
+        const columnId = getIndex(e.target, 'data-x');
         const rowId = getIndex(e.target, 'data-y');
         if (worksheet.pointer.resizing || worksheet.pointer.dragging) {
             // ignore
@@ -776,7 +776,6 @@ export class Pointer {
                 // A press that does not select whole columns, for example on the selection corner, keeps the old
                 // value of the field
                 const o = worksheet.selection.columnAnchor();
-                columnId = getIndex(e.target, 'data-x');
                 // The corner of the headers and the nested headers have no column, so the selection stays over them
                 if (o != null && columnId != null) {
                     const d = columnId;

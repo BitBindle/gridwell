@@ -1341,6 +1341,27 @@ describe('The filters and the columns', () => {
         expect([worksheet.view.results, shown()]).to.eql([null, ['d1', 'd2']]);
     });
 
+    it('does not give a filter back next to a newer filter that matches no row any more', () => {
+        const data = [0, 1, 2].map((y) => ['a', 'b', 'c'].map((name) => `${name}${y}`));
+        type List = HTMLElement & { dropdown: { setValue(value: string[]): void; close(): void } };
+        const worksheet = jspreadsheet(root, { worksheets: [{ data, columns: [{}, {}, {}], filters: true }] })[0];
+        const filter = (x: number, value: string) => {
+            worksheet.openFilter(x);
+            const { dropdown } = worksheet.filter!.children[x + 1].querySelector<List>('.jdropdown')!;
+            dropdown.setValue([value]);
+            dropdown.close();
+        };
+        filter(1, 'b1');
+        worksheet.deleteColumn(1, 1);
+        filter(1, 'c2');
+        worksheet.setValue('B3', 'other');
+        worksheet.orderBy(0, 0);
+        worksheet.undo();
+        worksheet.undo();
+        worksheet.undo();
+        expect(worksheet.view.filters).to.eql([null, null, ['c2']]);
+    });
+
     it('keeps the open list of a filter with its column during changes of other columns', () => {
         const data = [
             ['q', 'x', 'x'],
