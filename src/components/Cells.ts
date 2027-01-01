@@ -302,7 +302,10 @@ export class Cells {
                     // The row source mode has values only for the rows of the window
                     forEachRecordRow(worksheet, (row) => {
                         const oldValue = worksheet.options.data[row][c];
-                        worksheet.formulas.forget(c, row);
+                        // The formulas that name the other radios keep their results, because no change calculates them again
+                        if (isChecked(oldValue)) {
+                            worksheet.formulas.forget(c, row);
+                        }
                         worksheet.options.data[row][c] = false;
                         const cell = worksheet.records[row][c];
                         if (row !== Number(y) && isChecked(oldValue) && cell) {

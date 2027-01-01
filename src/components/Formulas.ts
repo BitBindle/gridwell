@@ -118,6 +118,9 @@ export class Formulas {
     /** While attach runs: the results from before it. A formula that would get more values without a cell keeps the old one. */
     private before: Map<string, FormulaResult> | null = null;
 
+    /** Whether the chain had an entry. Without one, attach has nothing to do. A count of the keys of a large chain is slow. */
+    private used = false;
+
     /** True while keepChain runs a change: add does not change the chain then. */
     private paused = false;
 
@@ -126,6 +129,7 @@ export class Formulas {
         if (this.paused) {
             return;
         }
+        this.used = true;
         if (!this.chain[cell]) {
             this.chain[cell] = [];
         }
@@ -537,6 +541,7 @@ export class Formulas {
     /** Forget all results, when all rows of the row source mode go. */
     resetResults() {
         this.results.clear();
+        this.used = Object.keys(this.chain).length > 0;
     }
 
     /** Before a cell changes: forget its result, and those of the formulas that name it, directly or through other formulas. */
@@ -550,7 +555,11 @@ export class Formulas {
             this.results.delete(name);
             this.before?.delete(name);
             for (const dependent of this.chain[name] || []) {
-                names.add(dependent);
+                // A cell with a value in place of its formula stays in the chain. Its dependents do not change.
+                const [column, row] = getIdFromColumnName(dependent);
+                if (isFormula(this.worksheet.options.data[row]?.[column])) {
+                    names.add(dependent);
+                }
             }
         }
     }
@@ -585,17 +594,19 @@ export class Formulas {
     /**
      * Make the cells of rows or columns that come in the windows of the row source mode, or of rows with new values. The data
      * has their values already. The formulas of the other cells that name one of them calculate again, unless other cells that
-     * they name, directly or through other formulas, left the windows in the meantime: these formulas keep their results. Each formula calculates once.
+     * they name, directly or through other formulas, left the windows in the meantime: these formulas keep their results.
+     * Each formula calculates once.
      * @param axis - 1 for rows, 0 for columns.
      * @param positions - The rows or the columns.
      * @param create - Makes the cells.
+     * @param changed - The names of the cells that got another value. The formulas that name them calculate in any case.
      */
-    attach(axis: 0 | 1, positions: number[], create: () => void) {
+    attach(axis: 0 | 1, positions: number[], create: () => void, changed: string[] = []) {
         const { rowSource, options, headers, cells } = this.worksheet;
         const added = new Set(positions);
         const names: string[] = [];
         // Also without a result: the formulas of a circle have none, and the new values can open it
-        if (Object.keys(this.chain).length) {
+        if (this.used) {
             const columns = axis === 0 ? positions : (rowSource!.columns?.attachedColumns() ?? Array.from(headers.keys()));
             for (const y of axis === 1 ? positions : rowSource!.attachedRows()) {
                 for (const x of columns) {
@@ -606,12 +617,18 @@ export class Formulas {
         // Cells outside the windows that give their text to a merged range
         const outside = new Set<string>();
         const calculates = new Map<string, boolean>();
+        const outdated = new Set(
+            this.getDependents(changed, (name) => {
+                const [x, y] = getIdFromColumnName(name);
+                return isFormula(options.data[y]?.[x]);
+            })
+        );
         const order = this.getDependents(names, (name) => {
             if (!calculates.has(name)) {
                 const cell = getIdFromColumnName(name) as [number, number];
                 const [x, y] = cell;
                 const result = this.results.get(name);
-                const calculate = !added.has(cell[axis]) && (!result || this.countMissing(result.cells) <= result.missing);
+                const calculate = !added.has(cell[axis]) && (!result || outdated.has(name) || this.countMissing(result.cells) <= result.missing);
                 if (calculate && !this.worksheet.records[y]?.[x]) {
                     outside.add(name);
                 }
@@ -629,7 +646,9 @@ export class Formulas {
         for (const name of [...order, ...outside]) {
             const result = this.results.get(name);
             if (result) {
-                this.before.set(name, result);
+                if (!outdated.has(name)) {
+                    this.before.set(name, result);
+                }
                 this.results.delete(name);
             }
         }
@@ -651,8 +670,21 @@ export class Formulas {
     /** Forget the formula cells of the rows (axis 1) or columns (axis 0) that left the windows. They calculate when they show. */
     drop(axis: 0 | 1, positions: Set<number>) {
         const { chain, results } = this;
+        // Many cells have the same dependent, for example a sum of a large range
+        const left = new Map<string, boolean>();
+        function stays(dependent: string) {
+            let leaves = left.get(dependent);
+            if (leaves === undefined) {
+                leaves = positions.has(getIdFromColumnName(dependent)[axis]);
+                left.set(dependent, leaves);
+            }
+            return !leaves;
+        }
         for (const name of Object.keys(chain)) {
-            chain[name] = chain[name].filter((dependent) => !positions.has(getIdFromColumnName(dependent)[axis]));
+            if (chain[name].every(stays)) {
+                continue;
+            }
+            chain[name] = chain[name].filter(stays);
             if (!chain[name].length) {
                 delete chain[name];
             }

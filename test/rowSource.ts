@@ -1412,4 +1412,145 @@ describe('The formulas of the row source mode', () => {
         worksheet.refreshRows(2, 2);
         expect(shown(worksheet, [0, 1, 2])).to.eql(['51', '52', '50']);
     });
+
+    it('keeps the running balance when another radio of a column is checked', () => {
+        const { worksheet } = build(
+            { count: 1000, buffer: 8, row: (y) => [1, y ? `=B${y}+A${y + 1}+C${y + 1}` : '=A1+C1', false] },
+            { columns: [{}, {}, { type: 'radio' }] }
+        );
+        for (const y of [5, 10, 15, 20]) {
+            worksheet.scrollToRow(y);
+        }
+        expect(worksheet.records[10]).to.equal(undefined);
+        worksheet.setValueFromCoords(2, 22, true);
+        expect(shown(worksheet, [21, 22, 23])).to.eql(['22', '24', '25']);
+        worksheet.setValueFromCoords(2, 21, true);
+        expect(shown(worksheet, [20, 21, 22, 23])).to.eql(['21', '23', '24', '25']);
+    });
+
+    for (const name of ['setValue', 'refreshRows']) {
+        it(`keeps the results after a value that ${name} put in place of a formula when a cell before it changes`, () => {
+            const values: Record<number, number> = {};
+            const { worksheet } = build({ count: 1000, buffer: 8, row: (y) => [1, values[y] ?? (y ? `=B${y}+A${y + 1}` : '=A1'), ''] });
+            values[4] = 100;
+            if (name === 'setValue') {
+                worksheet.setValue('B5', 100);
+            } else {
+                worksheet.refreshRows(4, 4);
+            }
+            worksheet.setValue('A2', 2);
+            worksheet.scrollToRow(14);
+            expect(worksheet.records[4]).to.equal(undefined);
+            expect(shown(worksheet, [8, 9, 10])).to.eql(['104', '105', '106']);
+        });
+    }
+
+    it('calculates the formulas that name a cell again when refreshRows gives it a formula with cells outside the window', () => {
+        const formulas: Record<number, string> = { 2: '=B2+1' };
+        const { worksheet } = build({ count: 1000, buffer: 5, row: (y) => [y + 1, y === 1 ? (formulas[y] ?? 5) : (formulas[y] ?? ''), ''] });
+        expect(shown(worksheet, [1, 2])).to.eql(['5', '6']);
+        formulas[1] = '=A2+A900';
+        worksheet.refreshRows(1, 1);
+        expect(shown(worksheet, [1, 2])).to.eql(['2', '3']);
+    });
+});
+
+describe('A handler that changes the windows of the row source mode while rows are created', () => {
+    /** The rows of the table, their records and their values are the frozen rows and the window, once each and in order. */
+    function check(worksheet: Worksheet) {
+        const rows = Array.from(worksheet.tbody.querySelectorAll('tr[data-y]'), (row) => Number(row.getAttribute('data-y')));
+        const [from, to] = worksheet.rowWindow()!;
+        const expected = Array.from({ length: worksheet.options.freezeRows || 0 }, (_, y) => y);
+        for (let y = from; y <= to; y++) {
+            if (worksheet.rows[y]) {
+                expected.push(y);
+            }
+        }
+        expect(rows).to.eql(expected);
+        expect(Object.keys(worksheet.options.data).map(Number)).to.eql(expected);
+        for (const y of rows) {
+            expect(worksheet.rows[y].element.isConnected).to.equal(true);
+            expect(worksheet.records[y][0].element.closest('tr')).to.equal(worksheet.rows[y].element);
+        }
+    }
+
+    const calls: [string, (worksheet: Jspreadsheet.WorksheetInstance, y: number) => void, (worksheet: Worksheet) => void][] = [
+        ['setHeight', (w, y) => w.setHeight(y, 60), (w) => expect(w.rows[2].element.style.height).to.equal('60px')],
+        ['hideRow', (w, y) => w.hideRow(y), (w) => expect(w.rows[2]?.element.style.display ?? 'none').to.equal('none')],
+        ['showRow', (w, y) => w.showRow(y), (w) => expect(w.rows[2].element.style.display).to.equal('')],
+        ['scrollToRow in the window', (w, y) => w.scrollToRow(y + 1), (w) => expect(w.rowWindow()![0]).to.be.at.most(2)],
+        ['scrollToRow far away', (w) => w.scrollToRow(700), (w) => expect(!!w.records[700]).to.equal(true)],
+        ['refreshRows', (w, y) => w.refreshRows(y - 1, y), (w) => expect(w.rowWindow()![0]).to.be.at.most(2)],
+        ['resetRows', (w) => w.resetRows({ count: 500 }), (w) => expect(w.rows.length).to.equal(500)],
+        ['setFreeze', (w) => w.setFreeze(2), (w) => expect(w.rows[1].element.classList.contains('jss_frozen_row')).to.equal(true)],
+        ['setMerge', (w, y) => w.setMerge(`B${y + 1}`, 2, 2), (w) => expect(w.records[2][1].element.rowSpan).to.equal(2)],
+    ];
+    for (const [name, call, result] of calls) {
+        for (const event of ['oncreatecell', 'onbeforeformula', 'render'] as const) {
+            it(`creates each row once when ${event} calls ${name}`, () => {
+                let armed = true;
+                const handle = (worksheet: Jspreadsheet.WorksheetInstance, x: number, y: number) => {
+                    if (armed && x === 1 && y === 2) {
+                        armed = false;
+                        call(worksheet, y);
+                    }
+                };
+                const { worksheet } = build(
+                    { count: 1000, row: (y) => [y + 1, `=A${y + 1}`, ''] },
+                    event === 'render' ? { columns: [{}, { render: (td, value, x, y, instance) => handle(instance, Number(x), Number(y)) }, {}] } : {},
+                    {
+                        ...(event === 'oncreatecell' && { oncreatecell: (instance, td, x, y) => handle(instance, Number(x), Number(y)) }),
+                        ...(event === 'onbeforeformula' && {
+                            onbeforeformula: (instance, formula, x, y) => {
+                                handle(instance, Number(x), Number(y));
+                            },
+                        }),
+                    }
+                );
+                expect(armed).to.equal(false);
+                check(worksheet);
+                result(worksheet);
+                worksheet.scrollToRow(60);
+                check(worksheet);
+                worksheet.scrollToRow(0);
+                check(worksheet);
+            });
+        }
+    }
+
+    it('gives each row its height when the handler sets the height of every row', () => {
+        const { worksheet } = build(
+            { count: 1000, row: (y) => [y + 1, '', ''] },
+            {},
+            { oncreatecell: (instance, td, x, y) => void (Number(x) === 0 && instance.setHeight(Number(y), 50)) }
+        );
+        for (const y of [0, 40, 500, 20]) {
+            worksheet.scrollToRow(y);
+            check(worksheet);
+            const [from, to] = worksheet.rowWindow()!;
+            expect([worksheet.rows[from].element.style.height, worksheet.rows[to].element.style.height]).to.eql(['50px', '50px']);
+        }
+    });
+
+    it('keeps no values of rows that are not in the table when the handler throws an error', () => {
+        let armed = false;
+        const { worksheet } = build(
+            { count: 1000, row: (y) => [y + 1, '', ''] },
+            {},
+            {
+                oncreatecell: (instance, td, x, y) => {
+                    if (armed && Number(y) === 42) {
+                        throw new Error('handler');
+                    }
+                },
+            }
+        );
+        armed = true;
+        expect(() => worksheet.scrollToRow(40)).to.throw('handler');
+        const inTable = Array.from(worksheet.tbody.querySelectorAll('tr[data-y]'), (row) => row.getAttribute('data-y'));
+        expect(Object.keys(worksheet.options.data)).to.eql(inTable);
+        armed = false;
+        worksheet.scrollToRow(41);
+        check(worksheet);
+    });
 });

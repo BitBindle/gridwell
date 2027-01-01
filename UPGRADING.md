@@ -1328,3 +1328,7 @@ created. Before, a formula did not find the values of the rows that were added a
 - A checkbox or radio column has its booleans before the first formula calculates, also for values such as the text `"true"`.
 - A formula uses the results that the other cells show. So a running balance stays right when its first rows leave the window
   and when a scroll up brings back rows before it, and each of its formulas calculates once, with one `onbeforeformula`.
+- When a handler calls a method that changes the window while the cells are created, for example `setHeight`, `hideRow`,
+  `scrollToRow`, `refreshRows`, `resetRows`, `setFreeze` or `setMerge` in `oncreatecell`, `onbeforeformula` or a `render`
+  function, the change now comes after all new cells. Before, the table could get rows twice or lose rows.
+- When such a handler throws an error, the rows that are not in the table have no values. The next window creates them.

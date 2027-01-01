@@ -291,6 +291,10 @@ export class ColumnSource {
      * the window. oncolumnwindow occurs when the window changes.
      */
     render(force?: boolean) {
+        this.worksheet.rowSource!.change(() => this.renderWindow(force), true);
+    }
+
+    private renderWindow(force?: boolean) {
         const worksheet = this.worksheet;
         if (!worksheet.content) {
             return;
@@ -356,6 +360,24 @@ export class ColumnSource {
         const worksheet = this.worksheet;
         const source = worksheet.rowSource!;
         const rows = source.attachedRows();
+        const { added, selected } = source.create(() => this.moveColumns(from, to, rows));
+        if (added.length) {
+            const ranges = runs(added.sort((a, b) => a - b));
+            for (const y of selected ? [] : rows) {
+                source.selectRow(y, added);
+            }
+            source.restoreFocus();
+            if (rows.length) {
+                worksheet.dispatch('oncolumnsattached', worksheet, ranges, runs(rows));
+            }
+        }
+        source.updateTabStop();
+    }
+
+    /** Remove and add the columns for moveWindow. Returns the new columns, and whether the merged ranges selected the cells. */
+    private moveColumns(from: number, to: number, rows: number[]) {
+        const worksheet = this.worksheet;
+        const source = worksheet.rowSource!;
         const oldFrom = this.from;
         const oldTo = this.to;
         source.clearMerges();
@@ -466,17 +488,7 @@ export class ColumnSource {
             }
             selected = source.applyMerges();
         });
-        if (added.length) {
-            const ranges = runs(added.sort((a, b) => a - b));
-            for (const y of selected ? [] : rows) {
-                source.selectRow(y, added);
-            }
-            source.restoreFocus();
-            if (rows.length) {
-                worksheet.dispatch('oncolumnsattached', worksheet, ranges, runs(rows));
-            }
-        }
-        source.updateTabStop();
+        return { added, selected };
     }
 
     /**
@@ -484,6 +496,9 @@ export class ColumnSource {
      * and a column right of it to the right edge. A column that shows does not move.
      */
     scrollToColumn(x: number) {
+        if (this.worksheet.rowSource!.defers(() => this.scrollToColumn(x))) {
+            return;
+        }
         const layout = this.layout;
         x = Math.max(0, Math.min(layout.count - 1, Math.floor(Number(x)) || 0));
         const g = this.geometry();
@@ -511,6 +526,9 @@ export class ColumnSource {
 
     /** Read the widths and the hidden columns again, for example after a resize, and render the window. */
     refresh() {
+        if (this.worksheet.rowSource!.defers(() => this.refresh())) {
+            return;
+        }
         this.layout = this.makeLayout();
         this.render(true);
     }
