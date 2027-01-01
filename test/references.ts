@@ -192,7 +192,7 @@ describe('The updateReferences option', () => {
         worksheet.insertRow(1, 0, true);
 
         // The old row 1 is row 2 now, so A2 is 1
-        expect(worksheet.getValueFromCoords(1, 1)).to.equal('=a2*2');
+        expect(worksheet.getValueFromCoords(1, 1)).to.equal('=A2*2');
         expect([worksheet.getCell('B2').textContent, worksheet.getCell('C2').innerHTML, worksheet.getCell('E2').textContent]).to.eql(['2', '<i>=A2</i>', 'R3']);
     });
 });

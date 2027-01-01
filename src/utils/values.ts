@@ -13,6 +13,17 @@ export function isFormula(value: unknown) {
 }
 
 /**
+ * Write the cell names of a formula in upper case, as the grid reads them: "=a1+Sum($b$2:b3)" becomes "=A1+Sum($B$2:B3)". Texts
+ * in quotes, the names of functions and of other worksheets with their cells, and longer names, such as rate1, stay.
+ */
+export function upperCaseNames(formula: string) {
+    return formula.replace(
+        /("(?:[^"]|"")*(?:"|$)|(?:'(?:[^']|'')*'|[\p{L}\p{N}_.]+)!(?:\$?[a-z]+\$?[0-9]+(?::\$?[a-z]+\$?[0-9]+)?)?|'(?:[^']|'')*')|(?<![\p{L}\p{N}_.!$])\$?[a-z]{1,3}\$?[1-9][0-9]*(?![\p{L}\p{N}_.!$]|\s*\()/giu,
+        (match, kept?: string) => kept ?? match.toUpperCase()
+    );
+}
+
+/**
  * The mask of a column: its mask or format, or its locale with the options of Intl.NumberFormat, and its decimal
  * separator.
  * @param o - The column.

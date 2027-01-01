@@ -1277,3 +1277,104 @@ describe('A formula in a column with the type hidden', () => {
         expect(worksheet.getValue('B1')).to.equal('=A1+1');
     });
 });
+
+describe('Cell names in lower case (issue #344)', () => {
+    it('calculates a formula of the data, and gives its names in upper case', () => {
+        const [worksheet] = jspreadsheet(root, { worksheets: [{ data: [['2', '=a1+1', '=b1*2', '=$a$1+A$1+$a1']] }] });
+        expect(worksheet.getRowData(0, true)).to.eql(['2', '3', '6', '6']);
+        expect(worksheet.getRowData(0)).to.eql(['2', '=A1+1', '=B1*2', '=$A$1+A$1+$A1']);
+        worksheet.setValue('A1', '5');
+        expect(worksheet.getRowData(0, true)).to.eql(['5', '6', '12', '15']);
+    });
+
+    it('calculates a formula that the user types, and keeps it through an undo and a redo', () => {
+        const changes: unknown[] = [];
+        const [worksheet] = jspreadsheet(root, {
+            worksheets: [{ data: [['2', '']] }],
+            onbeforechange: (instance, cell, x, y, value) => void changes.push(value),
+            onchange: (instance, cell, x, y, value) => void changes.push(value),
+        });
+        const cell = worksheet.getCell('B1')!;
+        worksheet.openEditor(cell);
+        (cell.children[0] as HTMLInputElement).value = '=a1+1';
+        worksheet.closeEditor(cell, true);
+        expect(cell.textContent).to.equal('3');
+        expect(changes).to.eql(['=A1+1', '=A1+1']);
+        worksheet.undo();
+        expect(cell.textContent).to.equal('');
+        worksheet.redo();
+        expect(cell.textContent).to.equal('3');
+        expect(worksheet.getValue('B1')).to.equal('=A1+1');
+    });
+
+    it('calculates the formulas of a paste, of new rows and columns, of setData and of an onbeforechange handler', () => {
+        const [worksheet] = jspreadsheet(root, {
+            worksheets: [{ data: [['2', '']] }],
+            onbeforechange: (instance, cell, x, y, value) => (value === 'handler' ? '=a1+4' : undefined),
+        });
+        worksheet.paste(1, 0, '=a1+1');
+        expect(worksheet.getCell('B1')!.textContent).to.equal('3');
+        worksheet.setValue('B1', 'handler');
+        expect(worksheet.getCell('B1')!.textContent).to.equal('6');
+        worksheet.insertRow(['1', '=a1+2']);
+        expect(worksheet.getCell('B2')!.textContent).to.equal('4');
+        worksheet.insertColumn(['=a1+3', '=a2+3']);
+        expect(worksheet.getColumnData(2, true)).to.eql(['5', '4']);
+        worksheet.setData([['7', '=a1+1']]);
+        expect(worksheet.getCell('B1')!.textContent).to.equal('8');
+    });
+
+    it('moves the names with an inserted row', () => {
+        const [worksheet] = jspreadsheet(root, { worksheets: [{ data: [['2', '=a1+1']], footers: [['=a1*2', '']] }] });
+        worksheet.insertRow(1, 0, true);
+        expect(worksheet.getValue('B2')).to.equal('=A2+1');
+        expect(worksheet.getCell('B2')!.textContent).to.equal('3');
+        expect(worksheet.tfoot!.textContent).to.equal('4');
+    });
+
+    it('calculates a footer and executeFormula', () => {
+        const [worksheet] = jspreadsheet(root, { worksheets: [{ data: [['2', '3']], footers: [['=a1+b1', '']] }] });
+        expect(worksheet.tfoot!.textContent).to.equal('5');
+        expect(worksheet.executeFormula('=a1*b1')).to.equal(6);
+    });
+
+    it('calculates the formulas in the row source mode, with and without a column window', () => {
+        for (const columnWindow of [false, true]) {
+            const [worksheet] = jspreadsheet(root, {
+                worksheets: [{ rowSource: { count: 100, columnWindow, row: (y) => [`${y}`, `=a${y + 1}+1`] }, columns: [{}, {}], tableOverflow: true }],
+            });
+            expect(worksheet.getCell('B1')!.textContent).to.equal('1');
+            expect(worksheet.getCell('B3')!.textContent).to.equal('3');
+            root.innerHTML = '';
+        }
+    });
+
+    it('keeps the texts in quotes, the functions, the other worksheets and the names that are longer', () => {
+        const [worksheet] = jspreadsheet(root, { worksheets: [{ data: [['']] }], formulaEngine: () => 'x' });
+        for (const [text, expected = text] of [
+            ['="a1"&a1&"say ""b2"" a1"', '="a1"&A1&"say ""b2"" a1"'],
+            ["='a1'&a1", "='a1'&A1"],
+            ['=log10(a1)+log2 (b2)', '=log10(A1)+log2 (B2)'],
+            ['=sheet1!a1:b2+a1', '=sheet1!a1:b2+A1'],
+            ["='my a1'!$a$1+a1", "='my a1'!$a$1+A1"],
+            ['=Übersicht1!a1+größe1'],
+            ['=rate1*1e5+_a1+x.a1+a1.b+a1b+a0'],
+            ['="a1'],
+            ['a1'],
+            [' =a1'],
+            ['=-a1%+(b2)', '=-A1%+(B2)'],
+            ['=aB1+Zz10:$aa$2', '=AB1+ZZ10:$AA$2'],
+        ] as [string, string?][]) {
+            worksheet.setValue('A1', text);
+            expect(worksheet.getValue('A1')).to.equal(expected);
+        }
+    });
+
+    it('keeps the text when the formulas are off', () => {
+        const [worksheet] = jspreadsheet(root, { worksheets: [{ data: [['=a1']], footers: [['=a1']] }], parseFormulas: false });
+        expect(worksheet.getCell('A1')!.textContent).to.equal('=a1');
+        worksheet.setValue('A1', '=b1');
+        expect(worksheet.getValue('A1')).to.equal('=b1');
+        expect(worksheet.tfoot!.textContent).to.equal('=a1');
+    });
+});
