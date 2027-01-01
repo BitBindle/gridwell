@@ -1,5 +1,5 @@
 import { shiftRecords, type Shift } from '../utils/historyShift.js';
-import { injectArray } from '../utils/internalHelpers.js';
+import { getIdFromColumnName, injectArray } from '../utils/internalHelpers.js';
 import { isFormula } from '../utils/values.js';
 import type { CellRecord, HistoryCellChange, WorksheetHistoryRecord, Worksheet } from '../types/internal';
 
@@ -8,6 +8,43 @@ type HistoryProcess = 0 | 1;
 
 /** The changes of a save during an undo, a redo, shiftRows or shiftColumns, each with its cell, which can still move. */
 type KeptSave = { cell: CellRecord; change: HistoryCellChange }[];
+
+type SetValueRecord = Extract<WorksheetHistoryRecord, { action: 'setValue' }>;
+
+/** The changes of cells that one action makes: a setValue, a paste or a fill. */
+type Step = Omit<SetValueRecord, 'action' | 'selection'>;
+
+/** A step that runs, or that waits for addStep. */
+type OpenStep = {
+    step: Step;
+    /** The number of its changes that are in the history already. */
+    added: number;
+    /** The last one of the other changes up to `read` by the coordinates of its cell, for a quick search. */
+    cells: Map<string, HistoryCellChange>;
+    read: number;
+    /** The new values of these changes that a handler gave their cells afterwards. */
+    values: Map<HistoryCellChange, HistoryCellChange['value']>;
+    /** The last column and the last row of these cells and of the cells that their formulas name, or -1. */
+    last: [number, number];
+    /**
+     * The index of the first record that a handler added after the last one of the changes, and the number of the changes then.
+     * These records do not depend on the changes.
+     */
+    handled: { index: number; changes: number } | null;
+};
+
+/** The last column and the last row that a formula names. */
+function getLastReference(value: HistoryCellChange['value']): [number, number] {
+    const last: [number, number] = [-1, -1];
+    if (isFormula(value)) {
+        for (const [, column, row] of `${value}`.matchAll(/\$?([A-Z]+)\$?([0-9]+)/g)) {
+            const cell = getIdFromColumnName(column + row);
+            last[0] = Math.max(last[0], Number(cell[0]));
+            last[1] = Math.max(last[1], Number(cell[1]));
+        }
+    }
+    return last;
+}
 
 /**
  * Whether a record of setValue changed its cell. A formula that only calculated again kept its text, and it calculates
@@ -44,6 +81,12 @@ export class History {
     /** The cells of the changes during a save. A handler of the change can move or remove the cell. */
     private places = new WeakMap<HistoryCellChange, CellRecord>();
 
+    /** The steps that run, the outer one first: a handler of a change can change other cells. */
+    private open: OpenStep[] = [];
+
+    /** The steps that ran, for addStep. */
+    private readonly ran = new WeakMap<Step, OpenStep>();
+
     constructor(worksheet: Worksheet) {
         this.worksheet = worksheet;
     }
@@ -58,15 +101,196 @@ export class History {
                 this.keep(record);
                 return;
             }
-            // Increment and get the current history index
-            const index = ++this.index;
-
-            // Slice the array to discard undone changes
-            this.records = this.records.slice(0, index + 1);
-
-            // Keep history
-            this.records[index] = record;
+            // A handler of an open step made this change. Not some(), because dependsOn also reads the changes of each step.
+            if (this.open.filter((open) => this.dependsOn(record, open)).length) {
+                this.addOpen();
+            }
+            const rest = record.action === 'setValue' ? this.fold(record) : record;
+            if (rest) {
+                for (const open of this.open) {
+                    const changes = open.step.records.length;
+                    if (open.handled?.changes !== changes) {
+                        open.handled = { index: this.index + 1, changes };
+                    }
+                }
+                this.push(rest);
+            }
         }
+    }
+
+    /** Add a record after the last one that was not undone, and drop the undone ones. */
+    private push(record: WorksheetHistoryRecord) {
+        const index = ++this.index;
+        this.records = this.records.slice(0, index + 1);
+        this.records[index] = record;
+    }
+
+    /**
+     * Run the changes of a step, which addStep then adds to the history as one record. An event handler can add records in the
+     * meantime. Undo goes back in the order of the records, so a record that depends on the changes of the step until then, such
+     * as a deleted row, gets them as a record before it. When the handler changes a cell of the step again, its value goes in the
+     * record of the step.
+     * @param step - The step. The changes go to its records, before their onchange handlers run.
+     * @param change - Makes the changes. When it throws, the changes until then get their record.
+     * @returns The result of change.
+     */
+    collect<T>(step: Step, change: () => T): T {
+        // An undo has no records, and the save of an editor during it finds its cells by itself
+        if (this.ignore || this.saving) {
+            return change();
+        }
+        const open: OpenStep = { step, added: 0, cells: new Map(), read: 0, values: new Map(), last: [-1, -1], handled: null };
+        this.ran.set(step, open);
+        this.open.push(open);
+        try {
+            return change();
+        } catch (error) {
+            this.addOpen();
+            throw error;
+        } finally {
+            this.open.splice(this.open.indexOf(open), 1);
+        }
+    }
+
+    /** Add the changes of a step to the history, without those that it has already. A step without changes gets no record. */
+    addStep(step: Step) {
+        const range = this.worksheet.selection.range;
+        const open = this.ran.get(step);
+        const records = open ? this.getChanges(open) : step.records;
+        // After a part of the step, and when a handler gave the cells their old values again, only formulas that calculated again
+        // can remain, which an undo does not change
+        if ((records.length && !open?.added && !open?.values.size) || records.some(isChange) || Object.keys(step.newStyle ?? {}).length) {
+            this.add({ action: 'setValue', ...step, records, selection: range && [...range] });
+        }
+    }
+
+    /** The changes of a step that are not in the history, with the last values of their cells. */
+    private getChanges({ step, added, values }: OpenStep) {
+        return step.records.slice(added).flatMap((change) => {
+            if (!values.has(change)) {
+                return [change];
+            }
+            const value = values.get(change);
+            return value === change.oldValue ? [] : [{ ...change, value }];
+        });
+    }
+
+    /**
+     * Put the changes of a handler to cells of the open steps in these steps.
+     * @returns The record without them, or null when nothing is left.
+     */
+    private fold(record: SetValueRecord): SetValueRecord | null {
+        const rest = record.records.filter((change) => {
+            const name = `${change.x},${change.y}`;
+            const open = isChange(change) && [...this.open].reverse().find(({ cells }) => cells.has(name));
+            if (open) {
+                open.values.set(open.cells.get(name)!, change.value);
+                this.extendLast(open, getLastReference(change.value));
+            }
+            return !open;
+        });
+        if (rest.length === record.records.length) {
+            return record;
+        }
+        return rest.some(isChange) || Object.keys(record.newStyle ?? {}).length ? { ...record, records: rest } : null;
+    }
+
+    /**
+     * Put the changes of the open steps until now in the history. The changes after them get another record. The records that
+     * a handler added after the last one of the changes stay after them, so that an undo of the handler takes back these first.
+     */
+    private addOpen() {
+        const end = this.index + 1;
+        // A step that runs in a handler of another one comes after it
+        for (const open of [...this.open].reverse()) {
+            const { step, handled } = open;
+            const { newStyle, oldStyle, force } = step;
+            const changes = this.getChanges(open);
+            if (changes.some(isChange) || Object.keys(newStyle ?? {}).length) {
+                this.records = this.records.slice(0, ++this.index);
+                this.records.splice(handled?.changes === step.records.length ? handled.index : end, 0, {
+                    action: 'setValue',
+                    records: changes,
+                    ...(force && { force }),
+                    selection: null,
+                    ...(newStyle && { newStyle: { ...newStyle }, oldStyle: { ...oldStyle } }),
+                });
+            }
+            this.dropOpen(open);
+        }
+    }
+
+    /** The changes of an open step until now get no record any more. */
+    private dropOpen(open: OpenStep) {
+        const { records, newStyle = {}, oldStyle = {} } = open.step;
+        for (const name of Object.keys(newStyle)) {
+            delete newStyle[name];
+            delete oldStyle[name];
+        }
+        open.added = records.length;
+        open.read = records.length;
+        open.cells.clear();
+        open.values.clear();
+        open.last = [-1, -1];
+        open.handled = null;
+    }
+
+    /**
+     * Whether an undo of an open step before the undo of the record would give a wrong result: the record moves the cells of the
+     * step, or changes the same styles. See fold for a record that changes the same values.
+     */
+    private dependsOn(record: WorksheetHistoryRecord, open: OpenStep) {
+        const { step, cells } = open;
+        for (; open.read < step.records.length; open.read++) {
+            const change = step.records[open.read];
+            if (isChange(change)) {
+                cells.set(`${change.x},${change.y}`, change);
+                this.extendLast(open, [Number(change.x), Number(change.y)]);
+                this.extendLast(open, getLastReference(change.value));
+                this.extendLast(open, getLastReference(change.oldValue));
+            }
+        }
+        const styles = step.newStyle ?? {};
+        switch (record.action) {
+            case 'setWidth':
+            case 'setHeight':
+            case 'setHeader':
+            case 'setComments':
+                return false;
+            case 'setStyle':
+                return Object.keys(record.newValue).some((name) => name in styles);
+            case 'setValue':
+                return Object.keys(record.newStyle ?? {}).some((name) => name in styles) || this.changesRadios(record, open);
+            // New rows or columns after the cells and after the references of their formulas do not move them
+            case 'insertRow':
+                return this.getLast(open, 1) >= Number(record.rowNumber) + (record.insertBefore ? 0 : 1);
+            case 'insertColumn':
+                return this.getLast(open, 0) >= Number(record.columnNumber) + (record.insertBefore ? 0 : 1);
+            default:
+                return this.getLast(open, 1) >= 0;
+        }
+    }
+
+    /** Whether a record changes a radio column that an open step changed too. A radio also changes the other cells of its column. */
+    private changesRadios(record: SetValueRecord, { cells }: OpenStep) {
+        const { columns } = this.worksheet.options;
+        const radios = new Set(record.records.map(({ x }) => Number(x)).filter((x) => columns?.[x]?.type === 'radio'));
+        return radios.size > 0 && [...cells.values()].some(({ x }) => radios.has(Number(x)));
+    }
+
+    private extendLast({ last }: OpenStep, cell: [number, number]) {
+        last[0] = Math.max(last[0], cell[0]);
+        last[1] = Math.max(last[1], cell[1]);
+    }
+
+    /** The last row (axis 1) or column (axis 0) that an open step changed until now, or -1. */
+    private getLast({ step, last }: OpenStep, axis: 0 | 1) {
+        let max = last[axis];
+        // A paste also gives its styles to read-only cells, which keep their values
+        for (const name of Object.keys(step.newStyle ?? {})) {
+            max = Math.max(max, Number(getIdFromColumnName(name)[axis]));
+        }
+        return max;
     }
 
     /**
@@ -182,6 +406,9 @@ export class History {
     /** Drop all the records. */
     clear() {
         this.kept &&= [];
+        for (const open of this.open) {
+            this.dropOpen(open);
+        }
         this.records = [];
         this.index = -1;
     }
@@ -191,6 +418,8 @@ export class History {
      * before. The records that cannot apply any more are dropped.
      */
     shift(shift: Shift) {
+        // A handler of an open step can call shiftRows
+        this.addOpen();
         const { headers, options, rows } = this.worksheet;
         const lines = shift.axis === 1 ? rows.length : headers.length;
         const size = shift.axis === 1 && options.allowDeletingAllRows === true ? Infinity : lines;
@@ -508,6 +737,8 @@ export class History {
      * Undo last action
      */
     undo() {
+        // An undo in a handler of an open step takes back the last action of the handler, or else the changes of this step
+        this.addOpen();
         const historyRecord = this.apply(() => this.undoRecord());
 
         // Events
@@ -606,6 +837,7 @@ export class History {
      * Redo previously undone action
      */
     redo() {
+        this.addOpen();
         const historyRecord = this.apply(() => this.redoRecord());
 
         // Events

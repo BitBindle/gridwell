@@ -1,0 +1,464 @@
+import { expect } from 'chai';
+
+import jspreadsheet, { type Jspreadsheet, type Worksheet } from './support/jspreadsheet';
+
+// jsdom has no execCommand, which a copy calls. The library does not read its result.
+global.document.execCommand = function execCommandMock() {
+    return true;
+};
+
+const names = () => [
+    ['a1', 'b1'],
+    ['a2', 'b2'],
+    ['a3', 'b3'],
+    ['a4', 'b4'],
+];
+
+describe('The history of changes with handlers that change the worksheet', () => {
+    /** Create a worksheet whose handler runs once, at the change to `new`. */
+    function load(handler: (worksheet: Worksheet, x: number, y: number) => void, options: Partial<Jspreadsheet.WorksheetOptions> = {}) {
+        return jspreadsheet(root, {
+            worksheets: [{ data: names(), ...options }],
+            onchange: (worksheet, cell, x, y, value) => {
+                if (value === 'new') {
+                    handler(worksheet as Worksheet, Number(x), Number(y));
+                }
+            },
+        })[0];
+    }
+
+    /** Undo all the records and redo them. Check the data, and return the number of the records. */
+    function checkUndoAndRedo(worksheet: Worksheet, before: unknown) {
+        const after = worksheet.getData();
+        const steps = worksheet.history.records.length;
+        for (let i = 0; i < steps; i++) {
+            worksheet.undo();
+        }
+        expect(worksheet.getData()).to.eql(before);
+        for (let i = 0; i < steps; i++) {
+            worksheet.redo();
+        }
+        expect(worksheet.getData()).to.eql(after);
+        return steps;
+    }
+
+    const handlers: [string, (worksheet: Worksheet, x: number, y: number) => void][] = [
+        ['inserts a row', (worksheet) => worksheet.insertRow(1, 0, true)],
+        ['inserts a column', (worksheet) => worksheet.insertColumn(1, 0, true)],
+        ['deletes another row', (worksheet) => worksheet.deleteRow(0)],
+        ['deletes the changed row', (worksheet, x, y) => worksheet.deleteRow(y)],
+        ['moves a row', (worksheet) => worksheet.moveRow(0, 3)],
+        ['moves a column', (worksheet) => worksheet.moveColumn(0, 1)],
+        ['sorts the rows', (worksheet) => worksheet.orderBy(0, 1)],
+        ['merges the cell', (worksheet) => worksheet.setMerge('A1', 2, 3)],
+    ];
+
+    for (const [name, handler] of handlers) {
+        it(`undoes a setValue when a handler ${name}`, () => {
+            const worksheet = load(handler);
+            worksheet.setValue('A2', 'new');
+            expect(checkUndoAndRedo(worksheet, names())).to.equal(2);
+        });
+
+        it(`undoes a setValue of more cells when a handler ${name}`, () => {
+            const worksheet = load(handler);
+            worksheet.setValue([
+                { x: 0, y: 1, value: 'first' },
+                { x: 1, y: 1, value: 'new' },
+                { x: 0, y: 2, value: 'last' },
+            ]);
+            expect(checkUndoAndRedo(worksheet, names())).to.equal(3);
+        });
+
+        it(`undoes a paste when a handler ${name}`, () => {
+            const worksheet = load(handler);
+            worksheet.paste(0, 1, 'first\tnew\nlast');
+            expect(checkUndoAndRedo(worksheet, names())).to.equal(3);
+        });
+
+        it(`undoes a fill when a handler ${name}`, () => {
+            const before = names();
+            before[0][0] = 'new';
+            // The fill stops at a cell with a value
+            before[1][0] = '';
+            const worksheet = load(handler, { data: before.map((row) => [...row]) });
+            worksheet.updateSelectionFromCoords(0, 0, 0, 0);
+            worksheet.pointer.fill(worksheet.getCell('A2'), worksheet.getCell('A2'));
+            expect(checkUndoAndRedo(worksheet, before)).to.equal(2);
+        });
+    }
+
+    it('keeps one step for the change when the handler changes the same cell again', () => {
+        const worksheet = load((instance, x, y) => instance.setValueFromCoords(x, y, 'other'));
+        worksheet.paste(0, 0, 'first\nnew\nlast');
+        expect(worksheet.getColumnData(0)).to.eql(['first', 'other', 'last', 'a4']);
+        expect(checkUndoAndRedo(worksheet, names())).to.equal(1);
+    });
+
+    it('keeps one step for the change when the handler changes another cell or adds a last row', () => {
+        const worksheet = load((instance) => {
+            instance.setValue('B4', 'handler');
+            instance.insertRow();
+        });
+        worksheet.paste(0, 0, 'first\nnew\nlast');
+        expect(worksheet.history.records.map(({ action }) => action)).to.eql(['setValue', 'insertRow', 'setValue']);
+        worksheet.undo();
+        expect(worksheet.getColumnData(0)).to.eql(['a1', 'a2', 'a3', 'a4', '']);
+        worksheet.undo();
+        worksheet.undo();
+        expect(worksheet.getData()).to.eql(names());
+    });
+
+    it('gives the styles of a paste to the cells where they were', () => {
+        const before = names();
+        before[1][1] = 'new';
+        const worksheet = load((instance) => instance.insertRow(1, 0, true), { data: before.map((row) => [...row]) });
+        const red = () =>
+            Object.entries(worksheet.getStyle() as Record<string, string>)
+                .filter(([, style]) => style?.includes('red'))
+                .map(([cell]) => cell);
+        worksheet.setStyle('B1', 'color', 'red');
+        worksheet.updateSelectionFromCoords(1, 0, 1, 1);
+        worksheet.copy();
+        worksheet.updateSelectionFromCoords(0, 1, 0, 1);
+        worksheet.paste(0, 1, 'b1\nnew');
+        expect(worksheet.getColumnData(0)).to.eql(['', 'a1', 'b1', 'new', 'a4']);
+        while (worksheet.history.index > 0) {
+            worksheet.undo();
+        }
+        expect(worksheet.getData()).to.eql(before);
+        expect(red()).to.eql(['B1']);
+    });
+
+    for (const [name, remove, column] of [
+        ['rows', (worksheet: Worksheet) => worksheet.deleteRow(1, 3), ['first']],
+        ['columns', (worksheet: Worksheet) => worksheet.deleteColumn(0), ['new', 'b2', 'b3', 'b4']],
+    ] as const) {
+        it(`leaves out the changes of cells whose ${name} a handler deletes`, () => {
+            const change = (action: (worksheet: Worksheet) => void) => {
+                const worksheet = load(remove, { allowInsertRow: false, allowInsertColumn: false });
+                action(worksheet);
+                expect(worksheet.getColumnData(0)).to.eql(column);
+                checkUndoAndRedo(worksheet, names());
+            };
+            change((worksheet) => worksheet.paste(0, 0, name === 'rows' ? 'first\tnew\nx\ty\nz' : 'first\tnew\tx'));
+            change((worksheet) =>
+                worksheet.setValue([
+                    { x: 0, y: 0, value: 'first' },
+                    { x: 1, y: 0, value: 'new' },
+                    ...(name === 'rows' ? [{ x: 0, y: 3, value: 'x' }] : [{ x: 1, y: 1, value: 'y' }]),
+                ])
+            );
+        });
+    }
+
+    it('moves the change when a handler calls shiftRows', () => {
+        const worksheet = load((instance) => instance.shiftRows(0, 1, true));
+        worksheet.setValue('A2', 'new');
+        worksheet.undo();
+        expect(worksheet.getColumnData(0)).to.eql(['', 'a1', 'a2', 'a3', 'a4']);
+    });
+
+    it('has no record of a change before a setData of a handler', () => {
+        const shown = () => [
+            ['x', 'y'],
+            ['z', ''],
+        ];
+        const worksheet = load((instance) => instance.setData(shown()));
+        worksheet.setValue('A2', 'new');
+        expect(worksheet.history.records).to.eql([]);
+        worksheet.undo();
+        expect(worksheet.getData()).to.eql(shown());
+    });
+
+    it('undoes a change whose handler throws', () => {
+        const worksheet = load(() => {
+            throw new Error('handler');
+        });
+        expect(() => worksheet.setValue('A2', 'new')).to.throw('handler');
+        expect(worksheet.getValue('A2')).to.equal('new');
+        worksheet.undo();
+        expect(worksheet.getData()).to.eql(names());
+    });
+
+    it('undoes and redoes a formula when a handler inserts a row or a column after it', () => {
+        for (const [insert, formula] of [
+            [(worksheet: Worksheet) => worksheet.insertRow(1, 0), '=SUM(B2:B3)'],
+            [(worksheet: Worksheet) => worksheet.insertColumn(1, 1), '=C1'],
+        ] as const) {
+            for (const [first, next] of [
+                [formula, 'new'],
+                ['', formula],
+            ]) {
+                let armed = false;
+                const [worksheet] = jspreadsheet(root, {
+                    worksheets: [
+                        {
+                            data: [
+                                ['total', first, '3'],
+                                ['x', '1', ''],
+                                ['y', '2', ''],
+                            ],
+                        },
+                    ],
+                    onchange: (instance) => {
+                        if (armed) {
+                            armed = false;
+                            insert(instance as Worksheet);
+                        }
+                    },
+                });
+                const before = worksheet.getData();
+                armed = true;
+                worksheet.setValue('B1', next);
+                checkUndoAndRedo(worksheet, before);
+            }
+        }
+    });
+
+    it('undoes and redoes a radio when a handler changes the radios of the column again', () => {
+        const values = [0, 1, 2].flatMap((y) => [true, false].map((value) => [y, value] as const));
+        for (const user of values) {
+            for (const handler of [...values.map((value) => [value]), ...values.flatMap((first) => values.map((next) => [first, next]))]) {
+                let armed = false;
+                const [worksheet] = jspreadsheet(root, {
+                    worksheets: [{ data: [[true], [false], [false]], columns: [{ type: 'radio' }] }],
+                    onchange: (instance) => {
+                        if (armed) {
+                            armed = false;
+                            for (const [y, value] of handler) {
+                                (instance as Worksheet).setValueFromCoords(0, y, value);
+                            }
+                        }
+                    },
+                });
+                const before = worksheet.getData();
+                armed = true;
+                worksheet.setValueFromCoords(0, ...user);
+                checkUndoAndRedo(worksheet, before);
+                root.innerHTML = '';
+            }
+        }
+    });
+
+    it('leaves out the cells of a fill that a handler deletes', () => {
+        const worksheet = load((instance, x, y) => y === 1 && instance.deleteRow(3), { data: [['new'], [''], [''], ['']] });
+        const before = worksheet.getData();
+        worksheet.updateSelectionFromCoords(0, 0, 0, 0);
+        worksheet.pointer.fill(worksheet.getCell('A2'), worksheet.getCell('A4'));
+        expect(worksheet.getColumnData(0)).to.eql(['new', 'new', 'new']);
+        checkUndoAndRedo(worksheet, before);
+    });
+
+    it('takes back the change itself when a handler calls undo', () => {
+        const worksheet = load((instance) => instance.undo());
+        worksheet.setValue('B1', 'first');
+        worksheet.insertRow(1, 0, true);
+        const before = worksheet.getData();
+        worksheet.setValue('A3', 'new');
+        expect(worksheet.getData()).to.eql(before);
+        worksheet.undo();
+        worksheet.undo();
+        expect(worksheet.getData()).to.eql(names());
+    });
+
+    for (const [name, handler, expected] of [
+        ['inserts a row before', (worksheet: Worksheet) => worksheet.insertRow(1, 0, true), ['', 'a1', 'new', 'a3', 'a4']],
+        ['moves', (worksheet: Worksheet) => worksheet.moveRow(1, 3), ['a1', 'a3', 'a4', 'new']],
+        ['deletes', (worksheet: Worksheet) => worksheet.deleteRow(1), ['a1', 'a3', 'a4']],
+        ['gives new data to', (worksheet: Worksheet) => worksheet.setData([['x'], ['y']]), ['x', 'new']],
+        ['gives fewer rows to', (worksheet: Worksheet) => worksheet.setData([['x']]), ['x']],
+    ] as const) {
+        it(`changes the same cell when an onbeforechange handler ${name} its row`, () => {
+            let armed = true;
+            const [worksheet] = jspreadsheet(root, {
+                worksheets: [{ data: names() }],
+                onbeforechange: (instance) => {
+                    if (armed) {
+                        armed = false;
+                        handler(instance as Worksheet);
+                    }
+                },
+            });
+            worksheet.setValue('A2', 'new');
+            expect(worksheet.getColumnData(0)).to.eql(expected);
+            if (worksheet.history.records.length) {
+                while (worksheet.history.index >= 0) {
+                    worksheet.undo();
+                }
+                expect(worksheet.getColumnData(0)).to.eql(name.startsWith('gives') ? ['x', 'y'] : ['a1', 'a2', 'a3', 'a4']);
+            }
+        });
+    }
+
+    it('takes back the last action of the handler when the handler calls undo after it', () => {
+        for (const action of [
+            (worksheet: Worksheet) => worksheet.setValue('B4', 'other'),
+            (worksheet: Worksheet) => worksheet.insertRow(),
+            (worksheet: Worksheet) => worksheet.insertColumn(),
+            (worksheet: Worksheet) => worksheet.setStyle('A1', 'color', 'red'),
+            (worksheet: Worksheet) => worksheet.insertRow(1, 0, true),
+        ]) {
+            const worksheet = load((instance) => {
+                action(instance);
+                instance.undo();
+            });
+            const changed = names();
+            changed[0][0] = 'first';
+            changed[1][0] = 'new';
+            worksheet.setValue([
+                { x: 0, y: 0, value: 'first' },
+                { x: 0, y: 1, value: 'new' },
+            ]);
+            expect(worksheet.getData()).to.eql(changed);
+            expect(worksheet.getStyle('A1')).to.not.contain('red');
+            worksheet.undo();
+            expect(worksheet.getData()).to.eql(names());
+            expect(worksheet.history.index).to.equal(-1);
+            root.innerHTML = '';
+        }
+    });
+
+    it('takes back the action of the inner handler when two handlers run', () => {
+        const worksheet = jspreadsheet(root, {
+            worksheets: [{ data: names() }],
+            onchange: (instance, cell, x, y, value) => {
+                if (value === 'new') {
+                    instance.setValue('B1', 'inner');
+                } else if (value === 'inner') {
+                    instance.setValue('B4', 'other');
+                    instance.undo();
+                }
+            },
+        })[0];
+        worksheet.setValue('A2', 'new');
+        expect([worksheet.getValue('A2'), worksheet.getValue('B1'), worksheet.getValue('B4')]).to.eql(['new', 'inner', 'b4']);
+        worksheet.undo();
+        expect([worksheet.getValue('A2'), worksheet.getValue('B1')]).to.eql(['new', 'b1']);
+        worksheet.undo();
+        expect(worksheet.getData()).to.eql(names());
+    });
+
+    it('has no record of a change whose value the handler refuses', () => {
+        const worksheet = load((instance, x, y) => instance.setValueFromCoords(x, y, 'a2'));
+        worksheet.setValue('A2', 'new');
+        expect(worksheet.getData()).to.eql(names());
+        expect(worksheet.history.records).to.eql([]);
+    });
+
+    it('keeps one step for a paste of formulas that adds rows or columns', () => {
+        for (const [data, mergeCells, text, action] of [
+            [
+                [
+                    ['Title', '', 'x'],
+                    ['1', '2', '3'],
+                ],
+                { A1: [2, 1] },
+                '=A2\t=B2\t=C2',
+                'insertColumn',
+            ],
+            [
+                [
+                    ['T', '1'],
+                    ['', '2'],
+                    ['U', '3'],
+                ],
+                { A1: [1, 2] },
+                '=B1\n=B2\n=B3',
+                'insertRow',
+            ],
+        ] as [string[][], Record<string, [number, number]>, string, string][]) {
+            const [worksheet] = jspreadsheet(root, { worksheets: [{ data, mergeCells }] });
+            worksheet.paste(0, 0, text);
+            expect(worksheet.history.records.map((record) => record.action)).to.eql([action, 'setValue']);
+            root.innerHTML = '';
+        }
+    });
+
+    it('gives the style of a pasted value to the cell that an onbeforechange handler moved', () => {
+        let armed = false;
+        const [worksheet] = jspreadsheet(root, {
+            worksheets: [{ data: names() }],
+            onbeforechange: (instance) => {
+                if (armed) {
+                    armed = false;
+                    instance.insertRow(1, 0, true);
+                }
+            },
+        });
+        worksheet.setStyle('A1', 'color', 'red');
+        worksheet.updateSelectionFromCoords(0, 0, 0, 0);
+        worksheet.copy();
+        worksheet.updateSelectionFromCoords(1, 1, 1, 1);
+        armed = true;
+        worksheet.paste(1, 1, 'a1');
+        expect(worksheet.getValue('B3')).to.equal('a1');
+        expect(worksheet.getStyle('B3')).to.contain('red');
+        expect(worksheet.getStyle('B2')).to.not.contain('red');
+    });
+
+    it('gives the styles back after a paste whose handler moves the cell to the place of the next value', () => {
+        const worksheet = load((instance) => instance.insertColumn(1, 0, true), { data: [['new', 'x'], ['']] });
+        worksheet.setStyle('A1', 'color', 'red');
+        worksheet.updateSelectionFromCoords(0, 0, 1, 0);
+        worksheet.copy();
+        worksheet.updateSelectionFromCoords(0, 1, 0, 1);
+        worksheet.paste(0, 1, 'new\tx');
+        while (worksheet.history.index > 0) {
+            worksheet.undo();
+        }
+        expect(worksheet.getData()).to.eql([
+            ['new', 'x'],
+            ['', ''],
+        ]);
+        expect(worksheet.getStyle('A1')).to.contain('red');
+        expect(worksheet.getStyle('A2')).to.not.contain('red');
+    });
+
+    for (const [name, first] of [
+        ['another cell', (w: Worksheet) => w.setValue('B3', 'h')],
+        ['a width', (w: Worksheet) => w.setWidth(0, 200)],
+        ['a last row', (w: Worksheet) => void w.insertRow()],
+    ] as [string, (worksheet: Worksheet) => void][]) {
+        it(`takes back only the two actions of the handler, the first one on ${name}, when it calls undo twice`, () => {
+            const data = [
+                ['a', 'b'],
+                ['c', 'd'],
+                ['e', 'f'],
+            ];
+            const worksheet = load(
+                (instance) => {
+                    first(instance);
+                    instance.insertRow(1, 0, true);
+                    instance.undo();
+                    instance.undo();
+                },
+                { data: structuredClone(data) }
+            );
+            worksheet.setValue('A2', 'new');
+            expect(worksheet.getData()).to.eql([data[0], ['new', 'd'], data[2]]);
+            worksheet.undo();
+            expect(worksheet.getData()).to.eql(data);
+        });
+    }
+
+    it('gives a new column to the value of a paste after the columns that a handler deleted', () => {
+        const data = [['a', 'b', 'c', 'd']];
+        const worksheet = load((instance) => instance.deleteColumn(2, 2), { data: structuredClone(data) });
+        worksheet.paste(1, 0, 'x\tnew\ty');
+        expect(worksheet.getData()).to.eql([['a', 'x', 'y']]);
+        while (worksheet.history.index >= 0) {
+            worksheet.undo();
+        }
+        expect(worksheet.getData()).to.eql(data);
+    });
+
+    it('has no record of a paste that has no cell', () => {
+        const [worksheet] = jspreadsheet(root, { worksheets: [{ data: [['a']], allowInsertRow: false, allowInsertColumn: false }] });
+        worksheet.setValue('A1', 'b');
+        worksheet.undo();
+        worksheet.paste(5, 5, 'x');
+        worksheet.redo();
+        expect(worksheet.getData()).to.eql([['b']]);
+    });
+});

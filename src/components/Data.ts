@@ -14,6 +14,9 @@ import type { CellValue, WorksheetInstance } from '../jspreadsheet';
 export class Data {
     readonly worksheet: Worksheet;
 
+    /** How many times the worksheet got new data, which makes all its cells again. */
+    loads = 0;
+
     constructor(worksheet: Worksheet) {
         this.worksheet = worksheet;
     }
@@ -117,6 +120,7 @@ export class Data {
             worksheet.searchInput.value = '';
         }
         worksheet.records = [];
+        this.loads++;
         // The new cells add their formulas again
         worksheet.formulas.chain = {};
         worksheet.history.clear();
@@ -296,14 +300,22 @@ export class Data {
 
         const records: HistoryCellChange[] = [];
         const changed: CellRecord[] = [];
-        try {
-            for (const { x, y, value, force } of cells) {
-                worksheet.cells.change(x, y, value, records, changed, force);
+        const step = { records, ...(force && { force }) };
+        const isThere = cells.map(({ x, y }) => !!worksheet.records[y]?.[x]);
+        worksheet.history.collect(step, () => {
+            try {
+                for (const [i, { x, y, value, force }] of cells.entries()) {
+                    // A handler of an earlier change can have deleted the cell
+                    if (isThere[i] && !worksheet.records[y]?.[x]) {
+                        continue;
+                    }
+                    worksheet.cells.change(x, y, value, records, changed, force);
+                }
+            } finally {
+                // Update all formulas in the chain, once after all changes, also when a handler throws
+                worksheet.formulas.updateChain(changed, records);
             }
-        } finally {
-            // Update all formulas in the chain, once after all changes, also when a handler throws
-            worksheet.formulas.updateChain(changed, records);
-        }
+        });
 
         // Nothing changed, for example in a read-only cell
         if (!records.length) {
@@ -311,12 +323,7 @@ export class Data {
         }
 
         // Update history
-        worksheet.history.add({
-            action: 'setValue',
-            records,
-            ...(force && { force }),
-            selection: worksheet.selection.range && [...worksheet.selection.range],
-        });
+        worksheet.history.addStep(step);
 
         // Update table with custom configurations if applicable
         this.updateTable();
