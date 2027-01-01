@@ -1189,7 +1189,7 @@ declare namespace jspreadsheet {
          * @param td - Td tag of the cell whose editor was opened.
          * @param colIndex - Column index of the cell whose editor was opened.
          * @param rowIndex - Row index of the cell whose editor was opened.
-         * @param editorValue - Value that was in the editor. It is undefined when the value was not saved.
+         * @param editorValue - Value that was in the editor, or the value of the cell when the user changed nothing. It is undefined when the value was not saved.
          * @param wasSaved - Whether the value which was in the editor was saved in the cell or not.
          */
         oneditionend?: (
@@ -1220,7 +1220,8 @@ declare namespace jspreadsheet {
          * - `hideRow` or `hideColumn` hides the cell, or `setWidth` gives its column the width 0.
          * - The cell is the first cell of a merged range over hidden columns, and it now shows with another column.
          *
-         * `setData` and the deletion of the cell close the editor without a save and without this event. On a scroll, an
+         * `setData` and the deletion of the cell close the editor without a save and without this event. The event does not
+         * occur while the editor saves either, for example when an `onchange` handler of the save hides the row. On a scroll, an
          * editor that floats over the grid closes and saves before the row leaves, so only the text editor gets the event
          * then. The event also occurs while `ignoreEvents` is set, for example during an undo or `shiftRows`. The edit is
          * a change of the user, so the handler, `oneditionend` and the events of the save then occur as without
@@ -2678,7 +2679,7 @@ declare namespace jspreadsheet {
         /**
          * Move a column.
          *
-         * This method returns false if the "This action will destroy any existing merged cells. Are you sure?" dialog receives a negative response.
+         * This method returns false if the "This action will destroy any existing merged cells. Are you sure?" dialog receives a negative response. It also returns false, and changes nothing, when the table does not have one of the two places.
          * @param o - Column index.
          * @param d - New column index.
          */
@@ -2687,7 +2688,7 @@ declare namespace jspreadsheet {
         /**
          * Move a row.
          *
-         * This method returns false if the "This action will destroy any existing merged cells. Are you sure?" or "This action will clear your search results. Are you sure?" dialogs receive a negative response.
+         * This method returns false if the "This action will destroy any existing merged cells. Are you sure?" or "This action will clear your search results. Are you sure?" dialogs receive a negative response. It also returns false, and changes nothing, when the table does not have one of the two places.
          * @param o - Row index.
          * @param d - New row index.
          */
@@ -3029,7 +3030,7 @@ declare namespace jspreadsheet {
         setHeight: (row: number, height: number) => void;
 
         /**
-         * Merge cells.
+         * Merge cells. It merges nothing, and shows a message, when the range goes past the last row or column, or crosses another merged range.
          * @param cellName - Name of a cell. If it is a falsy value, this method merges the selected cells in the table and ignores all parameters of this method.
          * @param colspan - Number of columns this merge occupies.
          * @param rowspan - Number of rows this merge occupies.

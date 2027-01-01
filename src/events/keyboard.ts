@@ -1,6 +1,14 @@
 import libraryBase from '../utils/libraryBase.js';
-import { getElement } from './helpers.js';
+import { getEdit, getElement, startsEdit, type Edit } from './helpers.js';
 import type { TargetEvent } from '../types/internal';
+
+/** The edit at the start of each key. */
+const edits = new WeakMap<Event, Edit | null>();
+
+/** Keep the open editor before the key reaches it, because an editor with its own keys, such as a calendar, can close first. */
+export function keyDownStart(event: Event) {
+    edits.set(event, getEdit());
+}
 
 export function keyDownControls(e: TargetEvent<KeyboardEvent>) {
     // Keys on the worksheet tabs, on the button to add a worksheet, on the toolbar and on the context menu do not go to the
@@ -42,8 +50,15 @@ export function keyDownControls(e: TargetEvent<KeyboardEvent>) {
             }
         }
 
-        if (current.editor.isOpen()) {
+        // The key is for the editor that it closed. An editor that a handler opened gets no line break from Enter and keeps
+        // the focus at Tab.
+        const before = edits.get(e as unknown as Event) ?? null;
+        if (!startsEdit(before) && current.editor.isOpen()) {
             current.keyboard.editorKeys(e);
+        }
+        if (startsEdit(before)) {
+            e.preventDefault();
+            return;
         }
 
         if (!current.editor.isOpen() && current.selection.range) {

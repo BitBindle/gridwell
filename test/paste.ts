@@ -1079,7 +1079,8 @@ describe('The paste of empty cells', () => {
 
     it('pastes each copied cell in another worksheet', () => {
         const from = load();
-        const to = jspreadsheet(document.body.appendChild(document.createElement('div')), {
+        const element = document.body.appendChild(document.createElement('div'));
+        const to = jspreadsheet(element, {
             worksheets: [{ data: [['x'], ['y'], ['z'], ['last']] }],
         })[0];
         for (const [first, pasted] of [
@@ -1093,7 +1094,8 @@ describe('The paste of empty cells', () => {
             expect(to.getColumnData(0)).to.eql(pasted);
             to.undo();
         }
-        jspreadsheet.destroy(to.element.closest('div.jss_container')!.parentElement as Jspreadsheet.JspreadsheetInstanceElement);
+        jspreadsheet.destroy(element as unknown as Jspreadsheet.JspreadsheetInstanceElement);
+        element.remove();
     });
 
     for (const [name, column, value, shown] of [

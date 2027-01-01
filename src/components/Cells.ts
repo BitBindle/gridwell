@@ -622,7 +622,7 @@ export class Cells {
             if (column?.type === 'hidden') {
                 // showColumn can show the column
                 td.style.display = worksheet.headers[i]?.style.display ?? 'none';
-                td.textContent = value as string;
+                td.textContent = this.parseValue(i, j, value, td) as string;
             } else if (column && (column.type === 'checkbox' || column.type === 'radio')) {
                 // Create input
                 const element = document.createElement('input');

@@ -462,3 +462,20 @@ describe('The history of changes with handlers that change the worksheet', () =>
         expect(worksheet.getData()).to.eql([['b']]);
     });
 });
+
+describe('The undo of deleteColumn', () => {
+    it('gives the cells their read-only state and the arrow of their dropdown back', () => {
+        const [worksheet] = jspreadsheet(root, { worksheets: [{ data: [['a', 'x', 'c']], columns: [{}, { type: 'dropdown', source: ['x'] }, {}] }] });
+        worksheet.setReadOnly('B1', true);
+        worksheet.updateSelectionFromCoords(1, 0, 1, 0);
+        worksheet.deleteColumn(1);
+        expect(worksheet.isReadOnly('B1')).to.equal(false);
+        for (let i = 0; i < 2; i++) {
+            worksheet.undo();
+            expect(worksheet.isReadOnly('B1')).to.equal(true);
+            expect([...worksheet.getCell('B1').classList].sort()).to.eql(['jss_dropdown', 'readonly']);
+            expect(worksheet.headers[1].classList.contains('selected')).to.equal(false);
+            worksheet.redo();
+        }
+    });
+});

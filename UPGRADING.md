@@ -1273,6 +1273,38 @@ the text of the search, and closes an open filter list. Before, a filter or a se
 cell does. Before, the other cell kept its input and lost its value on the screen. A second `openEditor` on the same cell
 changes nothing.
 
+## An editor without a change keeps the value of its cell
+
+When the user opens an editor and closes it without a change, the cell keeps its value, and no `onchange` occurs. Before, the
+save wrote the value as the editor gives it, for example `a &amp; b` for the HTML `a & b`, an ISO date for a date in another
+format, and `"true"` for `true`. `oneditionend` now gets the value of the cell then, for example `5` and not `"5"`, and an empty
+text and not `0` for an empty numeric cell. A calendar with the option `today` still gives an empty cell the day of today. A
+calendar without the option `time` keeps the time of a date when its day does not change. Enter and Tab in a calendar, and Enter in
+a color picker, choose the marked day or color, as before, also when the cell is empty or has another value. With the option
+`readonly: false`, a calendar whose input is empty or has another text keeps the value of the cell.
+
+`oneditionend` now occurs after the end of the edit: `editor.isOpen()` is `false` and the cell has no class `editor`. So a
+handler can open another editor. This editor does not get the key that closed the one before, such as Enter or Tab, and it stays
+open after the press on a cell that closed the one before. This press then selects no cell. An editor that the handler opens in
+another worksheet or spreadsheet closes at the press.
+
+A handler of the save, for example `onchange`, can now delete the row of the editor, call `setData` or open another editor.
+Before, this threw an error. So can a handler of `oneditionstart`, which has then no editor for a deleted cell. When a handler of
+the save or of `oneditionstart` opens another editor during an `openEditor`, the editor of the handler stays open, and
+`openEditor` opens none. After a long press, the release of the finger can close the editor of the handler.
+
+When a handler of the save throws, the edit now ends too, without `oneditionend`. When `closeEditor` of a custom editor throws,
+the editor stays open, as before. `oneditordetach` no longer occurs when a handler of the save moves or hides the cell. Escape no
+longer saves a custom editor that closes at the blur of its input.
+
+`openEditor` opens no editor in a cell that does not show, for example in a hidden row, or on another page. Before, the editor was
+outside the table. When an `oncreateeditor` handler closes the editor or opens another one, the cell keeps its value, which the
+editor does not have yet. Before, an empty value was saved, or the open threw an error. When such a handler throws, the editor
+closes without a save, with `oneditionend`. Before, it stayed open and empty.
+
+`orderBy` now sorts the row of an open editor by the text that its cell shows without the editor. Before, a text editor sorted
+it as an empty cell.
+
 ## The text of an open editor that an undo closes has its own undo step
 
 An `undo()` or a `redo()` of the application can take the row of an open editor out of the table, for example to another
@@ -1286,6 +1318,27 @@ not change adds no record.
 `moveRow` and `moveColumn` keep an editor in the moved row or column open, with its text and the focus. Before, the move took
 the focus from the editor in a browser. A text editor then saved and closed, and `moveRow` wrote the text in another row. The
 other editors stayed open without the focus.
+
+## onpaste gets the cells that the paste wrote
+
+`onpaste` gave each value of the text the place that it has in a paste without hidden cells and merged ranges. With a hidden
+column B, a paste of two values at A1 gave A1 and B1, but the values went to A1 and C1. Now each item has the column and the row
+of the cell that got the value, also when a handler of the paste moved this cell. Rows that a search or a filter hides count as
+hidden too. These values have no item now:
+
+- A value that the paste leaves out, for example the one of a covered cell, or one that has no column or row because the
+  worksheet cannot add one.
+- A `null` in the rows that `onbeforepaste` returns, and the values after it in its row, which the paste does not write.
+- A value whose cell a handler deleted.
+
+In all other pastes, the items are the same as before.
+
+## setValue leaves out a cell that the worksheet does not have
+
+`setValue`, `setValueFromCoords`, `setRowData` and `setColumnData` threw an error for a cell, a row or a column that the
+worksheet does not have. Now they change nothing there, and the other cells of a list still get their values. `setRowData(-1, …)`
+no longer writes in the first row, and `setValue` leaves out a text that is not a cell name in upper case, such as `A0`, `12`
+or `A1:B2`. Before, it could change another cell. It also leaves out `A01` and `A$1`, which changed A1 before. Use `A1`.
 
 ## An undo is right after an event handler changed the worksheet
 
@@ -1372,23 +1425,25 @@ The paste knows the covered cells of a copy from a worksheet of the same page, a
 many rows and columns. Of another text, for example of an `onbeforepaste` handler, only the empty values have no effect on a
 covered cell.
 
-## onpaste gets the cells that the paste wrote
+## Calls for places outside the table change nothing
 
-`onpaste` gave each value of the text the place that it has in a paste without hidden cells and merged ranges. With a hidden
-column B, a paste of two values at A1 gave A1 and B1, but the values went to A1 and C1. Now each item has the column and the row
-of the cell that got the value, also when a handler of the paste moved this cell. Rows that a search or a filter hides count as
-hidden too. These values have no item now:
+- `moveRow` and `moveColumn` return `false` and change nothing when the table does not have one of the two places. Before, they
+  threw an error, and `moveRow` left the rows in a wrong state.
+- `setMerge` shows the message "Invalid merged properties" and merges nothing when the range goes past the last row or column, as
+  in the row source mode. Before, it threw an error.
 
-- A value that the paste leaves out, for example the one of a covered cell, or one that has no column or row because the
-  worksheet cannot add one.
-- A `null` in the rows that `onbeforepaste` returns, and the values after it in its row, which the paste does not write.
-- A value whose cell a handler deleted.
+## Formulas of hidden columns, and of cells that an insert adds
 
-In all other pastes, the items are the same as before.
+- A formula in a column with the type `hidden` shows its result from the build, and calculates when a cell that it names changes.
+  Before, its cell had the text of the formula until another formula named it or its value changed. `getValue`, `getData` and the
+  other methods with `processed: true` give the result now, and the mask of the column applies. So `onbeforeformula` and a
+  `formulaEngine` of the application get the formulas of hidden columns too.
+- A formula that names a cell after the last row or column calculates when `insertRow` or `insertColumn` adds this cell with a
+  value, and when an undo removes it.
+- The undo of an insert in the middle of a range, such as `A1:A3`, gives its formula the result of the old range again. Before, the
+  formula kept the result with the new cell.
 
-## setValue leaves out a cell that the worksheet does not have
+## The undo of deleteColumn keeps the state of the cells
 
-`setValue`, `setValueFromCoords`, `setRowData` and `setColumnData` threw an error for a cell, a row or a column that the
-worksheet does not have. Now they change nothing there, and the other cells of a list still get their values. `setRowData(-1, …)`
-no longer writes in the first row, and `setValue` leaves out a text that is not a cell name in upper case, such as `A0`, `12`
-or `A1:B2`. Before, it could change another cell. It also leaves out `A01` and `A$1`, which changed A1 before. Use `A1`.
+The cells of the column have their class names again: they are read-only when they were before, and a dropdown cell has its arrow,
+a cell with a comment its marker, and a sorted column the arrow of its header. The classes of `options.classes` come back too.
