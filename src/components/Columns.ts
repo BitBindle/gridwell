@@ -961,9 +961,8 @@ export class Columns {
 
             // A column of width 0 shows no cell, so the tab stop leaves it, as after hideColumn
             if ((Array.isArray(width) ? width : [width]).some((w) => Number(w) === 0)) {
-                worksheet.selection.updateTabStop();
                 // An editor in such a column detaches, as after hideColumn
-                worksheet.editor.settle();
+                worksheet.selection.leaveHidden();
             }
         }
     }
@@ -1059,9 +1058,9 @@ export class Columns {
 
         worksheet.resetSelection();
 
-        // The tab stop of the grid can be in a hidden column, and the editor of a hidden cell detaches
-        worksheet.selection.updateTabStop();
-        worksheet.editor.settle();
+        // The editor of a hidden cell detaches, and the tab stop of the grid can be in a hidden column. The tab stop gets
+        // the focus when no editor is open.
+        worksheet.selection.leaveHidden();
     }
 
     /**

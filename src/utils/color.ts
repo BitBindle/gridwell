@@ -1,4 +1,5 @@
 import { translate } from './dictionary.js';
+import { onPressOutside } from './pressOutside.js';
 
 /** The colors that the color picker shows when it is given none: the colors of Material Design, by shade. */
 const materialPalette = [
@@ -251,6 +252,9 @@ export class ColorPicker {
     // The element that shows the picker while it has the class jcolor-focus
     private readonly container: HTMLElement & { color?: ColorPicker };
 
+    /** Stops listening for a press outside of the open control. */
+    private stopListening: (() => void) | null = null;
+
     // The cells of the grid, by color
     private readonly cells = new Map<string, HTMLTableCellElement>();
 
@@ -340,8 +344,11 @@ export class ColorPicker {
         }
 
         this.container.classList.add('jcolor-focus');
-        document.addEventListener('mousedown', this.pressOutside, true);
-        document.addEventListener('touchstart', this.pressOutside, true);
+        this.stopListening?.();
+        this.stopListening = onPressOutside(
+            (path) => path.includes(this.container) || path.includes(this.element),
+            () => this.close()
+        );
 
         this.select(this.options.value);
         if (/^#[0-9a-f]{6}$/i.test(this.options.value)) {
@@ -371,8 +378,8 @@ export class ColorPicker {
      * @returns The color.
      */
     close(ignoreEvents?: boolean) {
-        document.removeEventListener('mousedown', this.pressOutside, true);
-        document.removeEventListener('touchstart', this.pressOutside, true);
+        this.stopListening?.();
+        this.stopListening = null;
 
         if (this.isOpened()) {
             const hadFocus = this.container.contains(document.activeElement);
@@ -577,14 +584,6 @@ export class ColorPicker {
     private focusOut = (e: FocusEvent) => {
         const next = e.relatedTarget as Node | null;
         if (next && !this.container.contains(next) && next !== this.element) {
-            this.close();
-        }
-    };
-
-    /** A press outside the picker and its element closes it. */
-    private pressOutside = (e: Event) => {
-        const path = e.composedPath();
-        if (!path.includes(this.container) && !path.includes(this.element)) {
             this.close();
         }
     };

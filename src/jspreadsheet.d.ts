@@ -1189,7 +1189,7 @@ declare namespace jspreadsheet {
          * @param td - Td tag of the cell whose editor was opened.
          * @param colIndex - Column index of the cell whose editor was opened.
          * @param rowIndex - Row index of the cell whose editor was opened.
-         * @param editorValue - Value that was in the editor. It is undefined when the value was not saved.
+         * @param editorValue - Value that was in the editor, or the value of the cell when the user changed nothing. It is undefined when the value was not saved.
          * @param wasSaved - Whether the value which was in the editor was saved in the cell or not.
          */
         oneditionend?: (
@@ -1220,7 +1220,8 @@ declare namespace jspreadsheet {
          * - `hideRow` or `hideColumn` hides the cell, or `setWidth` gives its column the width 0.
          * - The cell is the first cell of a merged range over hidden columns, and it now shows with another column.
          *
-         * `setData` and the deletion of the cell close the editor without a save and without this event. On a scroll, an
+         * `setData` and the deletion of the cell close the editor without a save and without this event. The event does not
+         * occur while the editor saves either, for example when an `onchange` handler of the save hides the row. On a scroll, an
          * editor that floats over the grid closes and saves before the row leaves, so only the text editor gets the event
          * then. The event also occurs while `ignoreEvents` is set, for example during an undo or `shiftRows`. The edit is
          * a change of the user, so the handler, `oneditionend` and the events of the save then occur as without
