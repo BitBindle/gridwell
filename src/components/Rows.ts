@@ -452,8 +452,9 @@ export class Rows {
      * @param mixed - The number of rows, or the data of one new row.
      * @param rowNumber - The row next to which the rows go. The last row by default.
      * @param insertBefore - Put the rows before that row instead of after it.
+     * @param spare - The rows are for minSpareRows: their record belongs to the change that needs them.
      */
-    insert(mixed?: number | string | jspreadsheet.CellValue[], rowNumber?: number | string, insertBefore?: boolean | number): false | undefined {
+    insert(mixed?: number | string | jspreadsheet.CellValue[], rowNumber?: number | string, insertBefore?: boolean | number, spare = false): false | undefined {
         const worksheet = this.worksheet;
 
         // The application changes the rows of the row source mode, and calls resetRows
@@ -578,6 +579,7 @@ export class Rows {
                 rowData,
                 rowNode,
                 ...(merges && { merges }),
+                ...(spare && { spare }),
             };
             worksheet.history.add(historyRecord);
 

@@ -1517,6 +1517,18 @@ Before, it showed an empty page.
 The cells of the column have their class names again: they are read-only when they were before, and a dropdown cell has its arrow,
 a cell with a comment its marker, and a sorted column the arrow of its header. The classes of `options.classes` come back too.
 
+## The spare rows and columns belong to the change that adds them
+
+An undo of a change also removes the rows of `minSpareRows` and the columns of `minSpareCols` that the change added, and its redo adds
+them again. Before, they had their own step. So the first Ctrl+Z after an edit in the last row took back only the new spare row,
+which the worksheet added again at once, and a redo added one row more. `onundo` and `onredo` do not occur for these rows and
+columns any more, and the spare rows and columns of new data have no step.
+
+After Ctrl+Z, Ctrl+Y or a button of the toolbar removes the selected row or column, the nearest cell that shows is selected. Before, no cell was selected, so
+the next Ctrl+Z did nothing. `undo()` and `redo()` still remove this selection.
+
+`paste` returns `false` and changes nothing for a place before the first row or column. Before, it threw an error.
+
 ## The cell names of a formula are in upper case
 
 A formula with a cell name in lower case, such as `=a1+1`, showed `#ERROR`. Now the worksheet writes the cell names of each new

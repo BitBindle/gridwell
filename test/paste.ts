@@ -1704,3 +1704,12 @@ describe('A copy of merged ranges', () => {
         expect(worksheet.getData()).to.eql([['', 'a', 'b', 'x', 'd']]);
     });
 });
+
+describe('paste before the first cell', () => {
+    it('changes nothing', () => {
+        const [worksheet] = jspreadsheet(root, { worksheets: [{ data: [['a']] }] });
+        expect(worksheet.paste(-1, 0, 'x')).to.equal(false);
+        expect(worksheet.paste(0, -1, 'x')).to.equal(false);
+        expect(worksheet.getData()).to.eql([['a']]);
+    });
+});

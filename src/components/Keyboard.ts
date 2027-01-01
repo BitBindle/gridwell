@@ -178,11 +178,11 @@ export class Keyboard {
             e.preventDefault();
         } else if (e.which === 89) {
             // Ctrl + Y
-            worksheet.redo();
+            worksheet.selection.keep(() => worksheet.redo());
             e.preventDefault();
         } else if (e.which === 90) {
             // Ctrl + Z
-            worksheet.undo();
+            worksheet.selection.keep(() => worksheet.undo());
             e.preventDefault();
         } else if (e.which === 67) {
             // Ctrl + C

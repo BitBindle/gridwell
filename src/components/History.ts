@@ -46,6 +46,11 @@ function getLastReference(value: HistoryCellChange['value']): [number, number] {
     return last;
 }
 
+/** Whether a record is an insert for minSpareRows or minSpareCols, which belongs to the record before it. */
+function isSpare(record: WorksheetHistoryRecord | undefined) {
+    return !!record && 'spare' in record && record.spare === true;
+}
+
 /**
  * Whether a record of setValue changed its cell. A formula that only calculated again kept its text, and it calculates
  * again after the cells that it names have their values.
@@ -77,6 +82,9 @@ export class History {
 
     /** True during the save of the open editor in run: add keeps the record in kept. */
     private saving = false;
+
+    /** Whether an undo or a redo runs. */
+    private applying = false;
 
     /** The cells of the changes during a save. A handler of the change can move or remove the cell. */
     private places = new WeakMap<HistoryCellChange, CellRecord>();
@@ -120,6 +128,10 @@ export class History {
 
     /** Add a record after the last one that was not undone, and drop the undone ones. */
     private push(record: WorksheetHistoryRecord) {
+        // The spare rows and columns of new data belong to no change, so they stay
+        if (isSpare(record) && !this.canUndo()) {
+            return;
+        }
         const index = ++this.index;
         this.records = this.records.slice(0, index + 1);
         this.records[index] = record;
@@ -425,13 +437,19 @@ export class History {
         const size = shift.axis === 1 && options.allowDeletingAllRows === true ? Infinity : lines;
         const undoable = shiftRecords(this.records.slice(0, this.index + 1).reverse(), shift, true, size).reverse();
         const redoable = shiftRecords(this.records.slice(this.index + 1), shift, false, size);
-        this.records = [...undoable, ...redoable];
+        // Without the change that the spare rows belong to, the next records do not fit the table
+        this.records = isSpare(redoable[0]) ? undoable : [...undoable, ...redoable];
         this.index = undoable.length - 1;
     }
 
     /** Whether there is a record to undo. */
     canUndo() {
-        return this.index >= 0;
+        // shiftRows can drop the change that the spare rows belong to
+        let { index } = this;
+        while (index >= 0 && isSpare(this.records[index])) {
+            index--;
+        }
+        return index >= 0;
     }
 
     /** Whether there is a record to redo. */
@@ -724,15 +742,33 @@ export class History {
         worksheet.columns.refreshFiltered(columnIndex, removed, restored);
     }
 
+    /**
+     * Whether updateTable adds no spare rows and columns. An undo and a redo apply their records, and an open step adds them at
+     * its end, so that they belong to it. A save of the open editor in the meantime is a change of the user, which adds them.
+     */
+    holdsSpare() {
+        return (this.applying || this.open.length > 0) && !this.saving;
+    }
+
     /** Apply a record, without events and without a new record for it. */
     private apply<T>(change: () => T): T {
         const spreadsheet = this.worksheet.parent;
         const { ignoreEvents } = spreadsheet;
+        const { applying } = this;
         spreadsheet.ignoreEvents = true;
+        this.applying = true;
         try {
             return this.run(change);
         } finally {
             spreadsheet.ignoreEvents = !!ignoreEvents;
+            this.applying = applying;
+        }
+    }
+
+    /** Redo the spare rows and columns that belong to the last record. */
+    private redoSpare() {
+        while (isSpare(this.records[this.index + 1])) {
+            this.redoRecord();
         }
     }
 
@@ -742,7 +778,18 @@ export class History {
     undo() {
         // An undo in a handler of an open step takes back the last action of the handler, or else the changes of this step
         this.addOpen();
-        const historyRecord = this.apply(() => this.undoRecord());
+        const historyRecord = this.apply(() => {
+            while (this.canUndo() && isSpare(this.records[this.index])) {
+                this.undoRecord();
+            }
+            const { index } = this;
+            const record = this.undoRecord();
+            // A move that was cancelled keeps its spare rows
+            if (record && this.index === index) {
+                this.redoSpare();
+            }
+            return record;
+        });
 
         // Events
         this.worksheet.dispatch('onundo', this.worksheet, historyRecord);
@@ -841,7 +888,11 @@ export class History {
      */
     redo() {
         this.addOpen();
-        const historyRecord = this.apply(() => this.redoRecord());
+        const historyRecord = this.apply(() => {
+            const record = this.redoRecord();
+            this.redoSpare();
+            return record;
+        });
 
         // Events
         this.worksheet.dispatch('onredo', this.worksheet, historyRecord);

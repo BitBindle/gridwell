@@ -135,6 +135,28 @@ describe('Render the cells', () => {
         }
     });
 
+    it('reads the HTML of a cell only once in the page when parseHTML is on, so that its images load once', () => {
+        const html = '<img alt="once">';
+        const { set, get } = Object.getOwnPropertyDescriptor(window.Element.prototype, 'innerHTML')!;
+        const elements: string[] = [];
+        Object.defineProperty(window.Element.prototype, 'innerHTML', {
+            configurable: true,
+            get,
+            set(this: Element, value: string) {
+                if (value === html && this.ownerDocument.defaultView) {
+                    elements.push(this.localName);
+                }
+                set!.call(this, value);
+            },
+        });
+        try {
+            jspreadsheet(root, { parseHTML: true, worksheets: [{ data: [[html]] }] });
+        } finally {
+            Object.defineProperty(window.Element.prototype, 'innerHTML', { configurable: true, get, set });
+        }
+        expect(elements).to.eql(['td']);
+    });
+
     it('shows nothing for undefined when parseHTML is on', () => {
         for (const type of ['hidden', 'text'] as const) {
             const [worksheet] = jspreadsheet(root, {

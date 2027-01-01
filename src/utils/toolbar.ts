@@ -90,7 +90,7 @@ function getHistoryItems(spreadsheet: Spreadsheet): jspreadsheet.ToolbarItem[] {
             onclick() {
                 const worksheet = spreadsheet.getWorksheetInstance();
 
-                worksheet.undo();
+                worksheet.selection.keep(() => worksheet.undo());
             },
         },
         {
@@ -99,7 +99,7 @@ function getHistoryItems(spreadsheet: Spreadsheet): jspreadsheet.ToolbarItem[] {
             onclick() {
                 const worksheet = spreadsheet.getWorksheetInstance();
 
-                worksheet.redo();
+                worksheet.selection.keep(() => worksheet.redo());
             },
         },
         {

@@ -749,6 +749,11 @@ export class Clipboard {
     paste(x: number, y: number, data: string) {
         const worksheet = this.worksheet;
 
+        // The worksheet can add rows and columns only after the last ones
+        if (x < 0 || y < 0) {
+            return false;
+        }
+
         // Controls
         const isCopy = worksheet.clipboard.matches(data);
 

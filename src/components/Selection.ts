@@ -17,6 +17,18 @@ function isFocusLost() {
     return !active || active === document.body;
 }
 
+/** The position nearest to `from` that shows, of `count` positions, or null. */
+function nearest(from: number, count: number, shows: (index: number) => boolean) {
+    for (let distance = 0; distance <= Math.max(from, count); distance++) {
+        for (const index of [from - distance, from + distance]) {
+            if (index >= 0 && index < count && shows(index)) {
+                return index;
+            }
+        }
+    }
+    return null;
+}
+
 /** The corner of the selection that moves: 0 for the cell in selection.range[0] and [1], 1 for the cell in [2] and [3]. */
 type Corner = 0 | 1;
 
@@ -849,6 +861,10 @@ export class Selection {
         const [activeX, activeY] = source.shownCell(a, b);
         if (worksheet.records[activeY]?.[activeX]) {
             this.updateActiveCell(activeX, activeY, origin);
+        } else if (worksheet.tbody.contains(this.getActiveElement()) && !worksheet.editor.isOpen()) {
+            // The focus leaves the cell of the old selection, for example in a frozen row. It goes to the new cell when its row
+            // comes in the window.
+            source.focusTable();
         }
 
         if (previousState === 0) {
@@ -1292,9 +1308,33 @@ export class Selection {
     }
 
     /**
+     * Run an undo or a redo of the user, which can remove the selected rows or columns. The keys need a selection, so the
+     * nearest cell that shows gets it, and the next key works too.
+     */
+    keep(change: () => void) {
+        const worksheet = this.worksheet;
+        const before = this.range;
+        change();
+        // The row source mode inserts and removes no rows and columns
+        if (!before || this.range || worksheet.rowSource || libraryBase.jspreadsheet.current !== worksheet) {
+            return;
+        }
+        const { results } = worksheet.view;
+        const x = nearest(
+            before[0],
+            worksheet.headers.length,
+            (i) => worksheet.options.columns[i]?.type !== 'hidden' && worksheet.cols[i].colElement.style.display !== 'none'
+        );
+        const y = nearest(before[1], worksheet.rows.length, (j) => worksheet.rows[j].element.style.display !== 'none' && (!results || results.includes(j)));
+        if (x !== null && y !== null) {
+            worksheet.updateSelectionFromCoords(x, y);
+        }
+    }
+
+    /**
      * The focused element in the document or in the shadow root of the worksheet
      */
-    private getActiveElement() {
+    getActiveElement() {
         const worksheet = this.worksheet;
 
         const root = worksheet.table.getRootNode() as Document | ShadowRoot;
