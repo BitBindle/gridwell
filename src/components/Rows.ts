@@ -1,5 +1,5 @@
 import { translate } from '../utils/dictionary.js';
-import { toNumber } from '../utils/internalHelpers.js';
+import { findLeft, toNumber } from '../utils/internalHelpers.js';
 import type jspreadsheet from '../jspreadsheet';
 import type { Worksheet, WorksheetHistoryRecord } from '../types/internal';
 import { toGrid } from '../utils/zoom.js';
@@ -887,48 +887,49 @@ export class Rows {
                     }
 
                     // Clear any search
-                    if (worksheet.options.search === true) {
-                        if (worksheet.view.results && worksheet.view.results.length !== worksheet.rows.length) {
-                            if (
-                                worksheet.quiet ||
-                                askConfirm(worksheet.parent.config, translate('This action will clear your search results. Are you sure?'))
-                            ) {
-                                const places = this.clearSearch(getPositions(rowNumber, numOfRows));
-                                const start = rowNumber;
-                                if (places.some((place, i) => place !== start + i)) {
-                                    // The rows that are left, until the first one that now has another row before it
-                                    const left = places.filter((place) => place !== null);
-                                    const count = left.findIndex((place, i) => place !== left[0] + i);
-                                    numOfRows = count < 0 ? left.length : count;
-                                    if (!numOfRows) {
-                                        return false;
-                                    }
-                                    rowNumber = left[0];
-                                    onbeforedeleterowRecords = getPositions(rowNumber, numOfRows);
-                                }
-                                if (worksheet.options.allowDeletingAllRows !== true && worksheet.rows.length === numOfRows) {
-                                    keepsLastRow = true;
-                                    numOfRows--;
-                                    if (!numOfRows) {
-                                        console.error('Jspreadsheet: It is not possible to delete the last row');
-                                        return false;
-                                    }
-                                }
-                            } else {
-                                return false;
-                            }
-                        }
+                    const clears = worksheet.options.search === true && !!worksheet.view.results && worksheet.view.results.length !== worksheet.rows.length;
+                    if (
+                        clears &&
+                        !worksheet.quiet &&
+                        !askConfirm(worksheet.parent.config, translate('This action will clear your search results. Are you sure?'))
+                    ) {
+                        return false;
+                    }
 
+                    // Handlers of the save of the editor and of its close can change the rows and the ranges
+                    const rows = worksheet.rows.slice(rowNumber, rowNumber + numOfRows);
+                    if (clears) {
+                        worksheet.resetSearch();
+                    }
+                    if (worksheet.options.search === true) {
                         worksheet.view.results = null;
+                    }
+
+                    // An editor in a deleted row closes without a save
+                    let [first, count] = findLeft(rows, worksheet.rows, (row) => row.y);
+                    worksheet.editor.closeIn(1, first, first + count - 1);
+                    [first, count] = findLeft(rows, worksheet.rows, (row) => row.y);
+                    if (!count) {
+                        return false;
+                    }
+                    const changed = first !== rowNumber || count !== numOfRows || worksheet.rows.length !== lastRow + 1;
+                    rowNumber = first;
+                    numOfRows = count;
+                    if (worksheet.options.allowDeletingAllRows !== true && worksheet.rows.length === numOfRows) {
+                        keepsLastRow = true;
+                        numOfRows--;
+                    }
+                    if (changed) {
+                        onbeforedeleterowRecords = getPositions(rowNumber, numOfRows);
                     }
 
                     // After the questions, so that a cancel logs nothing
                     if (keepsLastRow) {
                         console.error('Jspreadsheet: It is not possible to delete the last row');
                     }
-
-                    // An editor in a deleted row closes without a save. A handler of this can change the ranges.
-                    worksheet.editor.closeIn(1, rowNumber, rowNumber + numOfRows - 1);
+                    if (!numOfRows) {
+                        return false;
+                    }
 
                     // After the questions, so that a cancel keeps the ranges
                     const merges = worksheet.merges.removeCrossed(worksheet.merges.inRows(rowNumber, rowNumber + numOfRows - 1));

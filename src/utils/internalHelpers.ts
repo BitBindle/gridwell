@@ -107,3 +107,27 @@ export function toNumber(value: unknown): number | undefined {
     }
     return NaN;
 }
+
+/**
+ * Find rows or columns next to each other again, after a handler that can move, insert and delete some.
+ * @param lines - The rows or columns.
+ * @param all - The rows or columns of the table now.
+ * @param getPosition - Gives the position that a row or column has, or had before it was deleted.
+ * @returns The first position and the number of the ones to change: the first one that is left and the ones next to it.
+ */
+export function findLeft<T>(lines: T[], all: T[], getPosition: (line: T) => number): [first: number, count: number] {
+    const places = lines.filter((line) => all[getPosition(line)] === line).map(getPosition);
+    if (!places.length) {
+        return [0, 0];
+    }
+    const left = new Set(places);
+    let [first] = places;
+    while (left.has(first - 1)) {
+        first--;
+    }
+    let count = 1;
+    while (left.has(first + count)) {
+        count++;
+    }
+    return [first, count];
+}
