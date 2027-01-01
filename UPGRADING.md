@@ -1280,11 +1280,13 @@ save wrote the value as the editor gives it, for example `a &amp; b` for the HTM
 format, and `"true"` for `true`. `oneditionend` now gets the value of the cell then, for example `5` and not `"5"`, and an empty
 text and not `0` for an empty numeric cell. A calendar with the option `today` still gives an empty cell the day of today. A
 calendar without the option `time` keeps the time of a date when its day does not change. Enter and Tab in a calendar, and Enter in
-a color picker, choose the marked day or color, as before, also when the cell is empty or has another value.
+a color picker, choose the marked day or color, as before, also when the cell is empty or has another value. With the option
+`readonly: false`, a calendar whose input is empty or has another text keeps the value of the cell.
 
 `oneditionend` now occurs after the end of the edit: `editor.isOpen()` is `false` and the cell has no class `editor`. So a
 handler can open another editor. This editor does not get the key that closed the one before, such as Enter or Tab, and it stays
-open after the press on a cell that closed the one before. This press then selects no cell.
+open after the press on a cell that closed the one before. This press then selects no cell. An editor that the handler opens in
+another worksheet or spreadsheet closes at the press.
 
 A handler of the save, for example `onchange`, can now delete the row of the editor, call `setData` or open another editor.
 Before, this threw an error. So can a handler of `oneditionstart`, which has then no editor for a deleted cell. When a handler of
@@ -1297,7 +1299,8 @@ longer saves a custom editor that closes at the blur of its input.
 
 `openEditor` opens no editor in a cell that does not show, for example in a hidden row, or on another page. Before, the editor was
 outside the table. When an `oncreateeditor` handler closes the editor or opens another one, the cell keeps its value, which the
-editor does not have yet. Before, an empty value was saved, or the open threw an error.
+editor does not have yet. Before, an empty value was saved, or the open threw an error. When such a handler throws, the editor
+closes without a save, with `oneditionend`. Before, it stayed open and empty.
 
 `orderBy` now sorts the row of an open editor by the text that its cell shows without the editor. Before, a text editor sorted
 it as an empty cell.

@@ -132,6 +132,27 @@ export function getEdit(): Edit | null {
     return editor?.isOpen() ? { editor, opens: editor.opens } : null;
 }
 
+/** What a press or a touch is on, and the edit at its start. */
+export type Press = {
+    edit: Edit | null;
+    section: ReturnType<typeof getElement>;
+    /** Whether the element belongs to a spreadsheet. */
+    isObject: boolean;
+};
+
+/**
+ * Read a press before it reaches an open editor. A dropdown, a calendar or a color picker closes first, and a handler of its save
+ * can take the element out of the document, for example with setData.
+ */
+export function getPress(event: Event): Press {
+    const target = event.composedPath()[0];
+    return {
+        edit: getEdit(),
+        section: target instanceof Element ? getElement(target as HTMLElement) : [0, 0],
+        isObject: target instanceof Element && !!target.closest('.jss_object'),
+    };
+}
+
 /**
  * Whether the edit `before` ended, and one of its event handlers opened an editor in the active worksheet. The key or the press
  * that ended the edit is not for this editor.

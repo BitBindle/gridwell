@@ -2,6 +2,7 @@ import { translate } from './dictionary.js';
 import { formatDate, parseDate, toDateParts } from './dates.js';
 import { createId } from './ids.js';
 import { getPopupSide } from './position.js';
+import { onPressOutside } from './pressOutside.js';
 
 /** The input of a calendar, which keeps its calendar. */
 export type CalendarElement = HTMLInputElement & { calendar?: Calendar };
@@ -99,6 +100,9 @@ export class Calendar {
 
     /** Whether the user removed the date. The calendar can have opened without one, for a text that is not a date. */
     removed = false;
+
+    /** Stops listening for a press outside of the open control. */
+    private stopListening: (() => void) | null = null;
 
     /** Whether the user typed in the input. */
     private typed = false;
@@ -294,8 +298,11 @@ export class Calendar {
 
         this.container.classList.add('jcalendar-focus');
         this.element.setAttribute('aria-expanded', 'true');
-        document.addEventListener('mousedown', this.pressOutside, true);
-        document.addEventListener('touchstart', this.pressOutside, true);
+        this.stopListening?.();
+        this.stopListening = onPressOutside(
+            (path) => path.includes(this.container) || path.includes(this.element),
+            () => this.close()
+        );
 
         // Under the input, or over it when there is no room under it in the window or in the element that scrolls. The
         // calendar is two pixels away from the input, and it stops at the edge of the room when it does not fit.
@@ -330,8 +337,8 @@ export class Calendar {
      * @returns The date, as the text "YYYY-MM-DD HH:MI:SS" or as it was given, or an empty text.
      */
     close(ignoreEvents?: boolean) {
-        document.removeEventListener('mousedown', this.pressOutside, true);
-        document.removeEventListener('touchstart', this.pressOutside, true);
+        this.stopListening?.();
+        this.stopListening = null;
 
         if (this.isOpened()) {
             this.container.classList.remove('jcalendar-focus');
@@ -782,12 +789,4 @@ export class Calendar {
         this.render();
         return true;
     }
-
-    /** A press outside the calendar and its input closes it. */
-    private pressOutside = (e: Event) => {
-        const path = e.composedPath();
-        if (!path.includes(this.container) && !path.includes(this.element)) {
-            this.close();
-        }
-    };
 }

@@ -3,6 +3,7 @@ import { setDictionary } from './utils/dictionary.js';
 
 import { createSpreadsheet } from './utils/factory.js';
 import { destroyEvents } from './events/index.js';
+import { forgetTouch } from './events/touch.js';
 
 import * as helpers from './utils/helpers.js';
 import version from './utils/version.js';
@@ -104,6 +105,9 @@ libraryBase.jspreadsheet.destroy = (
             worksheet.rowManager.stopFreeze();
             worksheet.rowSource?.stop();
         }
+
+        // So does the last touch
+        forgetTouch();
 
         element.spreadsheet = null;
         element.innerHTML = '';

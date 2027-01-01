@@ -1739,7 +1739,8 @@ describe('The close of an editor', () => {
         expect(worksheet.getColumnData(0)).to.eql([2, 2, 1]);
         worksheet.openEditor(worksheet.getCell('B1') as HTMLTableCellElement);
         worksheet.setValue('B1', 'zz');
-        expect(worksheet.editor.getCellText()).to.equal('zz!');
+        worksheet.orderBy(1, 0);
+        expect(worksheet.getColumnData(1)).to.eql(['y', 'z', 'zz']);
     });
 
     it('saves the date that onopen of the calendar sets', () => {
@@ -1955,6 +1956,54 @@ describe('The close of an editor', () => {
                 expect(press('C1')).to.equal(false);
                 expect(worksheet.editor.isOpen()).to.equal(false);
                 expect(worksheet.selection.range).to.eql([2, 0, 2, 0]);
+            });
+        }
+    }
+
+    for (const type of ['dropdown', 'calendar', 'color'] as const) {
+        it(`keeps the editor of a ${type} cell that a handler opens during a tap`, async () => {
+            let ends = 0;
+            const column: Jspreadsheet.Column = { type, source: ['x', 'y'] };
+            const worksheet = jspreadsheet(root, {
+                worksheets: [{ data: [['', '', 'c']], columns: [column, column, {}] }],
+                oneditionend: (instance) => {
+                    if (!ends++) {
+                        instance.openEditor(instance.getCell('B1')!);
+                    }
+                },
+            })[0];
+            await tick();
+            const tap = (element: HTMLElement) => {
+                element.dispatchEvent(new window.Event('touchstart', { bubbles: true }));
+                element.dispatchEvent(new window.Event('touchend', { bubbles: true }));
+                element.dispatchEvent(new window.MouseEvent('mousedown', { bubbles: true, cancelable: true, buttons: 1 }));
+                element.dispatchEvent(new window.MouseEvent('mouseup', { bubbles: true }));
+            };
+            tap(worksheet.getCell('A1')!);
+            worksheet.openEditor(worksheet.getCell('A1') as HTMLTableCellElement);
+            tap(worksheet.getCell('C1')!);
+            expect(worksheet.editor.cell).to.equal(worksheet.getCell('B1'));
+            expect(worksheet.editor.isOpen()).to.equal(true);
+            tap(worksheet.getCell('C1')!);
+            expect(worksheet.editor.isOpen()).to.equal(false);
+            expect(ends).to.equal(2);
+        });
+
+        for (const input of ['mousedown', 'touchstart'] as const) {
+            it(`selects the cell of a ${input} that saves a ${type} with a handler that calls setData`, async () => {
+                const worksheet = jspreadsheet(root, {
+                    worksheets: [{ data: [['', 'b', 'c']], columns: [{ type, source: ['x', 'y'], options: { today: true } }, {}, {}] }],
+                    oneditionend: (instance) => instance.setData(instance.getData()),
+                })[0];
+                await tick();
+                worksheet.updateSelectionFromCoords(0, 0, 0, 0);
+                worksheet.openEditor(worksheet.getCell('A1') as HTMLTableCellElement);
+                const event = new window.MouseEvent(input, { bubbles: true, cancelable: true, buttons: 1 });
+                worksheet.getCell('C1')!.dispatchEvent(event);
+                document.body.dispatchEvent(new window.MouseEvent('mouseup', { bubbles: true }));
+                document.body.dispatchEvent(new window.Event('touchend', { bubbles: true }));
+                expect(jspreadsheet.current).to.equal(worksheet);
+                expect(worksheet.getSelection()).to.eql([2, 0, 2, 0]);
             });
         }
     }

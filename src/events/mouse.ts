@@ -1,5 +1,5 @@
 import libraryBase from '../utils/libraryBase.js';
-import { getEdit, getElement, getIndex, startsEdit, type Edit } from './helpers.js';
+import { getElement, getIndex, getPress, startsEdit, type Press } from './helpers.js';
 import { takeTouchEdit } from './touch.js';
 import type { TargetEvent } from '../types/internal';
 
@@ -58,12 +58,13 @@ export function mouseUpControls(e: TargetEvent<MouseEvent>) {
     libraryBase.jspreadsheet.isMouseAction = false;
 }
 
-/** The edit at the start of each press. */
-const edits = new WeakMap<Event, Edit | null>();
+/** The start of each press. */
+const presses = new WeakMap<Event, Press>();
 
 /** Keep the open editor before the press reaches it, because a dropdown, a calendar or a color picker closes first. */
 export function mouseDownStart(event: Event) {
-    edits.set(event, takeTouchEdit(event) ?? getEdit());
+    const press = getPress(event);
+    presses.set(event, { ...press, edit: takeTouchEdit(event) ?? press.edit });
 }
 
 export function mouseDownControls(e: TargetEvent<MouseEvent>) {
@@ -72,11 +73,12 @@ export function mouseDownControls(e: TargetEvent<MouseEvent>) {
     const mouseButton = getMouseButton(e);
 
     // Get elements
-    const jssTable = getElement(e.target);
+    const press = presses.get(e as unknown as Event);
+    const jssTable = press && !e.target.isConnected ? press.section : getElement(e.target);
 
     // A press on a worksheet makes it the active worksheet. A press outside the spreadsheets leaves no active worksheet.
     const previous = libraryBase.jspreadsheet.current;
-    const edit = edits.get(e as unknown as Event) ?? null;
+    const edit = press?.edit ?? null;
     // An editor that a handler opened stays
     function closePrevious() {
         if (previous?.editor.isOpen() && !startsEdit(edit)) {
@@ -95,7 +97,7 @@ export function mouseDownControls(e: TargetEvent<MouseEvent>) {
         if (previous) {
             closePrevious();
 
-            if (!e.target.closest('.jss_object')) {
+            if (!press?.isObject && !e.target.closest('.jss_object')) {
                 previous.selection.reset(true);
                 libraryBase.jspreadsheet.current = null;
             }

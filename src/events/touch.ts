@@ -1,16 +1,24 @@
 import libraryBase from '../utils/libraryBase.js';
-import { getEdit, getElement, getIndex, startsEdit, type Edit } from './helpers.js';
+import { noteTouch } from '../utils/pressOutside.js';
+import { getElement, getIndex, getPress, startsEdit, type Edit, type Press } from './helpers.js';
 import type { TargetEvent } from '../types/internal';
 
 /** The edit that the last touch ended, when a handler opened another editor, and the time of the touch. */
 let ended: { edit: Edit; time: number } | null = null;
 
-/** The edit at the start of the last touch. */
-let before: Edit | null = null;
+/** The start of the current touch. */
+let start: Press | null = null;
 
 /** Keep the open editor before the touch reaches it. */
-export function touchStart() {
-    before = getEdit();
+export function touchStart(event: Event) {
+    noteTouch(event);
+    start = getPress(event);
+    ended = null;
+}
+
+/** Drop the last touch, which would keep a destroyed spreadsheet in memory. */
+export function forgetTouch() {
+    start = null;
     ended = null;
 }
 
@@ -22,9 +30,11 @@ export function takeTouchEdit(event: Event) {
 }
 
 export function touchStartControls(e: TargetEvent<TouchEvent>) {
-    const jssTable = getElement(e.target);
-    if (before && startsEdit(before)) {
-        ended = { edit: before, time: e.timeStamp };
+    const press = start;
+    start = null;
+    const jssTable = press && !e.target.isConnected ? press.section : getElement(e.target);
+    if (press?.edit && startsEdit(press.edit)) {
+        ended = { edit: press.edit, time: e.timeStamp };
     }
 
     // A touch on a worksheet makes it the active worksheet. A touch outside the spreadsheets leaves no active worksheet.
@@ -37,7 +47,7 @@ export function touchStartControls(e: TargetEvent<TouchEvent>) {
             libraryBase.jspreadsheet.current = jssTable[0].jssWorksheet;
         }
     } else {
-        if (previous && !e.target.closest('.jss_object')) {
+        if (previous && !press?.isObject && !e.target.closest('.jss_object')) {
             previous.resetSelection();
             libraryBase.jspreadsheet.current = null;
         }
