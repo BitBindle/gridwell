@@ -3,7 +3,7 @@ import { parseCSV } from '../utils/helpers.js';
 import { getColumnNameFromId } from '../utils/internalHelpers.js';
 import { getStyleText, setStyleText } from '../utils/position.js';
 import type jspreadsheet from '../jspreadsheet';
-import type { Worksheet } from '../types/internal';
+import type { CellRecord, HistoryCellChange, Worksheet } from '../types/internal';
 
 /**
  * Put a text in double quotes when it has the delimiter, a comma, a line break or a double quote, and double the double
@@ -83,6 +83,9 @@ export class Clipboard {
     /** The hash of data, or null before the first copy. A paste compares it with the hash of the pasted text. */
     hash: number | null = null;
 
+    /** The text that the last copy gives the system clipboard for data, or null before the first copy. */
+    private text: string | null = null;
+
     /** The styles of the copied cells, one entry for each cell, by row. */
     style: string[] = [];
 
@@ -97,19 +100,24 @@ export class Clipboard {
         this.textarea.ariaHidden = 'true';
     }
 
-    /** Keep the text of a copy and the styles of its cells. */
-    keep(data: string, style: string[]) {
+    /**
+     * Keep the text of a copy and the styles of its cells.
+     * @param text - The same text for the system clipboard, where an empty last row has a line break.
+     */
+    keep(data: string, style: string[], text = data) {
         this.data = data;
+        this.text = text;
         this.style = style;
         this.hash = hashText(data);
     }
 
     /** Whether text is the text of the last copy, so that a paste of it can use the data and the styles of the copy. */
     matches(text: string) {
-        return hashText(text) === this.hash;
+        const hash = hashText(text);
+        return hash === this.hash || (this.text !== null && hash === hashText(this.text));
     }
 
-    /** Put text on the system clipboard. */
+    /** Put text on the system clipboard. An empty text would leave the clipboard as it is. */
     write(text: string) {
         this.textarea.value = text;
         this.textarea.select();
@@ -216,7 +224,10 @@ export class Clipboard {
                     if (worksheet.options.columns?.[i] && (worksheet.options.columns[i].type === 'checkbox' || worksheet.options.columns[i].type === 'radio')) {
                         label = value;
                     } else {
-                        label = quote(worksheet.records[j][i].element.innerHTML, div);
+                        const { element } = worksheet.records[j][i];
+                        // A cell that shows only text gives this text. HTML stays HTML, for example an image.
+                        const hasHtml = element.children.length || worksheet.options.columns?.[i]?.type === 'html' || worksheet.parent.config.parseHTML;
+                        label = quote(hasHtml ? element.innerHTML : element.textContent, div);
                     }
                     colLabel.push(label);
 
@@ -280,9 +291,13 @@ export class Clipboard {
             if (result === false) {
                 return false;
             }
-            const text = result ? result : '';
-            worksheet.clipboard.write(text);
-            worksheet.clipboard.keep(text, []);
+            // Without a text, the application can have written the clipboard itself. An empty text is the one of an empty cell.
+            const text = result ?? '';
+            const written = result === '' ? endRows(result) : text;
+            if (written) {
+                worksheet.clipboard.write(written);
+            }
+            worksheet.clipboard.keep(text, [], written);
             worksheet.clipboard.clearBorder();
             worksheet.clipboard.showBorder(worksheet.selection.highlighted);
             return text;
@@ -313,6 +328,8 @@ export class Clipboard {
         // Final string
         const str = headers + row.join('\r\n');
         let strLabel = headers + rowLabel.join('\r\n');
+        // The text that oncopy gives instead, which has its own line breaks
+        let replaced = false;
 
         // Create a hidden textarea to copy the values
         if (!returnData) {
@@ -329,15 +346,17 @@ export class Clipboard {
                 Math.max(worksheet.selection.range[1], worksheet.selection.range[3]),
             ];
 
-            const result = worksheet.dispatch('oncopy', worksheet, selectedRange, strLabel, isCut);
+            const text = endRows(strLabel);
+            const result = worksheet.dispatch('oncopy', worksheet, selectedRange, text, isCut);
 
-            if (result) {
-                strLabel = result;
-            } else if (result === false) {
+            if (result === false) {
                 return false;
             }
-
-            worksheet.clipboard.write(strLabel);
+            if (result) {
+                strLabel = result;
+                replaced = true;
+            }
+            worksheet.clipboard.write(result || text);
         }
 
         const data = processed === true ? strLabel : str;
@@ -345,7 +364,7 @@ export class Clipboard {
         // A copy to the clipboard keeps the data, so that a paste of the same text gets the styles too. A cancelled copy or a
         // download keeps what was copied before.
         if (!returnData) {
-            worksheet.clipboard.keep(data, style);
+            worksheet.clipboard.keep(data, style, replaced ? data : endRows(data));
 
             // Any exiting border should go
             worksheet.clipboard.clearBorder();
@@ -403,8 +422,8 @@ export class Clipboard {
         // Records
         let i;
         let j = 0;
-        const records = [];
-        const changed = [];
+        const records: HistoryCellChange[] = [];
+        const changed: CellRecord[] = [];
         const newStyle: Record<string, string> = {};
         const oldStyle: Record<string, string> = {};
         let styleIndex = 0;
@@ -433,12 +452,7 @@ export class Clipboard {
                     }
 
                     // Update and keep history. A cell that did not change, such as a read-only cell, has no record.
-                    const cellRecord = worksheet.records[rowIndex]?.[colIndex];
-                    const record = worksheet.cells.update(colIndex, rowIndex, value);
-                    if (record) {
-                        records.push(record);
-                        changed.push(cellRecord);
-                    }
+                    worksheet.cells.change(colIndex, rowIndex, value, records, changed);
                     // Style. An empty style also replaces the style of the cell, and each value has its own style in the list.
                     const newCellStyle = style?.[styleIndex++];
                     if (newCellStyle !== undefined) {
@@ -510,13 +524,14 @@ export class Clipboard {
         const isCopy = worksheet.clipboard.matches(data);
         let style = isCopy ? worksheet.clipboard.style : null;
 
-        // Depending on the behavior
-        if (isCopy) {
-            data = worksheet.clipboard.data;
+        // The clipboard has no text, for example when it has an image
+        const copied = isCopy ? this.text : data;
+        if (!copied) {
+            return false;
         }
 
-        // Split new line. The rows and columns of the text, which can grow below to fill the selection
-        const text = parseCSV(data, '\t');
+        // Split new line. The rows and columns of the text, which can grow below to fill the selection.
+        const text = parseText(copied);
 
         // The end of the selection, to repeat the data over it. Without a selection, the data is pasted once.
         const ex = worksheet.selection.range ? worksheet.selection.range[2] : x;
@@ -549,7 +564,7 @@ export class Clipboard {
             return false;
         } else if (typeof ret === 'string') {
             // The text to paste instead
-            rows = parseCSV(ret, '\t');
+            rows = parseText(ret);
         } else if (Array.isArray(ret)) {
             // The rows to paste instead, of { value } objects as the event got them, or of values
             rows = ret.map((row) => {
@@ -559,7 +574,7 @@ export class Clipboard {
             });
         }
 
-        if (x != null && y != null && rows) {
+        if (x != null && y != null && rows.length) {
             // Index
             const colIndex = parseInt(x);
             const rowIndex = parseInt(y);
@@ -659,8 +674,24 @@ export class Clipboard {
     }
 }
 
-/** A 32-bit hash of a text. */
+/**
+ * The text of copied rows for the system clipboard. In a text, a line break can end the last row, so an empty last row needs
+ * one of its own, as spreadsheet applications write it.
+ */
+function endRows(text: string) {
+    return /(^|[\r\n])$/.test(text) ? `${text}\r\n` : text;
+}
+
+/** The rows of a pasted text. A line break at its end ends the last row, which can be empty. */
+function parseText(text: string) {
+    const rows = text.replace(/(\r\n|\r|\n)$/, '');
+    // parseCSV leaves out one line break at the end and an empty row after it. A text with an open quote has no such row.
+    return parseCSV(rows.split('"').length % 2 ? `${rows}\n\n` : rows, '\t');
+}
+
+/** A 32-bit hash of a text. The clipboard can change the line breaks, so each kind of line break counts as the same. */
 function hashText(str: string) {
+    str = str?.replace(/\r\n?/g, '\n');
     let hash = 0,
         i,
         chr;

@@ -897,3 +897,170 @@ describe('The undo of a paste', () => {
         expect(worksheet.getStyle('B1')).to.contain('color: red');
     });
 });
+
+describe('The paste of empty cells', () => {
+    const load = () =>
+        jspreadsheet(root, {
+            worksheets: [
+                {
+                    data: [
+                        ['a', 'x'],
+                        ['', 'y'],
+                        ['', 'z'],
+                    ],
+                },
+            ],
+        })[0];
+
+    // The clipboard of a browser has \n as the line break on most systems
+    function copyAndPaste(worksheet: Worksheet, from: [number, number, number, number], lineBreak: string) {
+        worksheet.updateSelectionFromCoords(...from);
+        worksheet.copy();
+        const text = worksheet.clipboard.textarea.value.replace(/\r?\n/g, lineBreak);
+        worksheet.updateSelectionFromCoords(1, 0, 1, 0);
+        worksheet.paste(1, 0, text);
+        return worksheet.getColumnData(1);
+    }
+
+    for (const lineBreak of ['\n', '\r\n']) {
+        it(`pastes each copied cell, with the line break ${JSON.stringify(lineBreak)}`, () => {
+            expect(copyAndPaste(load(), [0, 1, 0, 1], lineBreak)).to.eql(['', 'y', 'z']);
+            expect(copyAndPaste(load(), [0, 1, 0, 2], lineBreak)).to.eql(['', '', 'z']);
+            expect(copyAndPaste(load(), [0, 0, 0, 2], lineBreak)).to.eql(['a', '', '']);
+        });
+
+        it(`pastes the styles of two copied rows, with the line break ${JSON.stringify(lineBreak)}`, () => {
+            const worksheet = load();
+            worksheet.setStyle('A2', 'color', 'red');
+            copyAndPaste(worksheet, [0, 0, 0, 1], lineBreak);
+            expect(worksheet.getStyle('B2', 'color')).to.equal('red');
+        });
+    }
+
+    it('puts a line break on the clipboard for an empty cell, so that the text of the last copy goes', () => {
+        const worksheet = load();
+        worksheet.updateSelectionFromCoords(0, 1, 0, 1);
+        worksheet.copy();
+        expect(worksheet.clipboard.textarea.value).to.match(/^\r?\n$/);
+        expect(worksheet.clipboard.data).to.equal('');
+    });
+
+    it('changes nothing when the clipboard has no text, such as with an image', () => {
+        const worksheet = load();
+        worksheet.updateSelectionFromCoords(0, 0, 0, 0);
+        expect(worksheet.clipboard.paste(0, 0, '')).to.equal(false);
+        expect(worksheet.getColumnData(0)).to.eql(['a', '', '']);
+        expect(worksheet.history.canUndo()).to.equal(false);
+    });
+
+    it('keeps the cell when an image is pasted after the copy of an empty cell', async () => {
+        const worksheet = load();
+        await new Promise((resolve) => setTimeout(resolve));
+        worksheet.updateSelectionFromCoords(0, 1, 0, 1);
+        worksheet.copy();
+        worksheet.updateSelectionFromCoords(0, 0, 0, 0);
+        const event = Object.assign(new Event('paste', { bubbles: true, cancelable: true }), { clipboardData: { getData: () => '' } });
+        worksheet.getCell('A1').dispatchEvent(event);
+        expect(event.defaultPrevented).to.equal(true);
+        expect(worksheet.getValue('A1')).to.equal('a');
+    });
+
+    it('pastes each copied cell in another worksheet', () => {
+        const from = load();
+        const to = jspreadsheet(document.body.appendChild(document.createElement('div')), {
+            worksheets: [{ data: [['x'], ['y'], ['z'], ['last']] }],
+        })[0];
+        for (const [first, pasted] of [
+            [0, ['a', '', '', 'last']],
+            [1, ['', '', 'z', 'last']],
+        ] as const) {
+            from.updateSelectionFromCoords(0, first, 0, 2);
+            from.copy();
+            to.updateSelectionFromCoords(0, 0, 0, 0);
+            to.paste(0, 0, from.clipboard.textarea.value);
+            expect(to.getColumnData(0)).to.eql(pasted);
+            to.undo();
+        }
+        jspreadsheet.destroy(to.element.closest('div.jss_container')!.parentElement as Jspreadsheet.JspreadsheetInstanceElement);
+    });
+
+    for (const [name, column, value, shown] of [
+        ['a mask', { type: 'numeric', mask: '$ #,##0.00' }, 5, '$ 5.00'],
+        ['a formula', {}, '=1+1', '2'],
+        ['a dropdown', { type: 'dropdown', source: [{ id: '1', name: 'One' }] }, '1', 'One'],
+        ['the character &', {}, 'a & b', 'a & b'],
+    ] as const) {
+        it(`pastes each copied cell when the first one has ${name}`, () => {
+            const worksheet = jspreadsheet(root, {
+                worksheets: [
+                    {
+                        data: [
+                            [value, 'x'],
+                            ['', 'y'],
+                            ['', 'z'],
+                        ],
+                        columns: [{ ...column } as Jspreadsheet.Column, {}],
+                    },
+                ],
+            })[0];
+            expect(copyAndPaste(worksheet, [0, 0, 0, 2], '\n')).to.eql([shown, '', '']);
+        });
+    }
+
+    it('pastes the empty rows at the end of a text of another application', () => {
+        const worksheet = load();
+        worksheet.paste(1, 0, 'q\r\n\r\n');
+        expect(worksheet.getColumnData(1)).to.eql(['q', '', 'z']);
+        worksheet.paste(1, 2, 'r\r\n');
+        expect(worksheet.getColumnData(1)).to.eql(['q', '', 'r']);
+    });
+
+    it('pastes each copied cell when oncopy adds a row to the text', () => {
+        const worksheet = load();
+        worksheet.parent.config.oncopy = (instance, range, text) => `title\n${text}`;
+        expect(copyAndPaste(worksheet, [0, 0, 0, 1], '\n')).to.eql(['title', 'a', '']);
+    });
+
+    it('pastes the text that oncopy gives with its own line breaks', () => {
+        const worksheet = load();
+        worksheet.parent.config.oncopy = () => 'p\n';
+        expect(copyAndPaste(worksheet, [0, 0, 0, 2], '\n')).to.eql(['p', 'y', 'z']);
+    });
+
+    it('pastes only the rows that oncopy leaves in the text', () => {
+        const worksheet = load();
+        worksheet.parent.config.oncopy = (instance, range, text) => text.replace(/(\r\n)+$/, '\r\n');
+        expect(copyAndPaste(worksheet, [0, 0, 0, 1], '\n')).to.eql(['a', 'y', 'z']);
+    });
+
+    it('puts a line break on the clipboard for an empty text of oncopy in the row source mode', () => {
+        const worksheet = jspreadsheet(root, {
+            worksheets: [{ columns: [{}], tableOverflow: true, rowSource: { count: 2, row: (y) => [`a${y}`] } }],
+            oncopy: () => '',
+        })[0];
+        worksheet.updateSelectionFromCoords(0, 0, 0, 0);
+        worksheet.copy();
+        worksheet.paste(0, 1, worksheet.clipboard.textarea.value);
+        expect(worksheet.getValue('A2')).to.equal('');
+    });
+
+    it('leaves the clipboard to oncopy in the row source mode', () => {
+        const worksheet = jspreadsheet(root, {
+            worksheets: [{ columns: [{}], tableOverflow: true, rowSource: { count: 2, row: (y) => [`a${y}`] } }],
+            oncopy: () => undefined,
+        })[0];
+        worksheet.clipboard.textarea.value = 'before';
+        worksheet.updateSelectionFromCoords(0, 0, 0, 0);
+        worksheet.copy();
+        expect(worksheet.clipboard.textarea.value).to.equal('before');
+    });
+
+    it('clears a cell for the line break of an empty cell of another application, or for an empty text of onbeforepaste', () => {
+        const worksheet = load();
+        worksheet.paste(0, 0, '\r\n');
+        expect(worksheet.getValue('A1')).to.equal('');
+        worksheet.parent.config.onbeforepaste = () => '';
+        worksheet.paste(1, 0, 'text');
+        expect(worksheet.getValue('B1')).to.equal('');
+    });
+});

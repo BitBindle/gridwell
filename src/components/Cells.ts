@@ -4,7 +4,7 @@ import { getMask, isFormula } from '../utils/values.js';
 import { formatDate, parseDate } from '../utils/dates.js';
 import { markClippedLines } from '../utils/position.js';
 import { render } from '../utils/mask.js';
-import type { HistoryCellChange, Worksheet } from '../types/internal';
+import type { CellRecord, HistoryCellChange, Worksheet } from '../types/internal';
 import { forEachRecordRow } from './RowSource.js';
 import type jspreadsheet from '../jspreadsheet';
 
@@ -64,6 +64,18 @@ function secureFormula(oldValue: string) {
     return newValue;
 }
 
+/** A radio cell that another one unchecked, and its change. */
+interface Unchecked {
+    cell: CellRecord;
+    change: HistoryCellChange;
+}
+
+/** Whether a value checks a checkbox or a radio. */
+function isChecked(value: unknown) {
+    // eslint-disable-next-line eqeqeq -- 1, true and the texts "1", "true" and "TRUE" do
+    return value == 1 || value == true || value == 'true' || value == 'TRUE';
+}
+
 // The offset from the column of a cell to the column whose options the cell uses, when it is not 0. See getColumnIndex.
 // An offset stays valid when a column outside a merged range is inserted, deleted or moved.
 const cellColumns = new WeakMap();
@@ -76,6 +88,9 @@ const cellColumns = new WeakMap();
  */
 export class Cells {
     readonly worksheet: Worksheet;
+
+    /** The radio cells that the last update unchecked, because it checked another cell of their column. */
+    private readonly unchecked: Unchecked[] = [];
 
     constructor(worksheet: Worksheet) {
         this.worksheet = worksheet;
@@ -273,18 +288,27 @@ export class Cells {
         } else {
             // Native functions
             if (column && (column.type === 'checkbox' || column.type === 'radio')) {
-                // Unchecked all options
-                if (column.type === 'radio' && write) {
+                const checked = isChecked(value);
+                // A checked radio unchecks the other cells of its column
+                if (column.type === 'radio' && write && checked) {
                     // The row source mode has values only for the rows of the window
                     forEachRecordRow(worksheet, (row) => {
+                        const oldValue = worksheet.options.data[row][c];
                         worksheet.options.data[row][c] = false;
+                        const cell = worksheet.records[row][c];
+                        if (row !== Number(y) && isChecked(oldValue) && cell) {
+                            // A cell outside the table, for example on another page, is not in the group of the radio
+                            const input = (worksheet.merges.ownElement(c, row) ?? cell.element).children[0] as HTMLInputElement | undefined;
+                            if (input) {
+                                input.checked = false;
+                            }
+                            this.unchecked.push({ cell, change: { x: c, y: row, col: c, row, value: false, oldValue, unchecked: true } });
+                        }
                     });
                 }
 
                 // Update data and cell
-                (worksheet.records[y][x].element.children[0] as HTMLInputElement).checked =
-                    // eslint-disable-next-line eqeqeq -- a checkbox is checked by 1, true and the texts "1", "true" and "TRUE"
-                    value == 1 || value == true || value == 'true' || value == 'TRUE' ? true : false;
+                (worksheet.records[y][x].element.children[0] as HTMLInputElement).checked = checked;
                 if (write) {
                     worksheet.options.data[y][x] = (worksheet.records[y][x].element.children[0] as HTMLInputElement).checked;
                 }
@@ -548,8 +572,7 @@ export class Cells {
                 const element = document.createElement('input');
                 element.type = column.type;
                 element.name = `c${c}`;
-                // eslint-disable-next-line eqeqeq -- a checkbox is checked by 1, true and the texts "1" and "true"
-                element.checked = value == 1 || value == true || value == 'true' ? true : false;
+                element.checked = isChecked(value);
                 element.onclick = () => {
                     worksheet.setValue(td, element.checked);
                 };
@@ -637,15 +660,38 @@ export class Cells {
     }
 
     /**
+     * Change the value of a cell for a change of the user or of the application, and keep what changed: the cell, and the radio
+     * cell that it unchecks. A cell that did not change, such as a read-only cell, is not kept.
+     * @param records - Gets the changes, for the history and for onafterchanges.
+     * @param changed - Gets the changed cells, for the formulas that name them.
+     * @param force - Also change a read-only cell.
+     */
+    change(x: number, y: number, value: jspreadsheet.CellValue | undefined, records: HistoryCellChange[], changed: CellRecord[], force?: boolean) {
+        const cell = this.worksheet.records[y]?.[x];
+        const unchecked: Unchecked[] = [];
+        const record = this.update(x, y, value, force, unchecked);
+        if (record) {
+            // The undo goes from the last record to the first one, so it checks the old radio after it unchecks the new one
+            for (const other of unchecked) {
+                records.push(other.change);
+                changed.push(other.cell);
+            }
+            records.push(record);
+            changed.push(cell);
+        }
+    }
+
+    /**
      * Update the content of a cell.
      * @param x - The column.
      * @param y - The row.
      * @param value - The new value.
      * @param force - Also update a read-only cell.
+     * @param unchecked - Gets the radio cells that the cell unchecks.
      */
     // setValue without a value clears the cell, and the data keeps undefined. The DOM converts a number, a boolean or
     // undefined to text, so value is cast to text where the DOM takes text.
-    update(x: number, y: number, value: jspreadsheet.CellValue | undefined, force?: boolean) {
+    update(x: number, y: number, value: jspreadsheet.CellValue | undefined, force?: boolean, unchecked?: Unchecked[]) {
         const worksheet = this.worksheet;
 
         // In the row source mode, a row outside the window has no record: the application keeps its values
@@ -706,7 +752,12 @@ export class Cells {
             };
             worksheet.history.place(record, worksheet.records[y]?.[x]);
 
+            // A render function that throws can leave cells of an earlier change
+            this.unchecked.length = 0;
             value = this.display(x, y, value, true, c, column);
+            // An onchange handler can change another radio
+            const others = this.unchecked.splice(0);
+            unchecked?.push(...others);
 
             // On change. updateCell has read worksheet.records[y][x] already, so the cell is there.
             worksheet.dispatch(
