@@ -547,6 +547,34 @@ describe('One checked radio in each radio column (issue #331)', () => {
         expect(worksheet.getData()).to.eql([[true], [false]]);
     });
 
+    it('gives the data of all columns back in an undo whose render function throws an error', () => {
+        let armed = false;
+        const render = () => {
+            if (armed) {
+                armed = false;
+                throw new Error('render');
+            }
+        };
+        const [worksheet] = jspreadsheet(root, {
+            worksheets: [
+                {
+                    data: [
+                        [true, true],
+                        [false, false],
+                    ],
+                    columns: [{ type: 'radio', render }, { type: 'radio' }],
+                },
+            ],
+        });
+        worksheet.insertRow([true, true], 1, false);
+        armed = true;
+        expect(() => worksheet.undo()).to.throw('render');
+        expect(worksheet.getData()).to.eql([
+            [true, true],
+            [false, false],
+        ]);
+    });
+
     it('keeps the one of a merged range when a cell that the range covers is checked too', () => {
         const worksheet = create({ data: [[true], [true], [false]], mergeCells: { A1: [1, 2] } });
         expect(values(worksheet)).to.eql([true, false, false]);
@@ -756,6 +784,36 @@ describe('The accessible names of checkboxes and radios (issue #333)', () => {
             }
         });
     }
+
+    it('stay when a label in the cell does not name the input', () => {
+        for (const [html, expected] of [
+            ['<label class="switch"><i></i><span class="slider"></span></label>', 'A1'],
+            ['<i></i><label>Other</label>', 'A1'],
+            ['<i></i><label>Note <input type="text"></label>', 'A1'],
+            ['<label><i></i><img alt=""></label>', 'A1'],
+            ['<label><i></i><img alt="Paid"></label>', null],
+        ] as const) {
+            const [worksheet] = jspreadsheet(root, {
+                worksheets: [{ data: [[true]], columns: [{ type: 'checkbox' }] }],
+                oncreatecell: (instance, td) => {
+                    const input = td.querySelector('input')!;
+                    td.innerHTML = html;
+                    td.querySelector('i')!.replaceWith(input);
+                },
+            });
+            expect(worksheet.getCell('A1')!.querySelector('input')!.getAttribute('aria-label')).to.equal(expected);
+            root.innerHTML = '';
+        }
+    });
+
+    it('do not change the inputs of the application in the cells of other columns', () => {
+        const html = '<label>Paid <input type="checkbox" aria-label="A1"></label>';
+        const [worksheet] = jspreadsheet(root, { worksheets: [{ data: [[html]], columns: [{ type: 'html' }] }] });
+        expect(worksheet.getCell('A1')!.innerHTML).to.equal(html);
+        expect(worksheet.getLabel('A1')).to.equal(html);
+        worksheet.insertRow(1, 0, true);
+        expect(worksheet.getCell('A2')!.innerHTML).to.equal(html);
+    });
 
     it('give way to a label that the application makes with the HTML of the cell', () => {
         const [worksheet] = jspreadsheet(root, {

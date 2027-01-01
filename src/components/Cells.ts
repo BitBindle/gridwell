@@ -528,9 +528,12 @@ export class Cells {
     showRadios(radios: CellRecord[], checked: boolean) {
         const worksheet = this.worksheet;
         const shown = radios.filter(({ x, y }, i) => worksheet.records[y]?.[x] === radios[i]);
+        // A render function can throw an error, so the data comes first
         for (const { x, y } of shown) {
             worksheet.formulas.forget(x, y);
             worksheet.options.data[y][x] = checked;
+        }
+        for (const { x, y } of shown) {
             this.showValue(x, y);
         }
         if (shown.length) {
