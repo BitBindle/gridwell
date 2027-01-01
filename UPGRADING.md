@@ -1516,3 +1516,14 @@ Before, it showed an empty page.
 
 The cells of the column have their class names again: they are read-only when they were before, and a dropdown cell has its arrow,
 a cell with a comment its marker, and a sorted column the arrow of its header. The classes of `options.classes` come back too.
+
+## The spare rows and columns are no step of the undo
+
+The rows of `minSpareRows` and the columns of `minSpareCols` have no record in the history now. Before, the first Ctrl+Z after an edit
+in the last row took back only the new spare row, which the worksheet added again at once, and a redo added one row more. An undo
+of the edit keeps the spare rows that it added, and they are empty. `onundo` and `onredo` do not occur for them.
+
+After Ctrl+Z or Ctrl+Y removes the selected row or column, the nearest cell is selected. Before, no cell was selected, so the next
+Ctrl+Z did nothing. `undo()` and `redo()` still remove this selection.
+
+`paste` returns `false` and changes nothing for a place before the first row or column. Before, it threw an error.

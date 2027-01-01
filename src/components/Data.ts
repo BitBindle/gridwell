@@ -509,14 +509,14 @@ export class Data {
     updateTable() {
         const worksheet = this.worksheet;
 
-        // Check for spare
+        // Check for spare. The new rows and columns are no step of the undo: it would only add them again.
         const rows = this.missingSpareRows();
         if (rows) {
-            worksheet.insertRow(rows);
+            worksheet.rowManager.insert(rows, undefined, undefined, true);
         }
         const columns = this.missingSpareColumns();
         if (columns) {
-            worksheet.insertColumn(columns);
+            worksheet.columns.insert(columns, undefined, undefined, undefined, true);
         }
 
         // Update footers

@@ -26,15 +26,16 @@ function validDate(date: jspreadsheet.CellValue | string[] | undefined) {
 }
 
 /**
- * Strip tags. a is the HTML, then the scripts in it. The DOM converts a number or a boolean to text.
+ * Remove the scripts from HTML. The elements in a template are in no page, so their images load, and their handlers run, only when
+ * the cell gets the HTML. The DOM converts a number or a boolean to text.
  */
-function stripScript(a: jspreadsheet.CellValue | undefined | HTMLCollectionOf<HTMLScriptElement>) {
-    const b = new Option();
-    b.innerHTML = (a ?? '') as string;
-    let c;
-    // A script in b has a parent
-    for (a = b.getElementsByTagName('script'); (c = a[0]);) c.parentNode!.removeChild(c);
-    return b.innerHTML;
+function stripScript(html: jspreadsheet.CellValue | undefined) {
+    const template = document.createElement('template');
+    template.innerHTML = (html ?? '') as string;
+    for (const script of template.content.querySelectorAll('script')) {
+        script.remove();
+    }
+    return template.innerHTML;
 }
 
 /**

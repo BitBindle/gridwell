@@ -854,3 +854,74 @@ describe('The undo of deleteColumn', () => {
         }
     });
 });
+
+describe('The undo of a worksheet with spare rows and columns', () => {
+    it('takes back the value with the first undo, and does not add rows or columns with a redo', () => {
+        const [worksheet] = jspreadsheet(root, { worksheets: [{ data: [['a', 'b']], minSpareRows: 1, minSpareCols: 1 }] });
+        worksheet.undo();
+        worksheet.redo();
+        expect(worksheet.getData()).to.eql([
+            ['a', 'b', ''],
+            ['', '', ''],
+        ]);
+        worksheet.setValue('C2', 'x');
+        const filled = [
+            ['a', 'b', '', ''],
+            ['', '', 'x', ''],
+            ['', '', '', ''],
+        ];
+        expect(worksheet.getData()).to.eql(filled);
+        worksheet.undo();
+        expect(worksheet.getValue('C2')).to.equal('');
+        worksheet.redo();
+        worksheet.redo();
+        expect(worksheet.getData()).to.eql(filled);
+        worksheet.setValue('A3', 'y');
+        worksheet.undo();
+        worksheet.undo();
+        expect(worksheet.getValue('A3')).to.equal('');
+        expect(worksheet.getValue('C2')).to.equal('');
+    });
+
+    it('gives the value of an inserted row back', () => {
+        const [worksheet] = jspreadsheet(root, { worksheets: [{ data: [['a']], minSpareRows: 1 }] });
+        worksheet.setValue('A2', 'b');
+        worksheet.insertRow(['new'], 0, true);
+        worksheet.deleteRow(1);
+        expect(worksheet.getColumnData(0)).to.eql(['new', 'b', '']);
+        worksheet.undo();
+        worksheet.undo();
+        worksheet.undo();
+        expect(worksheet.getColumnData(0)).to.eql(['a', '', '']);
+        worksheet.redo();
+        worksheet.redo();
+        worksheet.redo();
+        expect(worksheet.getColumnData(0)).to.eql(['new', 'b', '']);
+    });
+});
+
+describe('Ctrl+Z and Ctrl+Y', () => {
+    it('work again after an undo that removes the selected row', async () => {
+        const [worksheet] = jspreadsheet(root, { worksheets: [{ data: [['a', 'b']] }] });
+        await new Promise((resolve) => setTimeout(resolve));
+        const press = (which: number) =>
+            worksheet.element.dispatchEvent(new window.KeyboardEvent('keydown', { keyCode: which, which, ctrlKey: true, bubbles: true }));
+        worksheet.setValue('B1', 'x');
+        worksheet.insertRow();
+        worksheet.insertColumn();
+        worksheet.updateSelectionFromCoords(2, 1, 2, 1);
+        press(90);
+        expect(worksheet.getSelection()).to.eql([1, 1, 1, 1]);
+        press(90);
+        expect(worksheet.getSelection()).to.eql([1, 0, 1, 0]);
+        press(90);
+        expect(worksheet.getData()).to.eql([['a', 'b']]);
+        press(89);
+        press(89);
+        press(89);
+        expect(worksheet.getData()).to.eql([
+            ['a', 'x', ''],
+            ['', '', ''],
+        ]);
+    });
+});

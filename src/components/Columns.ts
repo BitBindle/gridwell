@@ -394,12 +394,14 @@ export class Columns {
      * @param columnNumber - The column next to which the columns go. The last column by default.
      * @param insertBefore - Put the columns before that column instead of after it.
      * @param properties - The options of the new columns.
+     * @param spare - The columns are for minSpareCols: they get no record in the history.
      */
     insert(
         mixed?: number | string | jspreadsheet.CellValue[],
         columnNumber?: number | string,
         insertBefore?: boolean | number,
-        properties?: jspreadsheet.Column[]
+        properties?: jspreadsheet.Column[],
+        spare = false
     ): false | undefined {
         const worksheet = this.worksheet;
 
@@ -514,19 +516,21 @@ export class Columns {
             this.widenNestedHeaders(columnIndex, numOfColumns);
 
             // Keep history
-            worksheet.history.add({
-                action: 'insertColumn',
-                columnNumber,
-                numOfColumns,
-                insertBefore,
-                columns: properties,
-                headers: historyHeaders,
-                cols: historyColgroup,
-                records: historyRecords,
-                footers: historyFooters,
-                data: historyData,
-                ...(merges && { merges }),
-            });
+            if (!spare) {
+                worksheet.history.add({
+                    action: 'insertColumn',
+                    columnNumber,
+                    numOfColumns,
+                    insertBefore,
+                    columns: properties,
+                    headers: historyHeaders,
+                    cols: historyColgroup,
+                    records: historyRecords,
+                    footers: historyFooters,
+                    data: historyData,
+                    ...(merges && { merges }),
+                });
+            }
 
             this.spliceFilters(columnIndex, 0, numOfColumns);
 

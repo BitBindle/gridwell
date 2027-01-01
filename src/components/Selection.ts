@@ -849,6 +849,10 @@ export class Selection {
         const [activeX, activeY] = source.shownCell(a, b);
         if (worksheet.records[activeY]?.[activeX]) {
             this.updateActiveCell(activeX, activeY, origin);
+        } else if (worksheet.tbody.contains(this.getActiveElement()) && !worksheet.editor.isOpen()) {
+            // The focus leaves the cell of the old selection, for example in a frozen row. It goes to the new cell when its row
+            // comes in the window.
+            source.focusTable();
         }
 
         if (previousState === 0) {

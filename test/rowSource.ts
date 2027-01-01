@@ -882,6 +882,18 @@ describe('The row source mode', () => {
         expect(document.activeElement).to.equal(frozen.records[1][0].element);
     });
 
+    it('moves the focus from a frozen row to the next cell when its row was outside the window', async () => {
+        const { worksheet } = build({}, { freezeRows: 2 });
+        await new Promise((resolve) => setTimeout(resolve));
+        worksheet.updateSelectionFromCoords(0, 1, 0, 1);
+        worksheet.records[1][0].element.focus();
+        worksheet.scrollToRow(10000);
+        expect(worksheet.records[2]).to.equal(undefined);
+        worksheet.element.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowDown', keyCode: 40, which: 40, bubbles: true }));
+        expect(worksheet.getSelection()).to.eql([0, 2, 0, 2]);
+        expect(document.activeElement).to.equal(worksheet.records[2][0].element);
+    });
+
     it('selects the former range after removeMerge, as the other modes do', () => {
         const { worksheet } = build();
         worksheet.setMerge('B4', 2, 2);

@@ -1,3 +1,4 @@
+import libraryBase from '../utils/libraryBase.js';
 import { translate } from '../utils/dictionary.js';
 import { copyControls, cutControls, pasteControls } from '../events/clipboard.js';
 import { isCtrl } from '../events/helpers.js';
@@ -162,6 +163,20 @@ export class Keyboard {
     }
 
     /**
+     * Run an undo or a redo, which can remove the selected rows or columns. The keys need a selection, so the nearest cell that
+     * stays gets it, and the next key works too.
+     */
+    private keepSelection(change: () => void) {
+        const { headers, rowSource, rows, selection } = this.worksheet;
+        const before = selection.range;
+        change();
+        const count = rowSource ? rowSource.count : rows.length;
+        if (before && !selection.range && count && headers.length && libraryBase.jspreadsheet.current === this.worksheet) {
+            this.worksheet.updateSelectionFromCoords(Math.min(before[0], headers.length - 1), Math.min(before[1], count - 1));
+        }
+    }
+
+    /**
      * Ctrl or Cmd with a letter: select all, save, redo, undo, copy, cut and paste.
      */
     private shortcutKeys(e: TargetEvent<KeyboardEvent>) {
@@ -178,11 +193,11 @@ export class Keyboard {
             e.preventDefault();
         } else if (e.which === 89) {
             // Ctrl + Y
-            worksheet.redo();
+            this.keepSelection(() => worksheet.redo());
             e.preventDefault();
         } else if (e.which === 90) {
             // Ctrl + Z
-            worksheet.undo();
+            this.keepSelection(() => worksheet.undo());
             e.preventDefault();
         } else if (e.which === 67) {
             // Ctrl + C
