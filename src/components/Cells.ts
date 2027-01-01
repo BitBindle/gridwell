@@ -740,6 +740,25 @@ export class Cells {
     }
 
     /**
+     * The place of a cell that gets a value, after a handler of an earlier change can have moved it.
+     * @param cell - The cell before the first change, or undefined when it was not there.
+     * @param x - Its column at that time.
+     * @param y - Its row at that time.
+     * @param loads - worksheet.data.loads at that time. After setData, the new cell of the same place gets the value.
+     * @returns The column and the row, or null for a deleted cell.
+     */
+    placeOf(cell: CellRecord | undefined, x: number, y: number, loads: number): [number, number] | null {
+        const { data, records, rowSource } = this.worksheet;
+        if (!cell || rowSource) {
+            return [x, y];
+        }
+        if (data.loads !== loads) {
+            return records[y]?.[x] ? [x, y] : null;
+        }
+        return records[cell.y]?.[cell.x] === cell ? [cell.x, cell.y] : null;
+    }
+
+    /**
      * Update the content of a cell.
      * @param x - The column.
      * @param y - The row.
@@ -747,6 +766,7 @@ export class Cells {
      * @param force - Also update a read-only cell.
      * @param keep - Gets the change and the radio cells that the cell unchecks, before the onchange handlers, which can add
      * records to the history.
+     * @param isWanted - Called after onbeforechange, whose handler can change the worksheet. With false, the cell keeps its value.
      */
     // setValue without a value clears the cell, and the data keeps undefined. The DOM converts a number, a boolean or
     // undefined to text, so value is cast to text where the DOM takes text.
@@ -755,7 +775,8 @@ export class Cells {
         y: number,
         value: jspreadsheet.CellValue | undefined,
         force?: boolean,
-        keep?: (record: HistoryCellChange, unchecked: Unchecked[]) => void
+        keep?: (record: HistoryCellChange, unchecked: Unchecked[]) => void,
+        isWanted?: () => boolean
     ) {
         const worksheet = this.worksheet;
 
@@ -789,7 +810,7 @@ export class Cells {
             const val = worksheet.dispatch('onbeforechange', worksheet, cell.element, x, y, value);
 
             // False cancels the change, and another value is the new value
-            if (val === false) {
+            if (val === false || isWanted?.() === false) {
                 return null;
             }
             if (val != null) {

@@ -1374,14 +1374,19 @@ covered cell.
 
 ## setMerge has its history record before the events of its cells
 
-`setMerge` and `replaceMerges` empty the other cells of a range. The `onbeforechange` and `onchange` events of these cells now
-occur when the range is merged, and after the history record of the merge. So a handler can change the worksheet, for example
-insert or delete rows, and an undo gives all values back. Before, the merge threw an error or lost values.
+`setMerge`, `replaceMerges` and the `mergeCells` of new data empty the other cells of a range. The `onbeforechange` and
+`onchange` events of these cells now occur when all ranges are merged, and for `setMerge` after its history record. So a handler
+can change the worksheet, for example insert or delete rows, and an undo of `setMerge` gives the values back. `replaceMerges` has
+no history record, as before. Before, such a handler made the merge throw an error or lose values.
 
 - The `cell` of these events is the first cell of the range, which shows. `x` and `y` are still the place of the emptied cell.
-- A cell of the range that the handler gives another value keeps it. When the handler undoes the merge, the cells keep their values.
+- A cell of the range that the handler gives another value keeps it.
+- When the handler undoes the merge, the cells keep their values. When it removes the range, for example with `removeMerge`, the
+  cells that are not empty yet keep them.
 - `onmerge` has the place of the range after the changes of the handlers. It does not occur when they removed the range.
-- `setRowData` and `setColumnData` leave out the values for a row or a column that a handler deletes. Before, they threw an error.
+- The undo of `setMerge` gives the values back also when `removeMerge` or `replaceMerges` removed the range since.
+- When a handler moves a cell of `setRowData` or `setColumnData`, for example with an insert, the cell gets its value at the new
+  place. The value of a deleted cell is left out. Before, the next values went to the old place, or an error occurred.
 
 ## setData removes a selection that the new data does not have
 

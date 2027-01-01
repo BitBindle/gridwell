@@ -1150,14 +1150,13 @@ export class Rows {
     setData(rowNumber: number, data: (jspreadsheet.CellValue | null)[], force?: boolean) {
         const worksheet = this.worksheet;
 
-        // A handler of an earlier change can delete the cells
-        const isThere = !!worksheet.rows[rowNumber];
-        for (let i = 0; i < worksheet.headers.length; i++) {
-            // Update cell
-            const columnName = getColumnNameFromId([i, rowNumber]);
-            // Set value
-            if (data[i] != null && !(isThere && !worksheet.rows[rowNumber])) {
-                worksheet.setValue(columnName, data[i]!, force);
+        // A handler of an earlier change can move or delete the cells
+        const cells = worksheet.records[rowNumber]?.slice() ?? [];
+        const { loads } = worksheet.data;
+        for (let i = 0, { length } = worksheet.headers; i < length; i++) {
+            const place = data[i] != null && worksheet.cells.placeOf(cells[i], i, rowNumber, loads);
+            if (place) {
+                worksheet.setValue(getColumnNameFromId(place), data[i]!, force);
             }
         }
     }

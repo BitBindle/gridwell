@@ -771,7 +771,12 @@ export class History {
             } else if (historyRecord.action === 'moveColumn') {
                 refused = worksheet.moveColumn(historyRecord.newValue, historyRecord.oldValue) === false;
             } else if (historyRecord.action === 'setMerge') {
-                worksheet.removeMerge(historyRecord.column, historyRecord.data);
+                if (worksheet.options.mergeCells?.[historyRecord.column]) {
+                    worksheet.removeMerge(historyRecord.column, historyRecord.data);
+                } else {
+                    // removeMerge and replaceMerges have no history entry
+                    worksheet.merges.restoreValues(historyRecord.column, historyRecord.colspan, historyRecord.data);
+                }
             } else if (historyRecord.action === 'setStyle') {
                 worksheet.setStyle(historyRecord.oldValue, null, null, true); // true means force
             } else if (historyRecord.action === 'setWidth') {

@@ -188,12 +188,7 @@ export class Data {
             for (const key of checked.refused) {
                 delete mergeCells[key];
             }
-            for (const [key, [colspan, rowspan]] of Object.entries(checked.merges)) {
-                worksheet.merges.set(key, colspan, rowspan, 1, true);
-            }
-            worksheet.merges.updateDependents();
-            // The rows of a page can hold only the later rows of a range
-            worksheet.merges.place();
+            worksheet.merges.build(checked.merges);
             reportRefusedMerges(checked.refused);
         }
 
