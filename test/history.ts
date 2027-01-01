@@ -732,6 +732,10 @@ describe('The history of changes with handlers that change the worksheet', () =>
         expect(spare.getColumnData(0)).to.eql([...values, '']);
         spare.setRowData(0, values);
         expect(spare.getRowData(0)).to.eql([...values, '']);
+
+        // An object in place of a list, which the typings do not have
+        spare.setRowData(1, { 0: 'x', 2: 'z' } as unknown as string[]);
+        expect(spare.getRowData(1)).to.eql(['x', '', 'z', '', '', '']);
         root.innerHTML = '';
 
         // A handler that keeps an empty last row

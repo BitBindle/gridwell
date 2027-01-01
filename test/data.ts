@@ -444,6 +444,30 @@ describe('setData with fewer rows', () => {
         expect(worksheet.getCell('A1').tabIndex).to.equal(0);
     });
 
+    it('keeps the selection and the page of the spare rows and columns', () => {
+        const data = () => [['a'], ['b'], ['c'], ['d']];
+        const [worksheet] = jspreadsheet(root, { worksheets: [{ data: data(), minSpareRows: 1, minSpareCols: 1, pagination: 2 }] });
+        worksheet.page(2);
+        for (const range of [
+            [0, 4, 0, 4],
+            [1, 0, 1, 4],
+        ] as [number, number, number, number][]) {
+            worksheet.updateSelectionFromCoords(...range);
+            worksheet.setData(data());
+            expect(worksheet.getSelection()).to.eql(range);
+            expect(worksheet.tbody.textContent).to.equal('5');
+        }
+        worksheet.updateSelectionFromCoords(0, 0, 0, 0);
+        worksheet.setData([]);
+        expect(worksheet.getSelection()).to.eql([0, 0, 0, 0]);
+        worksheet.updateSelectionFromCoords(0, 0, 0, 0);
+        worksheet.parent.config.onbeforeinsertrow = () => false;
+        worksheet.setData(data());
+        worksheet.updateSelectionFromCoords(0, 3, 0, 3);
+        worksheet.setData(data().slice(1));
+        expect(worksheet.getSelection()).to.equal(null);
+    });
+
     it('shows the last page when the page does not exist any more', () => {
         const [worksheet] = jspreadsheet(root, {
             worksheets: [{ data: ['a', 'b', 'c', 'd', 'e'].map((value) => [value]), pagination: 2 }],

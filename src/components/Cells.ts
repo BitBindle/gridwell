@@ -774,7 +774,8 @@ export class Cells {
         const cells = Array.from({ length }, (_, i) => cellAt(at(i)));
         const known = new Set(cells);
         const { loads } = worksheet.data;
-        for (let i = 0; i < values.length; i++) {
+        // An object with the values by index has no length
+        for (let i = 0; i < length || i < values.length; i++) {
             if (i >= length) {
                 // The cell after the last one that the table still has
                 let last: [number, number] | null = null;

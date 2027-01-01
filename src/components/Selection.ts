@@ -1003,10 +1003,18 @@ export class Selection {
         }
     }
 
-    /** After setData, remove a selection with a cell that the new data does not have, as after a delete of its rows. */
-    dropMissing() {
+    /**
+     * After setData, remove a selection with a cell that the new data does not have, as after a delete of its rows.
+     * @param rows - The number of rows that come after the last one now.
+     * @param columns - The number of columns that come after the last one now.
+     */
+    dropMissing(rows = 0, columns = 0) {
         const { range, worksheet } = this;
-        if (range && !(worksheet.records[range[1]]?.[range[0]] && worksheet.records[range[3]]?.[range[2]])) {
+        if (!range) {
+            return;
+        }
+        const [x1, y1, x2, y2] = range.map(Number);
+        if (Math.max(x1, x2) >= worksheet.headers.length + columns || Math.max(y1, y2) >= worksheet.records.length + rows) {
             worksheet.resetSelection();
             this.column = null;
             this.row = null;
