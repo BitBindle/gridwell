@@ -676,6 +676,7 @@ export class View {
             rowObjects[j].y = j;
         }
         worksheet.rows = rowObjects;
+        worksheet.editor.sortRows(rows);
 
         // Update references
         worksheet.formulas.updateTableReferences();
