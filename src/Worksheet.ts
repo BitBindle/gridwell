@@ -1044,6 +1044,7 @@ export class Worksheet {
         // Elements
         this.thead = document.createElement('thead');
         this.tbody = document.createElement('tbody');
+        this.columns.observeRows();
 
         // Create headers controllers
         this.headers = [];

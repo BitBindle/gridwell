@@ -196,6 +196,11 @@ export class Selection {
 
     /** Check if the sticky cells at the top or at the left of the content cover the fill handle of the cell. */
     private isCornerCovered(cell: HTMLElement, rect: DOMRect) {
+        // A merged range whose frozen columns are all hidden can be under the row numbers and the frozen columns as a whole
+        const clipped = toScreen(this.worksheet, clippedWidth(cell));
+        if (clipped && rect.width - clipped < 1) {
+            return true;
+        }
         return this.isCornerUnderColumns(cell, rect.right) || this.isCornerUnderHeader(cell, rect.bottom);
     }
 
@@ -2140,15 +2145,11 @@ export class Selection {
         // Direction Left or Up
         const reference = worksheet.records[worksheet.selection.range![3]][worksheet.selection.range![2]].element;
 
-        // The first column of the cell that shows. A merged range can start in a hidden column.
-        let column = parseInt(reference.getAttribute('data-x'));
-        while (column < worksheet.headers.length - 1 && worksheet.headers[column].style.display === 'none') {
-            column++;
-        }
+        worksheet.columns.showRange(reference);
 
-        // Reference. Without a frozen column that shows, a clipped range is at the place of its first column.
+        // Reference
         const referenceRect = reference.getBoundingClientRect();
-        const x2 = (clippedWidth(reference) ? worksheet.headers[column].getBoundingClientRect() : referenceRect).left;
+        const x2 = referenceRect.left;
         const y2 = referenceRect.top;
         const w2 = referenceRect.width;
         const h2 = referenceRect.height;
@@ -2189,7 +2190,7 @@ export class Selection {
         const left = x2 - x1 + worksheet.content.scrollLeft;
         const atLeft = Math.max(0, left - covered - toScreen(worksheet, 1));
 
-        if (column < worksheet.options.freezeColumns!) {
+        if (parseInt(reference.getAttribute('data-x')) < worksheet.options.freezeColumns!) {
             // A frozen column is always in the viewport, and so is a merged range that starts in one
         } else if (left < worksheet.content.scrollLeft + covered) {
             worksheet.content.scrollLeft = atLeft;
@@ -2197,7 +2198,5 @@ export class Selection {
             // A cell that is wider than the viewport shows its left part
             worksheet.content.scrollLeft = Math.min(atLeft, x - (w1 - 20));
         }
-        // The scroll event comes with the next frame, and an editor can open before it
-        worksheet.columns.placeScrolled();
     }
 }

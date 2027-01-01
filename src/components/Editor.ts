@@ -483,6 +483,8 @@ export class Editor {
         if (cell.classList.contains('readonly') === true) {
             // Do nothing
         } else {
+            worksheet.columns.showRange(cell);
+
             // Holder
             worksheet.editor.start(worksheet.records[y][x].element, x, y);
 

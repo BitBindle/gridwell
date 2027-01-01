@@ -757,6 +757,49 @@ describe('A merged range over frozen and other columns (issue #309)', () => {
         const cell = worksheet.getCell(name);
         return [cell.style.left, cell.style.getPropertyValue('--jss-clipped'), cell.classList.contains('jss_clipped')];
     };
+    // The rules of the style sheet, which the tests do not load
+    const addStyle = () => {
+        const sheet = document.createElement('style');
+        sheet.textContent = '.jss_worksheet td, .jss_worksheet td * { white-space: nowrap; }';
+        root.appendChild(sheet);
+    };
+
+    it('scrolls to a range when its frozen columns are hidden', () => {
+        const worksheet = create();
+        worksheet.hideColumn(1);
+        scroll(worksheet, 300);
+        expect(worksheet.getCell('B3').classList.contains('jss_clipped')).to.equal(true);
+        worksheet.updateSelectionFromCoords(0, 2, 0, 2);
+        worksheet.right();
+        expect(worksheet.selection.range!.map(Number)).to.eql([1, 2, 1, 2]);
+        expect(worksheet.content.scrollLeft).to.equal(0);
+        expect(worksheet.getCell('B3').classList.contains('jss_clipped')).to.equal(false);
+
+        scroll(worksheet, 300);
+        worksheet.openEditor(worksheet.getCell('B3'));
+        expect([worksheet.content.scrollLeft, worksheet.getCell('B3').classList.contains('jss_clipped')]).to.eql([0, false]);
+    });
+
+    for (const [name, options, show] of [
+        ['another page', { pagination: 3 }, (worksheet) => worksheet.page(1)],
+        ['the rows that a search hid', { search: true }, (worksheet) => worksheet.search('')],
+    ] as [string, Partial<Jspreadsheet.WorksheetOptions>, (worksheet: Worksheet) => void][]) {
+        it(`marks the text that wraps in ${name} when its rows show`, async () => {
+            const worksheet = create({ ...options, mergeCells: { B4: [3, 1], B5: [3, 1] }, style: { B5: 'white-space: normal' } });
+            addStyle();
+            worksheet.search(options.search ? 'A1' : '');
+            await wait();
+            scroll(worksheet, 121);
+            worksheet.setValue('B4', 'other');
+            show(worksheet);
+            await wait();
+            const marks = ['B4', 'B5'].map((cell) => ['jss_clipped', 'jss_clipped_lines'].map((mark) => worksheet.getCell(cell).classList.contains(mark)));
+            expect(marks).to.eql([
+                [true, false],
+                [true, true],
+            ]);
+        });
+    }
     const wait = () => new Promise((resolve) => setTimeout(resolve));
     const copy = (worksheet: Worksheet) => {
         // jsdom has no execCommand
@@ -806,29 +849,6 @@ describe('A merged range over frozen and other columns (issue #309)', () => {
         expect([worksheet.getStyle('E5', 'color'), ...place(worksheet, 'E5')]).to.eql(['red', '', '', false]);
         worksheet.paste(0, 5, worksheet.clipboard.data!);
         expect(place(worksheet, 'A6')).to.eql(['120px', '', false]);
-    });
-
-    // The rules of the style sheet, which the tests do not load
-    const addStyle = () => {
-        const sheet = document.createElement('style');
-        sheet.textContent = '.jss_worksheet td, .jss_worksheet td * { white-space: nowrap; }';
-        root.appendChild(sheet);
-    };
-
-    it('scrolls to a range when its frozen columns are hidden', () => {
-        const worksheet = create();
-        worksheet.hideColumn(1);
-        scroll(worksheet, 300);
-        expect(worksheet.getCell('B3').classList.contains('jss_clipped')).to.equal(true);
-        const content = worksheet.content.getBoundingClientRect();
-        // Column C starts under the frozen column
-        worksheet.headers[2].getBoundingClientRect = () => new window.DOMRect(content.left + 151 - 300, 0, 100, 25);
-
-        worksheet.updateSelectionFromCoords(0, 2, 0, 2);
-        worksheet.right();
-        expect(worksheet.selection.range!.map(Number)).to.eql([1, 2, 1, 2]);
-        expect(worksheet.content.scrollLeft).to.equal(0);
-        expect(worksheet.getCell('B3').classList.contains('jss_clipped')).to.equal(false);
     });
 
     it('marks content that an edit changes, and the cell of an open editor', () => {

@@ -1511,6 +1511,42 @@ export class Columns {
     }
 
     /**
+     * Scroll to the start when a merged range starts in the frozen columns, but they are all hidden. Its other columns can
+     * have scrolled away then. They are the first columns after the frozen ones.
+     * @param cell - The first cell of the range. Other cells change nothing.
+     */
+    showRange(cell: HTMLElement) {
+        const { content, headers, options } = this.worksheet;
+        // The scroll event comes with the next frame
+        this.placeScrolled();
+        if (
+            clippedWidth(cell) &&
+            headers.slice(parseInt(cell.getAttribute('data-x')), options.freezeColumns).every((header) => header.style.display === 'none')
+        ) {
+            content.scrollLeft = 0;
+            this.placeScrolled();
+        }
+    }
+
+    /**
+     * Mark the clipped cells of the rows that come into the table, for example with a page or after a search. A cell outside
+     * the document has no computed style, which tells whether its text wraps. This runs before the browser paints.
+     */
+    observeRows() {
+        const observer = new MutationObserver((mutations) => {
+            if (!this.placedAt) {
+                return;
+            }
+            for (const { addedNodes } of mutations) {
+                for (const row of addedNodes as NodeListOf<HTMLElement>) {
+                    row.querySelectorAll<HTMLElement>('.jss_clipped').forEach(markClippedLines);
+                }
+            }
+        });
+        observer.observe(this.worksheet.tbody, { childList: true });
+    }
+
+    /**
      * The scroll position to the side, in screen pixels. A hidden worksheet, for example in another tab, reads as 0 but gets
      * its position back when it shows, so the frozen columns keep the position of the last placement.
      */

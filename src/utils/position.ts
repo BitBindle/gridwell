@@ -76,8 +76,8 @@ function isOneLine(element: Element) {
  * the height of the row would change with the scroll.
  */
 export function markClippedLines(cell: HTMLElement) {
-    // The end of the edit marks the cell
-    if (cell.classList.contains('jss_clipped') && !cell.classList.contains('jss_editing')) {
+    // The end of the edit marks the cell, and Columns.observeRows marks a cell that comes into the document
+    if (cell.isConnected && cell.classList.contains('jss_clipped') && !cell.classList.contains('jss_editing')) {
         cell.classList.toggle('jss_clipped_lines', ![cell, ...cell.querySelectorAll('*')].every(isOneLine));
     }
 }
