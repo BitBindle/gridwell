@@ -658,6 +658,7 @@ export class Clipboard {
             }
         }
 
+        const errors: unknown[] = [];
         try {
             const spares = rows.map((row, j) => row.map((value, i) => value === '' || !!spare[j]?.[i]));
             const firstSpares = spares.map(([first]) => first);
@@ -718,10 +719,11 @@ export class Clipboard {
                 // The values that the row had no column for have styles too
                 styleIndex += row.length - i;
             }
-        } finally {
-            // Update all formulas in the chain, once after all changes, also when a handler throws
-            worksheet.formulas.updateChain(changed, step.records);
+        } catch (error) {
+            errors.push(error);
         }
+        // Update all formulas in the chain, once after all changes, also when a handler throws
+        worksheet.formulas.updateChain(changed, step.records, errors);
 
         return { lastColumn: colIndex, lastRow: rowIndex, pasted };
     }

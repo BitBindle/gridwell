@@ -1405,7 +1405,7 @@ rows, or change the same cell again. An undo then wrote to another cell, or gave
   have `selection: null`.
 - In all other cases, for example when the handler changes another cell or adds a last row, one record has the whole change, after
   the records of the handler, as before.
-- When an `onchange` handler throws, the changes until then can be undone. Before, they had no record.
+- When an `onchange` handler or the `render` function of a column throws, the changes until then can be undone. Before, they had no record.
 - When the handler deletes cells that the rest of the change needs, their values are left out. Before, this threw an error in
   most cases.
 - An `undo` in an `onchange` handler takes back the last action of the handler, as before. Without one, it takes back the change
