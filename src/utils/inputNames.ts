@@ -47,12 +47,25 @@ export function renameInput(td: HTMLTableCellElement) {
     }
 }
 
+/** The copy of the input that the application made with the HTML of the cell, or null. It counts as the input of the grid now. */
+function getCopiedInput(td: HTMLTableCellElement): HTMLInputElement | null {
+    if (!td.firstElementChild) {
+        return null;
+    }
+    const name = getCellName(td);
+    const copy = td.querySelector<HTMLInputElement>(`input[type="checkbox"][aria-label="${name}"], input[type="radio"][aria-label="${name}"]`);
+    if (copy) {
+        names.set(copy, name);
+    }
+    return copy;
+}
+
 /**
  * After the application rendered a cell: a title, a label in the cell or aria-labelledby names the input. aria-label would
  * hide the first two. An input that no longer has such a name gets the one of its cell again.
  */
 export function keepOwnName(td: HTMLTableCellElement) {
-    const input = getInput(td);
+    const input = getInput(td) ?? getCopiedInput(td);
     if (!input) {
         return;
     }

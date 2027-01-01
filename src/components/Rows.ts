@@ -590,7 +590,12 @@ export class Rows {
 
             // A checked radio of the new rows unchecks the other one of its column. After the references, for the formulas that
             // name it.
-            historyRecord.unchecked = worksheet.cells.keepOneRadio(Array.from({ length: numOfRows }, (_, j) => rowIndex + j));
+            historyRecord.unchecked = [];
+            worksheet.cells.keepOneRadio(
+                Array.from({ length: numOfRows }, (_, j) => rowIndex + j),
+                undefined,
+                historyRecord.unchecked
+            );
 
             // Respect pagination. The positions of the cells are up to date, for the editor of a row that leaves the page.
             if (worksheet.options.pagination! > 0) {

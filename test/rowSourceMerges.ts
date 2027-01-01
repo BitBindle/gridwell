@@ -270,6 +270,39 @@ describe('The checkbox or radio of a merged range whose first cell has no place 
         expect(td(worksheet, 1, 2).querySelector('input')!.checked).to.equal(true);
     });
 
+    it('stays checked when the covered rows come in the window in several steps', async () => {
+        const columns: Jspreadsheet.Column[] = [{ type: 'radio' }, {}, {}, {}];
+        const first = build({ row: (y) => [y < 500, '', '', ''] }, { columns, mergeCells: { A1: [1, 500] } });
+        for (const y of [0, 30, 150, 0]) {
+            first.scrollToRow(y);
+            await new Promise((resolve) => setTimeout(resolve));
+            expect(first.getValue('A1')).to.equal(true);
+            expect(td(first, 0, 0).querySelector('input')!.checked).to.equal(true);
+            expect(Object.values(first.options.data!).filter((row) => (row as unknown[])[0] === true).length).to.equal(1);
+        }
+        root.innerHTML = '';
+        const second = build({ row: (y) => [y === 0 || y === 505, '', '', ''] }, { columns, freezeRows: 2, mergeCells: { A500: [1, 20] } });
+        for (const y of [0, 500, 1400, 0]) {
+            second.scrollToRow(y);
+            expect(second.getValue('A1')).to.equal(true);
+            expect(td(second, 0, 0).querySelector('input')!.checked).to.equal(true);
+        }
+    });
+
+    it('is checked above the window when the covered rows of the window are checked too', () => {
+        for (const isChecked of [(y: number) => y < 5000, (y: number) => y === 0 || y === 2050]) {
+            const worksheet = build(
+                { count: 6000, row: (y) => [isChecked(y), '', '', ''] },
+                { columns: [{ type: 'radio' }, {}, {}, {}], mergeCells: { A1: [1, 5000] } }
+            );
+            for (const y of [2000, 3000, 2000]) {
+                worksheet.scrollToRow(y);
+                expect(worksheet.tbody.querySelector<HTMLInputElement>('input.jss_outside')!.checked).to.equal(true);
+            }
+            root.innerHTML = '';
+        }
+    });
+
     it('is unchecked when a row with a checked radio comes into the window', () => {
         const worksheet = build(
             { row: (y) => ['', y === 4 || y === 1480, '', ''] },

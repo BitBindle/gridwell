@@ -170,6 +170,13 @@ export class Data {
                 }
             }
         }
+        // A merged range that is not valid, that goes past the last row or column, or that crosses an earlier range, is left out, as
+        // in the row source mode
+        const mergeCells = worksheet.options.mergeCells;
+        const checked = mergeCells ? checkMerges(optionSpans(mergeCells), worksheet.headers.length, worksheet.options.data.length) : null;
+        for (const key of checked?.refused ?? []) {
+            delete mergeCells![key];
+        }
         worksheet.cells.keepOneRadio([...worksheet.options.data.keys()]);
 
         // Append nodes to the HTML
@@ -188,14 +195,8 @@ export class Data {
             worksheet.view.updatePagination();
         }
 
-        // Merge cells. A range that is not valid, that goes past the last row or column, or that crosses an earlier range, is
-        // left out, as in the row source mode.
-        if (worksheet.options.mergeCells) {
-            const mergeCells = worksheet.options.mergeCells;
-            const checked = checkMerges(optionSpans(mergeCells), worksheet.headers.length, worksheet.records.length);
-            for (const key of checked.refused) {
-                delete mergeCells[key];
-            }
+        // Merge cells
+        if (checked) {
             for (const [key, [colspan, rowspan]] of Object.entries(checked.merges)) {
                 worksheet.merges.set(key, colspan, rowspan, 1, true);
             }

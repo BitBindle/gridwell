@@ -473,24 +473,34 @@ export class Cells {
 
     /**
      * Keep one checked radio in each radio column, as the browser does: the last one of the new rows. The data of the other rows
-     * gets false, and their cells show it. A cell that a merged range covers shows no radio, so it is never the last one.
+     * gets false, and their cells show it. A cell that a merged range covers shows no radio, so it stays checked only when no
+     * other one is.
      * @param rows - The new rows, in their order.
      * @param columns - The columns to look at. All columns by default.
-     * @returns The cells that had the value true before.
+     * @param unchecked - Gets the cells that had the value true before, before they show the new value.
      */
-    keepOneRadio(rows: number[], columns: Iterable<number> = this.worksheet.options.columns.keys()) {
+    keepOneRadio(rows: number[], columns: Iterable<number> = this.worksheet.options.columns.keys(), unchecked: CellRecord[] = []) {
         const worksheet = this.worksheet;
         const { options, records } = worksheet;
-        const unchecked: CellRecord[] = [];
         for (const x of columns) {
             if (options.columns[x]?.type !== 'radio') {
                 continue;
             }
             const isCovered = worksheet.merges.coveredRows(x);
-            const last = rows.filter((y) => isChecked(options.data[y]?.[x]) && !isCovered(y)).at(-1);
-            if (last === undefined) {
+            const checked = rows.filter((y) => isChecked(options.data[y]?.[x]));
+            if (!checked.length) {
                 continue;
             }
+            let last = checked.filter((y) => !isCovered(y)).at(-1);
+            if (last === undefined) {
+                forEachRecordRow(worksheet, (y) => {
+                    if (isChecked(options.data[y]?.[x]) && !isCovered(y)) {
+                        last = y;
+                    }
+                });
+            }
+            const shown = last !== undefined;
+            last ??= checked.at(-1)!;
             function uncheck(y: number) {
                 if (y !== last && isChecked(options.data[y]?.[x])) {
                     options.data[y][x] = false;
@@ -504,10 +514,11 @@ export class Cells {
             forEachRecordRow(worksheet, uncheck);
             // The application can give the same array for several rows
             options.data[last][x] = true;
-            worksheet.rowSource?.texts.uncheck(x, last);
+            if (shown) {
+                worksheet.rowSource?.texts.uncheck(x, last);
+            }
         }
         this.showRadios(unchecked, false);
-        return unchecked;
     }
 
     /**

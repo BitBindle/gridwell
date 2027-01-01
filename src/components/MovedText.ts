@@ -104,8 +104,9 @@ export class MovedText {
         if (!records[first[1]]?.[first[0]]) {
             input.disabled = true;
             input.classList.add('jss_outside');
-            // The checked radio of a row in the window is the one of the column
-            const others = Array.from(rowSource!.attachedRows()).filter((row) => row !== first[1]);
+            // The checked radio of a row in the window is the one of the column. The cells that a range covers show none.
+            const isCovered = this.worksheet.merges.coveredRows(first[0]);
+            const others = Array.from(rowSource!.attachedRows()).filter((row) => row !== first[1] && !isCovered(row));
             if (input.type === 'radio' && others.some((row) => options.data[row]?.[first[0]] === true)) {
                 input.checked = false;
             }

@@ -524,6 +524,29 @@ describe('One checked radio in each radio column (issue #331)', () => {
         }
     });
 
+    it('keeps the last one when a merged range over it is refused', () => {
+        const [worksheet] = jspreadsheet(root, {
+            worksheets: [{ data: [[true], [false], [true]], columns: [{ type: 'radio' }], mergeCells: { A2: [1, 5] } }],
+        });
+        expect(worksheet.getMerge()).to.eql({});
+        expect(worksheet.getData()).to.eql([[false], [false], [true]]);
+    });
+
+    it('checks the old one again in the undo of an insert whose render function threw an error', () => {
+        let armed = false;
+        const render = (td: HTMLTableCellElement, value: unknown, x: number | string, y: number | string) => {
+            if (armed && Number(y) === 0 && value === false) {
+                armed = false;
+                throw new Error('render');
+            }
+        };
+        const [worksheet] = jspreadsheet(root, { worksheets: [{ data: [[true], [false]], columns: [{ type: 'radio', render }] }] });
+        armed = true;
+        expect(() => worksheet.insertRow([true], 1, false)).to.throw('render');
+        worksheet.undo();
+        expect(worksheet.getData()).to.eql([[true], [false]]);
+    });
+
     it('keeps the one of a merged range when a cell that the range covers is checked too', () => {
         const worksheet = create({ data: [[true], [true], [false]], mergeCells: { A1: [1, 2] } });
         expect(values(worksheet)).to.eql([true, false, false]);
@@ -733,6 +756,21 @@ describe('The accessible names of checkboxes and radios (issue #333)', () => {
             }
         });
     }
+
+    it('give way to a label that the application makes with the HTML of the cell', () => {
+        const [worksheet] = jspreadsheet(root, {
+            worksheets: [{ data: [[false], [true]], columns: [{ type: 'checkbox' }] }],
+            oncreatecell: (instance, td) => {
+                td.innerHTML = `<label>${td.innerHTML} Paid</label>`;
+            },
+        });
+        expect(labels(worksheet)).to.eql([null, null]);
+        expect(worksheet.getLabel('A1')).not.to.include('aria-label');
+        worksheet.insertRow(1, 0, true);
+        expect(labels(worksheet)).to.eql([null, null, null]);
+        worksheet.setValue('A2', true);
+        expect(worksheet.getCell('A2')!.querySelector('input')!.checked).to.equal(true);
+    });
 
     it('are not a part of the value that a search, a filter or getLabel reads', () => {
         const data = Array.from({ length: 12 }, (_, y) => [y % 2 === 0, `x${y % 3}`]);
