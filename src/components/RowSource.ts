@@ -573,6 +573,11 @@ export class RowSource {
             from = Math.min(Math.max(g.frozen, row), first);
             above = Math.max(0, scrollTop - top + layout.offsetOf(from));
         }
+        // The scroll position is rounded, so this can be a pixel. A merged range over the frozen rows and the window would count
+        // a spacer between them as one of its rows.
+        if (from <= g.frozen) {
+            above = 0;
+        }
         let below = g.flow - above - (layout.offsetOf(to + 1) - layout.offsetOf(from));
         if (below < 0) {
             const end = layout.offsetOf(from) + g.flow - above;
@@ -695,7 +700,8 @@ export class RowSource {
         if (Math.abs(real - expected) < 1 && Math.abs(height - (this.layout.offsetOf(this.to + 1) - this.layout.offsetOf(this.from))) < 1) {
             return;
         }
-        const corrected = Math.max(0, above - (real - expected));
+        // No spacer between the frozen rows and the row after them, as in render
+        const corrected = this.from > this.frozenCount() ? Math.max(0, above - (real - expected)) : 0;
         this.setSpacer(this.top, corrected);
         this.setSpacer(this.bottom, Math.max(0, g.flow - corrected - height));
     }
@@ -1261,8 +1267,14 @@ export class RowSource {
             this.attachRow(y);
             old.replaceWith(worksheet.rows[y].element);
         }
+        const tabStop = worksheet.selection.activeCell;
         worksheet.selection.forgetRemoved();
         this.decorate(ranges(rows), this.applyMerges());
+        // The tab stop can be another cell than the selected cell, for example when the selected cell is in a hidden row
+        if (tabStop && worksheet.selection.activeCell === tabStop && !tabStop.isConnected) {
+            worksheet.selection.updateTabStop(false);
+            this.restoreFocus();
+        }
         if (this.changed) {
             this.changed = false;
             this.keepRowAtTop(view.first, view.within, false);

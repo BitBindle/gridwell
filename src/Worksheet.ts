@@ -550,11 +550,21 @@ export class Worksheet {
     }
 
     refreshRows(from: number, to: number) {
-        this.rowSource?.refreshRows(from, to);
+        if (this.rowSource) {
+            this.rowSource.refreshRows(from, to);
+            // A frozen row can be new
+            this.rowManager.updateFreeze();
+        }
     }
 
     resetRows(options?: Parameters<RowSource['reset']>[0]) {
-        return this.rowSource ? this.rowSource.reset(options) : [];
+        if (!this.rowSource) {
+            return [];
+        }
+        const refused = this.rowSource.reset(options);
+        // The frozen rows are new
+        this.rowManager.updateFreeze();
+        return refused;
     }
 
     renderRows() {
@@ -874,14 +884,7 @@ export class Worksheet {
             this.filter.appendChild(td);
 
             for (let i = 0; i < this.options.columns.length; i++) {
-                const td = document.createElement('td');
-                td.innerHTML = '&nbsp;';
-                td.setAttribute('data-x', i);
-                td.className = 'jss_column_filter';
-                if (this.options.columns[i].type === 'hidden') {
-                    td.style.display = 'none';
-                }
-                this.filter.appendChild(td);
+                this.filter.appendChild(this.columns.createFilter(i));
             }
 
             this.thead.appendChild(this.filter);

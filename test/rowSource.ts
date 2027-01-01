@@ -441,6 +441,21 @@ describe('The row source mode', () => {
         }
     });
 
+    it('has no spacer between the frozen rows and the row after them when the browser rounds the scroll position', () => {
+        const { worksheet } = build({}, { freezeRows: 3, mergeCells: { B1: [1, 1000] } });
+        worksheet.resetRows();
+        // With a zoom, the browser can give another position than the one that was set
+        Object.defineProperty(worksheet.content, 'scrollTop', { get: () => 1, set() {} });
+        worksheet.resetRows();
+
+        const rows = Array.from(worksheet.tbody.rows).filter((row) => row.style.display !== 'none');
+        const [from, to] = worksheet.rowWindow()!;
+        expect(from).to.equal(3);
+        expect(rows[3].getAttribute('data-y')).to.equal('3');
+        // The merged range has all rows of the table, so no cell of the last row moves under another header
+        expect(worksheet.getCell('B1').rowSpan).to.equal(to + 1);
+    });
+
     it('replaces the merged ranges of the source with replaceMerges', () => {
         const { worksheet } = build({ runs: [{ first: 4, last: 4, hidden: true }] }, { mergeCells: { A2: [2, 2] } });
 
@@ -1174,5 +1189,27 @@ describe('The editor in refreshRows and resetRows', () => {
         } finally {
             style.remove();
         }
+    });
+
+    it('keeps a tab stop after refreshRows of its row, when the selected cell is in a hidden row', () => {
+        const { worksheet } = build();
+        worksheet.updateSelectionFromCoords(0, 2, 0, 2);
+        worksheet.hideRow(2);
+        const stops = () => Array.from(worksheet.table.querySelectorAll<HTMLElement>('td[tabindex="0"]'), (cell) => cell.dataset.y);
+        const [y] = stops();
+        worksheet.refreshRows(Number(y), Number(y));
+        expect(stops().length).to.equal(1);
+    });
+
+    it('keeps the frozen rows after resetRows and refreshRows', () => {
+        const worksheet = jspreadsheet(root, {
+            worksheets: [{ columns: [{}, {}], freezeRows: 2, rowSource: { count: 300, row: (y) => [`a${y}`, `b${y}`] } }],
+        })[0];
+        const frozen = () => Array.from(worksheet.tbody.querySelectorAll('.jss_frozen_row'), (row) => row.getAttribute('data-y'));
+        expect(frozen()).to.eql(['0', '1']);
+        worksheet.resetRows({ count: 200 });
+        expect(frozen()).to.eql(['0', '1']);
+        worksheet.refreshRows(0, 1);
+        expect(frozen()).to.eql(['0', '1']);
     });
 });

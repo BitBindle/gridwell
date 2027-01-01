@@ -197,6 +197,7 @@ export class View {
                 filterCell.style.paddingLeft = '';
                 filterCell.style.paddingRight = '';
                 filterCell.style.overflow = '';
+                filterCell.classList.remove('jss_filter_open');
             }
 
             const div = document.createElement('div');
@@ -205,6 +206,7 @@ export class View {
             filterCell.style.paddingLeft = '0px';
             filterCell.style.paddingRight = '0px';
             filterCell.style.overflow = 'initial';
+            filterCell.classList.add('jss_filter_open');
 
             const dropdown = new Dropdown(div, {
                 data: optionsFiltered,
@@ -214,10 +216,12 @@ export class View {
                 width: '100%',
                 position: worksheet.options.tableOverflow === true || worksheet.parent.config.fullscreen === true,
                 onclose: () => {
+                    // An insert or a delete can have moved the column since the list opened
+                    const x = Number(filterCell.getAttribute('data-x'));
                     worksheet.view.resetFilters();
-                    worksheet.view.filters[columnId] = dropdown.getValue(true);
+                    worksheet.view.filters[x] = dropdown.getValue(true);
                     restore(dropdown.getText());
-                    worksheet.view.closeFilter(columnId);
+                    worksheet.view.closeFilter(x);
                     worksheet.selection.refresh();
                 },
                 // Escape leaves the filters as they were
@@ -235,7 +239,7 @@ export class View {
 
         if (!columnId) {
             for (let i = 0; i < worksheet.filter!.children.length; i++) {
-                if (worksheet.view.filters[i]) {
+                if (worksheet.view.filters[i]?.length) {
                     columnId = i;
                 }
             }
@@ -253,8 +257,12 @@ export class View {
             return false;
         }
 
-        // The column has a filter: openFilter passes its column, and orderBy calls this only while a filter gives results
-        const query = worksheet.view.filters[columnId!]!;
+        const query = worksheet.view.filters[columnId!];
+        // An application can call this without a filter
+        if (!query) {
+            this.updateResult();
+            return;
+        }
         worksheet.view.results = [];
         for (let j = 0; j < worksheet.options.data.length; j++) {
             if (search(query, columnId!, j)) {
@@ -536,7 +544,8 @@ export class View {
         let total;
         let index = 0;
 
-        // Page 1
+        // The table gets the first page of the results
+        this.pageNumber = 0;
         if (worksheet.options.lazyLoading === true) {
             total = 100;
         } else if (worksheet.options.pagination! > 0) {
@@ -639,10 +648,16 @@ export class View {
 
         // Redo search
         if (worksheet.view.results?.length) {
-            if (worksheet.searchInput.value) {
+            // A filter after a search leaves the text of the search in its input
+            if (this.filters.some((filter) => filter?.length)) {
+                this.closeFilter();
+            } else if (worksheet.searchInput.value) {
                 worksheet.search(worksheet.searchInput.value);
             } else {
-                this.closeFilter();
+                // The application emptied the input of the search without a new search, so the same rows stay
+                const shown = new Set(this.results);
+                this.results = rows.flatMap((row, j) => (shown.has(row) ? [j] : []));
+                this.updateResult();
             }
         } else {
             // Create page

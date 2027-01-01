@@ -100,6 +100,19 @@ describe('The mouse on the document', () => {
         expect(worksheet.getSelection()).to.eql([0, 0, 1, 1]);
     });
 
+    it('keeps the selection of columns when a drag goes over the corner of the headers', async () => {
+        const [worksheet] = await load({ worksheets: [{ minDimensions: [4, 3] }] });
+
+        // Without a width, the press is at the right border and resizes the column
+        worksheet.headers[3].getBoundingClientRect = () => ({ left: 0, top: 0, right: 100, bottom: 25, width: 100, height: 25 }) as DOMRect;
+        mouse(worksheet.headers[3], 'mousedown');
+        mouse(worksheet.headers[1], 'mouseover');
+        expect(worksheet.getSelection()).to.eql([1, 0, 3, 2]);
+        mouse(worksheet.thead.querySelector('.jss_selectall')!, 'mouseover');
+        expect(worksheet.getSelection()).to.eql([1, 0, 3, 2]);
+        mouse(document, 'mouseup');
+    });
+
     it('selects a cell in a browser that gives the button only as which', async () => {
         const [worksheet] = await load({ worksheets: [{ data }] });
 

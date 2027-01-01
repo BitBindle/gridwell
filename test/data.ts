@@ -1,6 +1,6 @@
 import { expect } from 'chai';
 
-import jspreadsheet from './support/jspreadsheet';
+import jspreadsheet, { type Jspreadsheet } from './support/jspreadsheet';
 
 describe('Use the data method', () => {
     it('getData and it returns the data properly', () => {
@@ -366,5 +366,65 @@ describe('Get the value of a cell that is missing or holds the text undefined', 
         expect(worksheet.getValueFromCoords(2, 0)).to.equal(null);
         expect(worksheet.getValue('A5')).to.equal(null);
         expect(worksheet.getValueFromCoords(0, 4)).to.equal(null);
+    });
+});
+
+describe('setData with more columns than the worksheet has', () => {
+    it('adds the missing columns when setData gets more columns than the worksheet has', () => {
+        const events: string[] = [];
+        const worksheet = jspreadsheet(root, {
+            onevent: (name) => {
+                events.push(name);
+            },
+            worksheets: [{ data: [['a', 'b']], footers: [['x', 'y']], nestedHeaders: [[{ title: 'n', colspan: 2 }]], filters: true, freezeColumns: 1 }],
+        })[0];
+        events.length = 0;
+        const data = [
+            ['a', 'b', 'c', 'd'],
+            ['1', '2', '3', '4'],
+        ];
+        worksheet.setData(data.map((row) => [...row]));
+        expect(worksheet.getData()).to.eql(data);
+        expect(events).not.to.include('oninsertcolumn');
+        const rows = [worksheet.headerContainer, worksheet.filter!, worksheet.tfoot!.children[0], ...worksheet.tbody.children];
+        expect(rows.map((row) => row.children.length)).to.eql([5, 5, 5, 5, 5]);
+        expect(worksheet.thead.children[0].children[1].getAttribute('colspan')).to.equal('4');
+        worksheet.setValueFromCoords(3, 1, 'z');
+        expect(worksheet.getCell('D2').textContent).to.equal('z');
+    });
+
+    it('adds the missing columns when the application added their options before setData', () => {
+        const worksheet = jspreadsheet(root, { worksheets: [{ data: [['a', 'b']], columns: [{}, {}] }] })[0];
+        worksheet.options.columns.push({ title: 'New', width: 70 });
+        worksheet.setData([['1', '2', '3', '4']]);
+        expect(worksheet.getData()).to.eql([['1', '2', '3', '4']]);
+        expect([worksheet.getHeader(2), worksheet.getWidth(2), worksheet.options.columns.length]).to.eql(['New', 70, 4]);
+    });
+
+    it('keeps the data and the selection when setData adds columns while a cell is selected', () => {
+        const data = (columns: string, rows: number) => Array.from({ length: rows }, (_, y) => [...columns].map((name) => `${name}${y + 1}`));
+        for (const options of [{}, { pagination: 2 }, { lazyLoading: true, tableOverflow: true }, { freezeColumns: 1 }, { mergeCells: { A1: [2, 2] } }]) {
+            // The last selected row is not in the shorter data
+            for (const rows of [4, 2]) {
+                const worksheet = jspreadsheet(root, { worksheets: [{ data: data('ab', 4), ...options } as Jspreadsheet.WorksheetOptions] })[0];
+                worksheet.updateSelectionFromCoords(1, 0, 1, 3);
+                worksheet.setData(data('abc', rows));
+                expect(worksheet.getData()).to.have.length(rows);
+                expect(worksheet.getData()[rows - 1][2]).to.equal(`c${rows}`);
+                expect(worksheet.headers).to.have.length(3);
+                expect(worksheet.tbody.children.length).to.be.greaterThan(0);
+                jspreadsheet.destroy(root as Jspreadsheet.JspreadsheetInstanceElement, true);
+            }
+        }
+
+        // The application adds a column to its own arrays
+        const own = data('ab', 3);
+        const worksheet = jspreadsheet(root, { worksheets: [{ data: own }] })[0];
+        worksheet.updateSelectionFromCoords(0, 0, 0, 0);
+        for (const [y, row] of own.entries()) {
+            row.push(`c${y + 1}`);
+        }
+        worksheet.setData(own);
+        expect(worksheet.getData()).to.eql(data('abc', 3));
     });
 });

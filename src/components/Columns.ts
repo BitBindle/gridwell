@@ -3,7 +3,8 @@ import { getColumnName } from '../utils/helpers.js';
 import { getColumnNameFromId, injectArray, toNumber } from '../utils/internalHelpers.js';
 import { setHeaderRole } from './Accessibility.js';
 import type jspreadsheet from '../jspreadsheet';
-import type { Worksheet, WorksheetHistoryRecord } from '../types/internal';
+import type { ColumnFilter, Worksheet, WorksheetHistoryRecord } from '../types/internal';
+import type { DropdownElement } from '../utils/dropdown.js';
 import { isRendered } from '../utils/position.js';
 import { toGrid, toScreen } from '../utils/zoom.js';
 import { forEachRecordRow } from './RowSource.js';
@@ -96,6 +97,113 @@ export class Columns {
         if (worksheet.options.columns?.[colNumber]?.type === 'hidden') {
             worksheet.headers[colNumber].style.display = 'none';
             colElement.style.display = 'none';
+        }
+    }
+
+    /** Make the cell of the filter row for a column. */
+    createFilter(x: number) {
+        const td = document.createElement('td');
+        td.innerHTML = '&nbsp;';
+        td.setAttribute('data-x', x);
+        td.className = 'jss_column_filter';
+        td.style.display = this.worksheet.headers[x]?.style.display ?? '';
+        return td;
+    }
+
+    /**
+     * Remove and add cells in the row of the filters, so that each filter stays with its column. With moveTo, the removed
+     * cells go to that place. The rows that show stay as they are until refreshFiltered.
+     * @param index - The first column that is removed or added.
+     * @param removed - The number of removed columns.
+     * @param added - The number of added columns.
+     * @param moveTo - The new place of the removed columns.
+     * @returns The filters of the removed columns, for the history and for refreshFiltered.
+     */
+    spliceFilters(index: number, removed: number, added: number, moveTo?: number): ColumnFilter[] {
+        const { filter, headers, view } = this.worksheet;
+        if (!filter) {
+            return [];
+        }
+        const cells = Array.from(filter.children).slice(1) as HTMLTableCellElement[];
+        // The list of the filters is empty before the first filter, and can be shorter than the columns
+        const values = cells.map((_, x) => view.filters[x] ?? null);
+        const removedCells = cells.slice(index, index + removed);
+        for (const cell of removedCells) {
+            // The open list of a removed or moved cell closes without a change of its filter
+            const { dropdown } = cell.querySelector<DropdownElement>('.jdropdown') ?? {};
+            if (dropdown) {
+                // The list goes, so the tab stop of the grid gets the focus with the next change of the selection
+                if (cell.contains(document.activeElement)) {
+                    this.worksheet.selection.focusInGrid = true;
+                }
+                dropdown.close(true);
+                dropdown.options.oncancel?.(dropdown.element, dropdown);
+            }
+        }
+        const removedFilters = removedCells.map((cell, k) => ({ value: values[index + k], text: cell.textContent }));
+
+        // Only the cells that change leave the table, so an open list in another cell keeps the focus
+        const created = Array.from({ length: added }, (_, k) => this.createFilter(index + k));
+        const row: HTMLElement = filter;
+        function insert(at: number, list: HTMLTableCellElement[], filters: (string[] | null)[]) {
+            for (const [k, cell] of list.entries()) {
+                row.insertBefore(cell, row.children[at + 1 + k] ?? null);
+            }
+            values.splice(at, 0, ...filters);
+        }
+        for (const cell of removedCells) {
+            cell.remove();
+        }
+        values.splice(index, removed);
+        insert(
+            index,
+            created,
+            created.map(() => null)
+        );
+        if (moveTo !== undefined) {
+            insert(
+                moveTo,
+                removedCells,
+                removedFilters.map(({ value }) => value)
+            );
+        }
+        view.filters = values;
+        for (const [x, cell] of (Array.from(filter.children).slice(1) as HTMLElement[]).entries()) {
+            cell.setAttribute('data-x', x);
+            if (headers[x]) {
+                cell.style.display = headers[x].style.display;
+            }
+        }
+        // The new cells have a position
+        this.worksheet.accessibility.updateGridSize();
+        return removedFilters;
+    }
+
+    /**
+     * Show the rows for a filter that left or came back with its column. When the column of the active filter is deleted, all
+     * rows show. A restored filter hides rows again. Call it at the end of the change: it places the selection, and it
+     * dispatches onupdateresult, so the selection, the references and the frozen columns are those of the new columns.
+     * @param index - The first column that was removed or added.
+     * @param removed - The filters of the deleted columns, from spliceFilters.
+     * @param restored - The filters that a delete of the added columns gave.
+     */
+    refreshFiltered(index: number, removed: ColumnFilter[], restored: ColumnFilter[] = []) {
+        const { filter, view } = this.worksheet;
+        if (!filter) {
+            return;
+        }
+        // A list that closed without a choice gives an empty filter
+        const active = restored.findIndex(({ value }) => value?.length);
+        // A search removes all filters, so with a filter, the rows that show are those of the filter, also when the input of
+        // the search still has its text
+        if (removed.some(({ value }) => value?.length)) {
+            view.results = null;
+            view.updateResult();
+        } else if (active >= 0 && !view.results && !view.filters.some((value) => value?.length)) {
+            // The rows of a search or of another filter since the delete stay. A filter that matches no row has no results.
+            view.filters[index + active] = restored[active].value;
+            filter.children[index + active + 1].textContent = restored[active].text;
+            view.closeFilter(index + active);
         }
     }
 
@@ -404,6 +512,8 @@ export class Columns {
                 ...(merges && { merges }),
             });
 
+            this.spliceFilters(columnIndex, 0, numOfColumns);
+
             // The selection and the editor stay on their cells
             worksheet.editor.shift(0, columnIndex, numOfColumns);
             worksheet.selection.shift(0, columnIndex, numOfColumns);
@@ -497,6 +607,8 @@ export class Columns {
             newValue: d,
             ...(merges && { merges }),
         });
+        this.spliceFilters(Number(o), 1, 0, Number(d));
+
         // The selection and the editor stay on their cells
         worksheet.editor.move(0, Number(o), Number(d));
         worksheet.selection.move(0, Number(o), Number(d));
@@ -691,6 +803,8 @@ export class Columns {
                     };
                     worksheet.history.add(historyRecord);
 
+                    historyRecord.filters = this.spliceFilters(Number(columnNumber), numOfColumns, 0);
+
                     // The selection and the editor stay on their cells. A selection with a deleted cell is removed.
                     worksheet.editor.shift(0, columnNumber, -numOfColumns);
                     worksheet.selection.shift(0, columnNumber, -numOfColumns);
@@ -707,6 +821,7 @@ export class Columns {
 
                     // The frozen columns can be other columns now
                     this.updateFrozenColumns();
+                    this.refreshFiltered(Number(columnNumber), historyRecord.filters);
 
                     // Delete
                     worksheet.dispatch('ondeletecolumn', worksheet, removedColumns);
@@ -1116,11 +1231,14 @@ export class Columns {
         return width;
     }
 
-    /** The width of a column in the options, or 0 when the column is hidden. */
+    /** The width of a column in the options, or 0 when the column is hidden. During a resize, the width of the col. */
     private shownWidth(i: number) {
-        const { headers, options } = this.worksheet;
+        const { cols, headers, options, pointer } = this.worksheet;
         if (headers[i].style.display === 'none') {
             return 0;
+        }
+        if (pointer.resizing?.column != null && Number(pointer.resizing.column) === i) {
+            return parseInt(cols[i].colElement.getAttribute('width')!);
         }
         return parseInt(options.columns?.[i]?.width ?? options.defaultColWidth ?? 100);
     }

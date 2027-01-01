@@ -236,6 +236,11 @@
     z-index: 5;
 }
 
+/* The dropdown of an open filter is over the row numbers and the frozen cells */
+.jss_worksheet > thead > tr > td.jss_filter_open {
+    z-index: 6 !important;
+}
+
 .jss_worksheet > thead > tr > td.dragging {
     opacity: 0.5;
 }

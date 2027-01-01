@@ -1081,6 +1081,9 @@ selection and the fill handle at the end of the current task.
 Delete and a cut on a merged range now give one change for its first cell. Before, `onbeforechange` and `onchange`
 occurred again for each covered cell, with the coordinates of the first cell. The value of the range is the same.
 
+Space on a checkbox or a radio in a merged range now changes it once too. Before, it changed once for each covered cell, so
+a range of two cells kept its value.
+
 ## The filters, the footers and the nested headers of frozen columns stay
 
 With `freezeColumns`, the filter cells, the footer cells and the nested headers of the frozen columns now stay at the
@@ -1095,3 +1098,31 @@ scrolled away, so a frozen column showed the filter and the footer of another co
 - `getFreezeWidth` does not count hidden columns.
 
 No option keeps the old behavior, because it showed filters, footers and titles over the wrong columns.
+
+## Each filter stays with its column
+
+With `filters: true`, `insertColumn`, `moveColumn`, `deleteColumn` and their undo now change the row of the filters and
+`view.filters` too, so each filter stays with its column. Before, the cells kept their places, so a filter showed over
+another column, and a new column had no filter. `deleteColumn` of the column of a filter also removes the filter, so all
+rows show, and the undo gives the filter back, unless another column has a filter or a search is active then. The
+delete dispatches `onupdateresult` before `ondeletecolumn`. The undo dispatches only `onundo`, as for all actions.
+
+An open list of a filter closes without a change when its column is moved or deleted.
+
+With `pagination`, a filter now shows the first page of its rows. Before, the page number stayed, so the text under the table
+could be "Showing page 3 of 2 entries".
+
+## A change of a covered cell does not change the text of the merged range
+
+`setValue` and `setValueFromCoords` on a cell that a merged range covers still change the data, but the range keeps showing
+the value of its first cell. The covered cell shows its value after the range splits. Before, the range showed the value
+of the last covered cell that changed.
+
+## An undo splits a range of replaceMerges in its way
+
+`replaceMerges` adds no history entry. When an undo or a redo of an insert or a delete goes through a range that it made,
+the range is now split, as the action itself does. An undo or a redo of a sort splits all ranges, as the sort does.
+Before, the undo put cells into the table twice or into other rows, or threw an error.
+
+As for all changes of an undo, no `onunmerge` occurs. An application that keeps its own list of ranges can read
+`getMerge()` in `onundo` and `onredo`.

@@ -83,6 +83,10 @@ export class History {
 
         const rowIndex = !historyRecord.insertBefore ? historyRecord.rowNumber + 1 : +historyRecord.rowNumber;
 
+        // replaceMerges has no history entry, so a range that it made can be in the way. As the action itself does, split it.
+        const merges = worksheet.merges;
+        merges.removeCrossed(type === 1 ? merges.inRows(rowIndex, rowIndex + historyRecord.numOfRows - 1) : merges.isRowMerged(rowIndex, true));
+
         if (worksheet.options.search === true) {
             if (worksheet.view.results && worksheet.view.results.length !== worksheet.rows.length) {
                 worksheet.resetSearch();
@@ -188,6 +192,10 @@ export class History {
 
         const columnIndex = !historyRecord.insertBefore ? historyRecord.columnNumber + 1 : historyRecord.columnNumber;
 
+        // A range of replaceMerges can be in the way, as in processRow
+        const merges = worksheet.merges;
+        merges.removeCrossed(type === 1 ? merges.inColumns(columnIndex, columnIndex + historyRecord.numOfColumns - 1) : merges.isColMerged(columnIndex, true));
+
         // Remove column
         if (type === 1) {
             const numOfColumns = historyRecord.numOfColumns;
@@ -270,8 +278,12 @@ export class History {
             }
         }
 
-        // The frozen columns can be other columns now
-        worksheet.columns.updateFrozenColumns();
+        const numOfColumns = historyRecord.numOfColumns;
+        const restored = type === 0 ? historyRecord.filters : undefined;
+        const removed = worksheet.columns.spliceFilters(columnIndex, type === 1 ? numOfColumns : 0, type === 1 ? 0 : numOfColumns);
+        if (type === 1) {
+            historyRecord.filters = removed;
+        }
 
         // The selection and the editor stay on their cells. A selection with a removed cell is removed.
         const count = type === 1 ? -historyRecord.numOfColumns : historyRecord.numOfColumns;
@@ -290,6 +302,10 @@ export class History {
         if (type === 0 && historyRecord.formulas) {
             worksheet.formulas.restoreTexts(historyRecord.formulas);
         }
+
+        // The frozen columns can be other columns now
+        worksheet.columns.updateFrozenColumns();
+        worksheet.columns.refreshFiltered(columnIndex, removed, restored);
     }
 
     /**
@@ -344,6 +360,8 @@ export class History {
                 for (let j = 0; j < historyRecord.rows.length; j++) {
                     rows[historyRecord.rows[j]] = j;
                 }
+                // The sort split all merged ranges, and replaceMerges can have made new ones
+                worksheet.merges.removeCrossed(Object.keys(worksheet.options.mergeCells || {}));
                 worksheet.view.updateOrderArrow(historyRecord.column, historyRecord.order ? 0 : 1);
                 worksheet.view.updateOrder(rows);
             } else if (historyRecord.action === 'setValue') {
@@ -436,6 +454,7 @@ export class History {
             } else if (historyRecord.action === 'setComments') {
                 worksheet.setComments(historyRecord.newValue);
             } else if (historyRecord.action === 'orderBy') {
+                worksheet.merges.removeCrossed(Object.keys(worksheet.options.mergeCells || {}));
                 worksheet.view.updateOrderArrow(historyRecord.column, historyRecord.order);
                 worksheet.view.updateOrder(historyRecord.rows);
             } else if (historyRecord.action === 'setValue') {

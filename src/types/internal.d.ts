@@ -259,6 +259,12 @@ export interface FormulaText {
     footer?: boolean;
 }
 
+/** The filter of a column: its values, or null, and the text of its cell in the row of the filters. */
+export interface ColumnFilter {
+    value: string[] | null;
+    text: string | null;
+}
+
 /**
  * A record of the undo history, by its action. Undo and redo read the fields of the action. Type aliases, not
  * interfaces, so that a record is a public HistoryRecord too.
@@ -277,6 +283,8 @@ export type WorksheetHistoryRecord =
           records: Worksheet['records'];
           footers: (string | number)[][];
           data: jspreadsheet.CellValue[][];
+          /** The filters of the columns that the action, its undo or its redo removed last. They come back with the columns. */
+          filters?: ColumnFilter[];
           /** The merged ranges that the action removed: the spans by first cell before the action. Undo merges them again. */
           merges?: Record<string, [number, number]>;
           /** The formula cells whose texts a delete changed, at their positions before the delete. Undo gives the texts back. */

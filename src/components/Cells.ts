@@ -199,10 +199,42 @@ export class Cells {
     }
 
     /**
-     * Show a value in a cell, as its column type shows it, and call the render of the column. c is the column whose
-     * options the cell uses, and column its options. With write, the data of the cell gets the value too. It returns the value that the cell shows, which an image column changes to text.
+     * Show a value in a cell, as show does. A cell that a merged range covers shows the value in its own element, so the
+     * range keeps the value of its first cell.
      */
     private display(
+        x: number,
+        y: number,
+        value: jspreadsheet.CellValue | undefined,
+        write: boolean,
+        c: number,
+        column: Worksheet['options']['columns'][number] | undefined
+    ) {
+        return this.inOwnElement(x, y, () => this.show(x, y, value, write, c, column));
+    }
+
+    /** Call an action on the cell (x, y). For a cell that a merged range covers, the record has the cell's own element meanwhile. */
+    private inOwnElement<T>(x: number, y: number, action: () => T) {
+        const own = this.worksheet.merges.ownElement(Number(x), Number(y));
+        if (!own) {
+            return action();
+        }
+        const record = this.worksheet.records[y][x];
+        const shown = record.element;
+        record.element = own;
+        try {
+            return action();
+        } finally {
+            record.element = shown;
+        }
+    }
+
+    /**
+     * Show a value in a cell, as its column type shows it, and call the render of the column. c is the column whose
+     * options the cell uses, and column its options. With write, the data of the cell gets the value too. It returns the
+     * value that the cell shows, which an image column changes to text.
+     */
+    private show(
         x: number,
         y: number,
         value: jspreadsheet.CellValue | undefined,
@@ -485,7 +517,8 @@ export class Cells {
         } else {
             // Hidden column
             if (column?.type === 'hidden') {
-                td.style.display = 'none';
+                // showColumn can show the column
+                td.style.display = worksheet.headers[i]?.style.display ?? 'none';
                 td.textContent = value as string;
             } else if (column && (column.type === 'checkbox' || column.type === 'radio')) {
                 // Create input
@@ -627,8 +660,11 @@ export class Cells {
                 value = val;
             }
 
-            if (column && typeof column.type === 'object' && typeof column.type.updateCell === 'function') {
-                const result = column.type.updateCell(worksheet.records[y][x].element, value, parseInt(x), parseInt(y), worksheet, column);
+            const editor = column && typeof column.type === 'object' ? column.type : null;
+            if (column && typeof editor?.updateCell === 'function') {
+                const result = this.inOwnElement(x, y, () =>
+                    editor.updateCell!(worksheet.records[y][x].element, value, parseInt(x), parseInt(y), worksheet, column)
+                );
 
                 if (result !== undefined) {
                     value = result;

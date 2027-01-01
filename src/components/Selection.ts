@@ -392,9 +392,10 @@ export class Selection {
         const { highlighted } = this;
         const { rows } = this.worksheet;
         for (let i = highlighted.length - 1; i >= 0; i--) {
-            // The record of a covered cell has the element of the first cell of its merged range, but its own row
+            // The record of a covered cell has the element of the first cell of its merged range, but its own row. While a
+            // change deletes columns, a selected cell can be out of its row already.
             const { element, y } = highlighted[i];
-            if (rows[y]?.element.style.display !== 'none' && element.style.display !== 'none') {
+            if (element.parentElement && rows[y]?.element.style.display !== 'none' && element.style.display !== 'none') {
                 return element;
             }
         }

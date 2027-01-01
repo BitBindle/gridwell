@@ -2,6 +2,7 @@ import { getIdFromColumnName } from '../utils/internalHelpers.js';
 import { getCoordsFromRange } from '../utils/helpers.js';
 import type { Worksheet } from '../types/internal';
 import { RowSource, checkMerges, forEachRecordRow, optionSpans, reportRefusedMerges } from './RowSource.js';
+import { applyQuietly } from '../utils/quiet.js';
 import type { CellValue, WorksheetInstance } from '../jspreadsheet';
 
 /**
@@ -70,7 +71,8 @@ export class Data {
         }
 
         // Adjust minimal dimensions
-        const size_i = worksheet.options.columns?.length || 0;
+        // The first row gives the number of columns, as in the build of the worksheet
+        const size_i = Math.max(worksheet.options.columns?.length || 0, worksheet.options.data[0]?.length || 0);
         const size_j = worksheet.options.data.length;
         const min_i = worksheet.options.minDimensions[0];
         const min_j = worksheet.options.minDimensions[1];
@@ -86,6 +88,21 @@ export class Data {
                 if (worksheet.options.data[j][i] == null) {
                     worksheet.options.data[j][i] = '';
                 }
+            }
+        }
+
+        // The new data can have more columns than the worksheet. The old rows get the new columns too, because the selection is
+        // still on them. They get other arrays, because the new data can be the old arrays with more values.
+        const added = max_i - worksheet.headers.length;
+        if (added > 0) {
+            const rows = worksheet.options.data;
+            // The application can have added the options of the new columns already
+            const properties = worksheet.options.columns.splice(worksheet.headers.length);
+            worksheet.options.data = worksheet.records.map((record, y) => record.map((_, x) => rows[y]?.[x] ?? ''));
+            try {
+                applyQuietly(worksheet, () => worksheet.columns.insert(added, undefined, undefined, properties));
+            } finally {
+                worksheet.options.data = rows;
             }
         }
 

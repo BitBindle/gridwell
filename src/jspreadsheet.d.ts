@@ -2990,7 +2990,8 @@ declare namespace jspreadsheet {
         setConfig(config: Partial<SpreadsheetOptions>, spreadsheetLevel: true): void;
 
         /**
-         * Set data.
+         * Set data. When the first row has more cell values than the worksheet has columns, the worksheet gets the missing
+         * columns, without an event.
          * @param data - New data. It can be an array of cell values or an array of objects whose values are cell values.
          */
         setData: (data?: CellValue[][] | Record<string, CellValue>[]) => void;
