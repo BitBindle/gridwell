@@ -724,18 +724,15 @@ export class Cells {
      * @param force - Also change a read-only cell.
      */
     change(x: number, y: number, value: jspreadsheet.CellValue | undefined, records: HistoryCellChange[], changed: CellRecord[], force?: boolean) {
-        const cell = this.worksheet.records[y]?.[x];
-        const unchecked: Unchecked[] = [];
-        const record = this.update(x, y, value, force, unchecked);
-        if (record) {
+        this.update(x, y, value, force, (record, unchecked) => {
             // The undo goes from the last record to the first one, so it checks the old radio after it unchecks the new one
             for (const other of unchecked) {
                 records.push(other.change);
                 changed.push(other.cell);
             }
             records.push(record);
-            changed.push(cell);
-        }
+            changed.push(this.worksheet.records[record.y]?.[record.x]);
+        });
     }
 
     /**
@@ -744,11 +741,18 @@ export class Cells {
      * @param y - The row.
      * @param value - The new value.
      * @param force - Also update a read-only cell.
-     * @param unchecked - Gets the radio cells that the cell unchecks.
+     * @param keep - Gets the change and the radio cells that the cell unchecks, before the onchange handlers, which can add
+     * records to the history.
      */
     // setValue without a value clears the cell, and the data keeps undefined. The DOM converts a number, a boolean or
     // undefined to text, so value is cast to text where the DOM takes text.
-    update(x: number, y: number, value: jspreadsheet.CellValue | undefined, force?: boolean, unchecked?: Unchecked[]) {
+    update(
+        x: number,
+        y: number,
+        value: jspreadsheet.CellValue | undefined,
+        force?: boolean,
+        keep?: (record: HistoryCellChange, unchecked: Unchecked[]) => void
+    ) {
         const worksheet = this.worksheet;
 
         // In the row source mode, a row outside the window has no record: the application keeps its values
@@ -757,8 +761,8 @@ export class Cells {
         }
 
         // Column options
-        const c = this.getColumnIndex(x, y);
-        const column = worksheet.options.columns?.[c];
+        let c = this.getColumnIndex(x, y);
+        let column = worksheet.options.columns?.[c];
 
         let record: HistoryCellChange | null = null;
 
@@ -776,7 +780,9 @@ export class Cells {
             }
 
             // On change
-            const val = worksheet.dispatch('onbeforechange', worksheet, worksheet.records[y][x].element, x, y, value);
+            const cell = worksheet.records[y][x];
+            const { loads } = worksheet.data;
+            const val = worksheet.dispatch('onbeforechange', worksheet, cell.element, x, y, value);
 
             // False cancels the change, and another value is the new value
             if (val === false) {
@@ -784,6 +790,21 @@ export class Cells {
             }
             if (val != null) {
                 value = val;
+            }
+
+            // The handler can have moved or deleted the cell. After setData, and for a row that the row source mode refreshes, the
+            // new cell of the same place gets the value.
+            if (worksheet.records[y]?.[x] !== cell) {
+                if (!worksheet.rowSource && worksheet.data.loads === loads) {
+                    ({ x, y } = cell);
+                    if (worksheet.records[y]?.[x] !== cell) {
+                        return null;
+                    }
+                } else if (!worksheet.records[y]?.[x]) {
+                    return null;
+                }
+                c = this.getColumnIndex(x, y);
+                column = worksheet.options.columns?.[c];
             }
 
             const editor = column && typeof column.type === 'object' ? column.type : null;
@@ -814,7 +835,7 @@ export class Cells {
             value = this.display(x, y, value, true, c, column);
             // An onchange handler can change another radio
             const others = this.unchecked.splice(0);
-            unchecked?.push(...others);
+            keep?.(record, others);
 
             // On change. updateCell has read worksheet.records[y][x] already, so the cell is there.
             worksheet.dispatch(

@@ -60,6 +60,42 @@ export class Pointer {
      */
     fill(o: HTMLElement, d: HTMLElement) {
         const worksheet = this.worksheet;
+        const records: HistoryCellChange[] = [];
+        const step = { records };
+        worksheet.history.collect(step, () => {
+            this.fillCells(o, d, records);
+        });
+
+        // Nothing changed, for example in a read-only cell
+        if (!records.length) {
+            return;
+        }
+
+        // Update history
+        worksheet.history.addStep(step);
+
+        // Update table with custom configuration if applicable
+        worksheet.data.updateTable();
+
+        // On after changes
+        const onafterchangesRecords = records.map((record) => {
+            return {
+                x: record.x,
+                y: record.y,
+                value: record.value,
+                oldValue: record.oldValue,
+            };
+        });
+
+        worksheet.dispatch('onafterchanges', worksheet, onafterchangesRecords);
+    }
+
+    /**
+     * Fill the cells from o to d with the values of the selected cells.
+     * @param records - Gets the changes.
+     */
+    private fillCells(o: HTMLElement, d: HTMLElement, records: HistoryCellChange[]) {
+        const worksheet = this.worksheet;
 
         // Get data from all selected cells
         const data = worksheet.getData(true, false);
@@ -77,8 +113,6 @@ export class Pointer {
         const x2 = parseInt(d.getAttribute('data-x'));
         const y2 = parseInt(d.getAttribute('data-y'));
 
-        // Records
-        const records: HistoryCellChange[] = [];
         const changed: CellRecord[] = [];
         let breakControl = false;
 
@@ -129,7 +163,8 @@ export class Pointer {
                 for (let i = x1; i <= x2; i++) {
                     // Update non-readonly
                     if (
-                        worksheet.records[j][i] &&
+                        // A handler of an earlier change can have deleted the cell
+                        worksheet.records[j]?.[i] &&
                         !worksheet.records[j][i].element.classList.contains('readonly') &&
                         worksheet.records[j][i].element.style.display !== 'none' &&
                         breakControl === false
@@ -211,33 +246,6 @@ export class Pointer {
             // Update all formulas in the chain, once after all changes, also when a handler throws
             worksheet.formulas.updateChain(changed, records);
         }
-
-        // Nothing changed, for example in a read-only cell
-        if (!records.length) {
-            return;
-        }
-
-        // Update history
-        worksheet.history.add({
-            action: 'setValue',
-            records,
-            selection: worksheet.selection.range && [...worksheet.selection.range],
-        });
-
-        // Update table with custom configuration if applicable
-        worksheet.data.updateTable();
-
-        // On after changes
-        const onafterchangesRecords = records.map((record) => {
-            return {
-                x: record.x,
-                y: record.y,
-                value: record.value,
-                oldValue: record.oldValue,
-            };
-        });
-
-        worksheet.dispatch('onafterchanges', worksheet, onafterchangesRecords);
     }
 
     /**

@@ -583,12 +583,9 @@ export class Formulas {
                 const { x: column, y: row } = cell;
                 const value = worksheet.options.data[row]?.[column];
                 if (isThere(cell) && isFormula(value)) {
-                    const record = worksheet.cells.update(column, row, value, true);
-                    if (record) {
-                        records.push(record);
-                        if (record.value !== value) {
-                            replaced.push(getColumnNameFromId([cell.x, cell.y]));
-                        }
+                    const record = worksheet.cells.update(column, row, value, true, (change) => records.push(change));
+                    if (record && record.value !== value) {
+                        replaced.push(getColumnNameFromId([cell.x, cell.y]));
                     }
                 }
             }

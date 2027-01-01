@@ -5,6 +5,9 @@ import { getStyleText, setStyleText } from '../utils/position.js';
 import type jspreadsheet from '../jspreadsheet';
 import type { CellRecord, HistoryCellChange, Worksheet } from '../types/internal';
 
+/** The changes of a paste for the history: of the values and of the styles. */
+type PasteStep = { records: HistoryCellChange[]; newStyle: Record<string, string>; oldStyle: Record<string, string> };
+
 /**
  * Put a text in double quotes when it has the delimiter, a comma, a line break or a double quote, and double the double
  * quotes in it. A value that is not text stays as it is.
@@ -422,18 +425,17 @@ export class Clipboard {
     /**
      * Write the rows in the cells from the target cell, skipping the hidden cells, with the styles of the copied cells.
      * Insert a column or a row when the data goes past the last one, if the worksheet allows it.
-     * @returns The records for the history, the new and the old styles, and the last cell written.
+     * @param step - Gets the changes, and the new and the old styles, for the history.
+     * @returns The last cell written.
      */
-    private pasteRows(x: number, y: number, rows: jspreadsheet.CellValue[][], style: string[] | null) {
+    private pasteRows(x: number, y: number, rows: jspreadsheet.CellValue[][], style: string[] | null, step: PasteStep) {
         const worksheet = this.worksheet;
 
         // Records
         let i;
         let j = 0;
-        const records: HistoryCellChange[] = [];
+        const { records, newStyle, oldStyle } = step;
         const changed: CellRecord[] = [];
-        const newStyle: Record<string, string> = {};
-        const oldStyle: Record<string, string> = {};
         let styleIndex = 0;
 
         // Index
@@ -441,12 +443,18 @@ export class Clipboard {
         let rowIndex = parseInt(y);
         let row;
 
+        // A handler of a change can delete the cell or the next ones. The values for deleted cells are left out, and the values
+        // after them get new columns and rows when they are past the last one.
+        function isDeleted() {
+            return !worksheet.rowSource && !worksheet.records[rowIndex]?.[colIndex];
+        }
+
         try {
             while ((row = rows[j])) {
                 i = 0;
                 colIndex = parseInt(x);
 
-                while (row[i] != null) {
+                while (row[i] != null && !isDeleted()) {
                     let value = row[i];
 
                     // The options of the column that gets the value: for the first cell of a merged range over a hidden column,
@@ -460,21 +468,28 @@ export class Clipboard {
                     }
 
                     // Update and keep history. A cell that did not change, such as a read-only cell, has no record.
+                    const cell = worksheet.records[rowIndex]?.[colIndex];
                     worksheet.cells.change(colIndex, rowIndex, value, records, changed);
+                    if (!worksheet.rowSource && !worksheet.records[rowIndex]) {
+                        break;
+                    }
                     // Style. An empty style also replaces the style of the cell, and each value has its own style in the list.
                     const newCellStyle = style?.[styleIndex++];
-                    if (newCellStyle !== undefined) {
-                        const columnName = getColumnNameFromId([colIndex, rowIndex]);
+                    if (newCellStyle !== undefined && !isDeleted()) {
+                        // The cell with the value, which a handler can have moved
+                        const place = cell && worksheet.records[cell.y]?.[cell.x] === cell ? [cell.x, cell.y] : [colIndex, rowIndex];
+                        const columnName = getColumnNameFromId(place);
                         // The style text of one cell, with the own style of a cell that shows the text of a merged range
                         const shown = worksheet.getStyle(columnName) as string;
                         const ownStyle = worksheet.rowSource?.texts.ownStyleText(columnName, shown) ?? shown;
                         // A cell without a style that gets no style stays as it is
                         if (newCellStyle || ownStyle) {
                             newStyle[columnName] = newCellStyle;
-                            oldStyle[columnName] = ownStyle;
-                            const cell = worksheet.records[rowIndex]?.[colIndex]?.element;
-                            if (cell) {
-                                setStyleText(cell, newCellStyle);
+                            // The next value can go to the same cell, after a handler moved it
+                            oldStyle[columnName] ??= ownStyle;
+                            const element = worksheet.records[place[1]]?.[place[0]]?.element;
+                            if (element) {
+                                setStyleText(element, newCellStyle);
                             }
                             worksheet.rowSource?.texts.styled(columnName);
                         }
@@ -498,6 +513,9 @@ export class Clipboard {
                 styleIndex += row.length - i;
 
                 j++;
+                if (!worksheet.rowSource && !worksheet.headers[x]) {
+                    break;
+                }
                 if (rows[j]) {
                     if (rowIndex >= worksheet.rows.length - 1) {
                         // If the pasted row is out of range, create it if possible
@@ -516,7 +534,7 @@ export class Clipboard {
             worksheet.formulas.updateChain(changed, records);
         }
 
-        return { records, newStyle, oldStyle, lastColumn: colIndex, lastRow: rowIndex };
+        return { lastColumn: colIndex, lastRow: rowIndex };
     }
 
     /**
@@ -595,19 +613,15 @@ export class Clipboard {
             this.insertSpaceForPaste(colIndex, rowIndex, rows);
 
             // Go through the columns to get the data
-            const { records, newStyle, oldStyle, lastColumn, lastRow } = this.pasteRows(x, y, rows, style);
+            const step: PasteStep = { records: [], newStyle: {}, oldStyle: {} };
+            const { lastColumn, lastRow } = worksheet.history.collect(step, () => this.pasteRows(x, y, rows, style, step));
+            const { records } = step;
 
             // Select the new cells
             worksheet.selection.updateFromCoords(x, y, lastColumn, lastRow);
 
             // Update history
-            worksheet.history.add({
-                action: 'setValue',
-                records,
-                selection: worksheet.selection.range && [...worksheet.selection.range],
-                newStyle,
-                oldStyle,
-            });
+            worksheet.history.addStep(step);
 
             // Update table
             worksheet.data.updateTable();

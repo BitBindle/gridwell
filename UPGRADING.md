@@ -1286,3 +1286,30 @@ not change adds no record.
 `moveRow` and `moveColumn` keep an editor in the moved row or column open, with its text and the focus. Before, the move took
 the focus from the editor in a browser. A text editor then saved and closed, and `moveRow` wrote the text in another row. The
 other editors stayed open without the focus.
+
+## An undo is right after an event handler changed the worksheet
+
+An `onchange` handler can change the worksheet during a `setValue`, a paste or a fill: for example insert, delete, move or sort
+rows, or change the same cell again. An undo then wrote to another cell, or gave a wrong value.
+
+- When the handler changes the same cell again, for example to upper case, the record of the `setValue`, paste or fill has the
+  last value, and the change of the handler has no record of its own.
+- When the handler moves the cells of the changes before it, or the cells that their formulas name, for example with an insert or
+  a delete, or when it changes the same radio column again, these changes now have their own history record before the record of
+  the handler, and the changes after it have another one. So such a `setValue` can need more than one undo, and its first records
+  have `selection: null`.
+- In all other cases, for example when the handler changes another cell or adds a last row, one record has the whole change, after
+  the records of the handler, as before.
+- When an `onchange` handler throws, the changes until then can be undone. Before, they had no record.
+- When the handler deletes cells that the rest of the change needs, their values are left out. Before, this threw an error in
+  most cases.
+- An `undo` in an `onchange` handler takes back the last action of the handler, as before. Without one, it takes back the change
+  that runs. Before, it then took back the change before this one. A new value of the handler for a cell of the change that runs
+  is a part of this change, so it counts as no action of the handler, and an `undo` takes back both.
+- A paste that writes a cell of a merged range more than once keeps the style that the cell had before the paste for the undo.
+- A paste that writes to no cell adds no record. Before, a paste on read-only cells added an empty one, and a paste outside a
+  worksheet that adds no rows and columns threw an error.
+- When the handler gives the cell its old value again, the change has no record.
+- An `onbeforechange` handler can also move or delete the cell. The value then goes to the moved cell, and a deleted cell gets
+  none. Before, the value went to the cell at the old place, or the change threw an error. The other values of a list or a paste
+  go to the places that the action gave them.
