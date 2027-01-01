@@ -152,6 +152,15 @@ export class Editor {
         return this.cell !== null;
     }
 
+    /**
+     * Whether an edit is still open after an error, for example when closeEditor of a custom type refuses the text.
+     * @param cell - The cell of the editor before.
+     * @param opens - The number of the edit.
+     */
+    isKept(cell: HTMLTableCellElement | null, opens: number) {
+        return cell !== null && this.cell === cell && this.opens === opens;
+    }
+
     /** Keep the cell that an editor opens on. */
     start(cell: HTMLTableCellElement, x: number, y: number) {
         this.cell = cell;
@@ -920,6 +929,10 @@ export class Editor {
                     this.finish(cell, opens);
                     this.leave(cell);
                 }
+            } else if (this.cell !== cell) {
+                // A handler opened another editor before the error
+                this.finish(cell, opens);
+                this.leave(cell);
             }
             throw error;
         }
