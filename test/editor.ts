@@ -2167,7 +2167,46 @@ describe('The close of an editor', () => {
         worksheet.closeEditor(cell, false);
         await tick();
         expect(document.activeElement).to.equal(worksheet.table);
+        worksheet.element.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, keyCode: 40, which: 40 } as KeyboardEventInit));
+        expect(document.activeElement).to.equal(worksheet.getCellFromCoords(0, 1));
     });
+
+    it('keeps the focus in the grid when the row goes after the editor closed', async () => {
+        const [worksheet] = jspreadsheet(root, { worksheets: [{ data: [['a'], ['b'], ['c']] }] });
+        await tick();
+        worksheet.updateSelectionFromCoords(0, 1, 0, 1);
+        worksheet.openEditor(worksheet.getCell('A2')!);
+        worksheet.closeEditor(worksheet.getCell('A2')!, false);
+        await tick();
+        expect(document.activeElement).to.equal(worksheet.getCell('A2'));
+        worksheet.deleteRow(1);
+        expect(document.activeElement?.tagName).to.equal('TD');
+        expect((document.activeElement as HTMLElement).tabIndex).to.equal(0);
+    });
+
+    for (const [name, leave] of [
+        ['destroys the spreadsheet', () => jspreadsheet.destroy(root as Jspreadsheet.JspreadsheetInstanceElement)],
+        ['deletes the worksheet', (worksheet: Jspreadsheet.WorksheetInstance) => worksheet.deleteWorksheet(0)],
+    ] as const) {
+        it(`closes a custom editor when an oncreateeditor handler ${name}`, () => {
+            const type: Jspreadsheet.CustomEditor = {
+                createCell: (cell, value) => {
+                    cell.textContent = `${value}`;
+                    return cell;
+                },
+                openEditor: (cell) => void (cell.innerHTML = '<input>'),
+            };
+            const [worksheet] = jspreadsheet(root, {
+                tabs: true,
+                worksheets: [{ data: [['a']], columns: [{ type }] }, { data: [['c']] }],
+                oncreateeditor: (instance) => void leave(instance),
+            });
+            const cell = worksheet.getCell('A1')!;
+            worksheet.openEditor(cell);
+            expect(worksheet.editor.isOpen()).to.equal(false);
+            expect(cell.innerHTML).to.equal('a');
+        });
+    }
 
     it('gives the focus to the selected cell when Escape closes the editor of another one (issue #343)', async () => {
         const [worksheet] = jspreadsheet(root, { worksheets: [{ data: [['a', 'b']] }] });

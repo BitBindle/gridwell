@@ -362,7 +362,7 @@ export class Editor {
         column: ColumnOptions & { type: jspreadsheet.CustomEditor },
         e: Parameters<jspreadsheet.WorksheetInstance['openEditor']>[2]
     ) {
-        const worksheet = this.worksheet;
+        const { opens, worksheet } = this;
 
         if (typeof column.type.openEditor === 'function') {
             // The editor is the focus target, and it has its own name
@@ -374,6 +374,7 @@ export class Editor {
 
             // On edition start
             worksheet.dispatch('oncreateeditor', worksheet, cell, x, y, null, column);
+            this.endRemoved(cell, opens);
         } else {
             // A custom type without openEditor has no editor: do not keep edition open
             worksheet.editor.end();
@@ -400,12 +401,16 @@ export class Editor {
                 this.creating = false;
             }
         }
-        if (this.cell === cell && this.opens === opens && !worksheet.parent.element.contains(cell)) {
-            // The handler destroyed the spreadsheet or deleted the worksheet
+        this.endRemoved(cell, opens);
+        return this.cell === cell && this.opens === opens;
+    }
+
+    /** End the edit without a save when a handler destroyed the spreadsheet or deleted the worksheet. */
+    private endRemoved(cell: HTMLTableCellElement, opens: number) {
+        if (this.cell === cell && this.opens === opens && !this.worksheet.parent.element.contains(cell)) {
             cell.innerHTML = this.html;
             this.finish(cell, opens);
         }
-        return this.cell === cell && this.opens === opens;
     }
 
     /**

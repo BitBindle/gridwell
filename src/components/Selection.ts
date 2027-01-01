@@ -1418,8 +1418,12 @@ export class Selection {
             if (isFocusLost() && libraryBase.jspreadsheet.current === worksheet && !worksheet.editor.isOpen()) {
                 // Enter and Tab have moved the selection. In the row source mode, the table is the tab stop while the window does
                 // not have the active cell.
-                const target = worksheet.table.contains(this.activeCell) ? this.activeCell : worksheet.table;
-                target?.focus({ preventScroll: true });
+                if (worksheet.table.contains(this.activeCell)) {
+                    this.activeCell?.focus({ preventScroll: true });
+                } else {
+                    worksheet.rowSource?.focusTable();
+                }
+                this.focusInGrid = true;
             }
         });
     }
