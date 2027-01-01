@@ -1117,9 +1117,12 @@ declare namespace jspreadsheet {
 
         /**
          * Occurs when the contents of one or more cells are copied. Returning false cancels the copy or the cut, and text replaces the copied data.
-         * In this text, a line break can end the last row, so an empty last row needs a line break of its own.
+         * In this text, a line break can end the last row, so an empty last row needs a line break of its own. The text has no
+         * values for hidden columns and rows. It has a value for each cell of a merged range, and the first cell that shows
+         * gives the value of the range. Only when a copy is one merged range, its first cell can be the only value.
          * @param instance - Instance of the worksheet where the change occurred.
-         * @param selectedRange - Copied cell range.
+         * @param selectedRange - Copied cell range. It grows over the merged ranges that it touches, and starts and ends at a
+         * column and a row that are not hidden. One merged range gives its first cell.
          * @param copiedData - Data from copied cell range.
          * @param cut - If true, the action was cut. Otherwise, the action was copy.
          */

@@ -147,8 +147,9 @@ function defaultContextMenu(worksheet: Worksheet, x: number, y: number, role: js
                 onclick() {
                     if (worksheet.selection.range) {
                         navigator.clipboard.readText().then((text) => {
-                            if (text) {
-                                worksheet.clipboard.paste(worksheet.selection.range![0], worksheet.selection.range![1], text);
+                            const area = worksheet.selection.getFilledArea();
+                            if (text && area) {
+                                worksheet.clipboard.paste(area[0], area[1], text);
                             }
                         });
                     }
@@ -211,13 +212,7 @@ export function contextMenuControls(e: TargetEvent<PointerEvent>) {
                 y = cellElement.getAttribute('data-y');
                 x = cellElement.getAttribute('data-x');
 
-                if (
-                    !current.selection.range ||
-                    Number(x) < parseInt(current.selection.range[0]) ||
-                    Number(x) > parseInt(current.selection.range[2]) ||
-                    Number(y) < parseInt(current.selection.range[1]) ||
-                    Number(y) > parseInt(current.selection.range[3])
-                ) {
+                if (!current.selection.contains(Number(x), Number(y))) {
                     current.selection.updateFromCoords(parseInt(x), parseInt(y), parseInt(x), parseInt(y), e);
                 }
             } else if (role === 'row' || role === 'header') {

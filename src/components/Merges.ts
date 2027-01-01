@@ -848,6 +848,23 @@ export class Merges {
         }
     }
 
+    /** The merged range that holds cell (x, y), as its first and its last column and row: [x1, y1, x2, y2]. Or null. */
+    rangeOf(x: number, y: number): [number, number, number, number] | null {
+        const { options, records, rowSource } = this.worksheet;
+        if (rowSource) {
+            return rowSource.mergeAt(x, y);
+        }
+        // The record of a covered cell has the element of the first cell of its range
+        const element = records[y]?.[x]?.element;
+        if (!element?.getAttribute('data-merged')) {
+            return null;
+        }
+        const x1 = Number(element.getAttribute('data-x'));
+        const y1 = Number(element.getAttribute('data-y'));
+        const merge = options.mergeCells?.[getColumnNameFromId([x1, y1])];
+        return merge ? [x1, y1, x1 + merge[0] - 1, y1 + merge[1] - 1] : null;
+    }
+
     /**
      * The own element of a cell that a merged range covers, which shows again when the range splits. The record of the cell
      * has the first cell of the range. Null for all other cells.
