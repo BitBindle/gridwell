@@ -976,6 +976,11 @@ export class Selection {
         const ends = axis === 0 ? [0, 2] : [1, 3];
         const low = Math.min(range[ends[0]], range[ends[1]]);
         const high = Math.max(range[ends[0]], range[ends[1]]);
+        // setData kept the selection of cells that minSpareRows or minSpareCols add only now, after the last ones
+        const size = axis === 0 ? worksheet.headers.length : worksheet.records.length;
+        if (count > 0 && index + count === size && high >= index && !worksheet.rowSource) {
+            return;
+        }
         if (count < 0 && low < index - count && high >= index) {
             worksheet.resetSelection();
             this.column = null;
@@ -1000,6 +1005,24 @@ export class Selection {
             this.column = this.shiftIndex(this.column, index, count);
         } else {
             this.row = this.shiftIndex(this.row, index, count);
+        }
+    }
+
+    /**
+     * After setData, remove a selection with a cell that the new data does not have, as after a delete of its rows.
+     * @param rows - The number of rows that come after the last one now.
+     * @param columns - The number of columns that come after the last one now.
+     */
+    dropMissing(rows = 0, columns = 0) {
+        const { range, worksheet } = this;
+        if (!range) {
+            return;
+        }
+        const [x1, y1, x2, y2] = range.map(Number);
+        if (Math.max(x1, x2) >= worksheet.headers.length + columns || Math.max(y1, y2) >= worksheet.records.length + rows) {
+            worksheet.resetSelection();
+            this.column = null;
+            this.row = null;
         }
     }
 

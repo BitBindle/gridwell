@@ -774,7 +774,7 @@ export class History {
             } else if (historyRecord.action === 'moveColumn') {
                 refused = worksheet.moveColumn(historyRecord.newValue, historyRecord.oldValue) === false;
             } else if (historyRecord.action === 'setMerge') {
-                worksheet.removeMerge(historyRecord.column, historyRecord.data);
+                worksheet.merges.undoMerge(historyRecord);
             } else if (historyRecord.action === 'setStyle') {
                 worksheet.setStyle(historyRecord.oldValue, null, null, true); // true means force
             } else if (historyRecord.action === 'setWidth') {
@@ -875,7 +875,7 @@ export class History {
             } else if (historyRecord.action === 'moveColumn') {
                 refused = worksheet.moveColumn(historyRecord.oldValue, historyRecord.newValue) === false;
             } else if (historyRecord.action === 'setMerge') {
-                worksheet.merges.set(historyRecord.column, historyRecord.colspan, historyRecord.rowspan, 1);
+                worksheet.merges.set(historyRecord.column, historyRecord.colspan, historyRecord.rowspan, 1, historyRecord.emptied);
             } else if (historyRecord.action === 'setStyle') {
                 worksheet.setStyle(historyRecord.newValue, null, null, true); // true means force
             } else if (historyRecord.action === 'setWidth') {

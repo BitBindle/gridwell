@@ -338,7 +338,16 @@ export type WorksheetHistoryRecord =
           newStyle?: Record<string, string>;
           oldStyle?: Record<string, string>;
       }
-    | { action: 'setMerge'; column: string; colspan: number; rowspan: number; data: jspreadsheet.CellValue[] }
+    | {
+          action: 'setMerge';
+          column: string;
+          colspan: number;
+          rowspan: number;
+          /** The values of the other cells of the range before the merge, by row. */
+          data: jspreadsheet.CellValue[];
+          /** The values that the merge gave these cells. A cell that kept its value has none. */
+          emptied: jspreadsheet.CellValue[];
+      }
     | {
           action: 'orderBy';
           rows: number[];

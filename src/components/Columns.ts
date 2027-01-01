@@ -1098,14 +1098,7 @@ export class Columns {
     setData(colNumber: number, data: (jspreadsheet.CellValue | null)[], force?: boolean) {
         const worksheet = this.worksheet;
 
-        for (let j = 0; j < worksheet.rows.length; j++) {
-            // Update cell
-            const columnName = getColumnNameFromId([colNumber, j]);
-            // Set value
-            if (data[j] != null) {
-                worksheet.setValue(columnName, data[j]!, force);
-            }
-        }
+        worksheet.cells.setLine(data, worksheet.rows.length, (j) => [colNumber, j], force);
     }
 
     /**
