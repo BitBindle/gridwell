@@ -17,14 +17,13 @@ export function pasteControls(e?: TargetEvent<ClipboardEvent>) {
                     const text = e.clipboardData.getData('text');
                     // The clipboard has no text when it has an image, for example
                     if (text) {
-                        current.clipboard.paste(current.selection.range[0], current.selection.range[1], text);
+                        current.clipboard.paste(...current.selection.getStart(), text);
                     }
                     e.preventDefault();
                 } else if ((window as Window & { clipboardData?: DataTransfer }).clipboardData) {
                     // Internet Explorer has the clipboard on the window
                     current.clipboard.paste(
-                        current.selection.range[0],
-                        current.selection.range[1],
+                        ...current.selection.getStart(),
                         (window as Window & { clipboardData?: DataTransfer }).clipboardData!.getData('text')
                     );
                 }

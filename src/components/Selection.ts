@@ -1408,29 +1408,35 @@ export class Selection {
         });
     }
 
+    /**
+     * The first column and row of the selected area. The user can select from the last cell to the first one, and the area
+     * grows over the merged ranges that it touches.
+     */
+    getStart(): [number, number] {
+        const [x1, y1, x2, y2] = this.area ?? this.range!;
+        return [Math.min(x1, x2), Math.min(y1, y2)];
+    }
+
     /** True when column x is hidden. */
-    private columnHidden(x: number) {
+    columnHidden(x: number) {
         return this.worksheet.headers[x]?.style.display === 'none';
     }
 
+    /** True when row y is hidden. Not for the row source mode, whose layout has the hidden rows. */
+    rowHidden(y: number) {
+        return this.worksheet.rows[y]?.element.style.display === 'none';
+    }
+
     /**
-     * True when a horizontal move can stop in column x of row y: the column is not hidden. For a move of the keyboard, a
-     * column of width 0 is a stop only in a merged range that shows in another column. Such a column shows no cell, so
-     * the focus would not show. Paste keeps the columns of width 0, so that it fills the same cells that copy reads.
-     * @param keyboard - The move is a move of the keyboard.
+     * True when a move of the keyboard can stop in column x of row y: the column is not hidden. A column of width 0 is a stop
+     * only in a merged range that shows in another column. Such a column shows no cell, so the focus would not show.
      */
-    private columnStop(x: number, y: number, keyboard: boolean) {
-        const worksheet = this.worksheet;
-        // The record of a cell in a merged range has the element of the first cell, which shows also when the column of
-        // the cell is hidden
-        if (keyboard && this.columnHidden(x)) {
+    private columnStop(x: number, y: number) {
+        const { records, rowSource } = this.worksheet;
+        if (this.columnHidden(x) || (!rowSource && records[y][x].element.style.display === 'none')) {
             return false;
         }
-        const shows = worksheet.rowSource ? !this.columnHidden(x) : worksheet.records[y][x].element.style.display !== 'none';
-        if (!shows || !keyboard || !this.zeroWidth(x)) {
-            return shows;
-        }
-        return this.mergeShows(x, y);
+        return !this.zeroWidth(x) || this.mergeShows(x, y);
     }
 
     /** True when cell (x, y) is in a merged range that has a column that is not hidden and has a width. */
@@ -1482,20 +1488,39 @@ export class Selection {
         if (!this.worksheet.rowSource && !this.worksheet.records[y]?.[x]) {
             return x;
         }
-        if (this.columnStop(x, y, true)) {
+        if (this.columnStop(x, y)) {
             return x;
         }
         for (let i = x + 1; i < columns; i++) {
-            if (this.columnStop(i, y, true)) {
+            if (this.columnStop(i, y)) {
                 return i;
             }
         }
         for (let i = x - 1; i >= 0; i--) {
-            if (this.columnStop(i, y, true)) {
+            if (this.columnStop(i, y)) {
                 return i;
             }
         }
         return x;
+    }
+
+    /** The first column after x that is not hidden, or -1. */
+    nextColumn(x: number) {
+        const { length } = this.worksheet.headers;
+        while (++x < length && this.columnHidden(x));
+        return x < length ? x : -1;
+    }
+
+    /** The first row after y that is not hidden, or -1. */
+    nextRow(y: number) {
+        const { rows, rowSource } = this.worksheet;
+        if (rowSource) {
+            const { layout, count } = rowSource;
+            const next = y + 1 < count ? layout.nextShown(y + 1, 1) : y;
+            return next > y && !layout.isHidden(next) ? next : -1;
+        }
+        while (++y < rows.length && this.rowHidden(y));
+        return y < rows.length ? y : -1;
     }
 
     /**
@@ -1503,7 +1528,7 @@ export class Selection {
      * range of (x, y). The rows outside the window have no record, so the hidden rows come from the layout and the
      * merged ranges from the source.
      */
-    private sourceStep(x: number, y: number, dx: number, dy: number, keyboard = true): [number, number] {
+    private sourceStep(x: number, y: number, dx: number, dy: number): [number, number] {
         const worksheet = this.worksheet;
         const source = worksheet.rowSource!;
         const layout = source.layout;
@@ -1519,7 +1544,7 @@ export class Selection {
                 j = dy > 0 ? run.last + 1 : run.first - 1;
                 continue;
             }
-            if (dx !== 0 && !this.columnStop(i, j, keyboard)) {
+            if (dx !== 0 && !this.columnStop(i, j)) {
                 i += dx;
                 continue;
             }
@@ -1740,22 +1765,19 @@ export class Selection {
         this.updateScroll(1);
     }
 
-    /**
-     * The next column to the right of cell (x, y) that a move can stop in.
-     * @param keyboard - Skip the columns of width 0, as a move of the keyboard does. Paste keeps them.
-     */
-    rightGet(x: number, y: number, keyboard = false) {
+    /** The next column to the right of cell (x, y) that a move can stop in. */
+    private rightGet(x: number, y: number) {
         const worksheet = this.worksheet;
 
         if (worksheet.rowSource) {
-            return this.sourceStep(parseInt(x), parseInt(y), 1, 0, keyboard)[0];
+            return this.sourceStep(parseInt(x), parseInt(y), 1, 0)[0];
         }
 
         x = parseInt(x);
         y = parseInt(y);
 
         for (let i = x + 1; i < worksheet.headers.length; i++) {
-            if (this.columnStop(i, y, keyboard)) {
+            if (this.columnStop(i, y)) {
                 if (worksheet.records[y][i].element.getAttribute('data-merged')) {
                     if (worksheet.records[y][i].element === worksheet.records[y][x].element) {
                         continue;
@@ -1784,13 +1806,13 @@ export class Selection {
 
         if (direction === 0) {
             for (let i = worksheet.headers.length - 1; i > x; i--) {
-                if (this.columnStop(i, y, true)) {
+                if (this.columnStop(i, y)) {
                     x = i;
                     break;
                 }
             }
         } else {
-            x = this.rightGet(x, y, true);
+            x = this.rightGet(x, y);
         }
 
         if (group === 0) {
@@ -1833,7 +1855,7 @@ export class Selection {
         this.updateScroll(2);
     }
 
-    downGet(x: number, y: number) {
+    private downGet(x: number, y: number) {
         const worksheet = this.worksheet;
 
         if (worksheet.rowSource) {
@@ -1958,7 +1980,7 @@ export class Selection {
         x = parseInt(x);
         y = parseInt(y);
         for (let i = x - 1; i >= 0; i--) {
-            if (this.columnStop(i, y, true)) {
+            if (this.columnStop(i, y)) {
                 if (worksheet.records[y][i].element.getAttribute('data-merged')) {
                     if (worksheet.records[y][i].element === worksheet.records[y][x].element) {
                         continue;
@@ -1987,7 +2009,7 @@ export class Selection {
 
         if (direction === 0) {
             for (let i = 0; i < x; i++) {
-                if (this.columnStop(i, y, true)) {
+                if (this.columnStop(i, y)) {
                     x = i;
                     break;
                 }

@@ -1313,3 +1313,26 @@ rows, or change the same cell again. An undo then wrote to another cell, or gave
 - An `onbeforechange` handler can also move or delete the cell. The value then goes to the moved cell, and a deleted cell gets
   none. Before, the value went to the cell at the old place, or the change threw an error. The other values of a list or a paste
   go to the places that the action gave them.
+
+## A paste over merged ranges keeps the cells next to them
+
+A copy has a value for each cell of a merged range, also for the covered ones. A paste over a merged range gave the value of a
+covered cell to the next cell that is not covered, so a range that was pasted on itself overwrote the cells next to it, or its
+own value. Now:
+
+- The value of a covered cell of the copy, and an empty value of another text, have no effect where the paste meets a covered cell.
+  A covered cell has this empty value in the text of other spreadsheet applications. The other values still go to the cells
+  after the range.
+- The same applies to the covered cells of a range that starts above the cells of the paste, or to the left of them.
+- The values that a paste repeats to fill the selection stay in the selection. Before, each merged range or hidden row or column
+  in the selection moved the last values to the cells after it, or added rows and columns. The values of the text itself still
+  go to the cells after the range.
+- When the text has another value for a merged range of rows in its next row, the range keeps the first one.
+- When there is no next column or row, and the worksheet cannot add one, the paste leaves out the values. Before, they could
+  overwrite the last cell.
+- A copy leaves out the hidden columns and rows of a merged range, as it does for other cells.
+- Ctrl+V and the context menu paste from the first cell of the selected area. Before, they started at the cell where the user
+  started the selection, for example at the last one after a selection from right to left.
+
+The paste knows the covered cells of a copy from a worksheet of the same page. When an `oncopy` or an `onbeforepaste` handler gives
+another text, only the empty values of this text have no effect on a covered cell.
