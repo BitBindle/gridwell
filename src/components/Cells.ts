@@ -302,6 +302,10 @@ export class Cells {
                     // The row source mode has values only for the rows of the window
                     forEachRecordRow(worksheet, (row) => {
                         const oldValue = worksheet.options.data[row][c];
+                        // The formulas that name the other radios keep their results, because no change calculates them again
+                        if (isChecked(oldValue)) {
+                            worksheet.formulas.forget(c, row);
+                        }
                         worksheet.options.data[row][c] = false;
                         const cell = worksheet.records[row][c];
                         if (row !== Number(y) && isChecked(oldValue) && cell) {
@@ -832,6 +836,7 @@ export class Cells {
 
             // A render function that throws can leave cells of an earlier change
             this.unchecked.length = 0;
+            worksheet.formulas.forget(x, y);
             value = this.display(x, y, value, true, c, column);
             // An onchange handler can change another radio
             const others = this.unchecked.splice(0);
@@ -850,6 +855,18 @@ export class Cells {
         }
 
         return record;
+    }
+
+    /**
+     * The value that the data gets for a value of the application, as create writes it: an empty text for a missing value, and
+     * a boolean in a checkbox or radio column. So a formula that calculates before create finds it too.
+     */
+    toData(x: number, value: jspreadsheet.CellValue | undefined) {
+        const type = this.worksheet.options.columns?.[x]?.type;
+        if (type === 'checkbox' || type === 'radio') {
+            return isChecked(value);
+        }
+        return value ?? '';
     }
 
     /**
@@ -923,7 +940,7 @@ export class Cells {
 
         if (`${value}`.substr(0, 1) === '=' && worksheet.parent.config.parseFormulas !== false) {
             // The cell shows the result as text, as the DOM converts it. An array from a range shows its items with commas.
-            value = worksheet.formulas.execute(value as string, i, j) as jspreadsheet.CellValue;
+            value = worksheet.formulas.execute(value as string, i, j, true) as jspreadsheet.CellValue;
         }
 
         // Column options

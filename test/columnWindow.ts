@@ -904,3 +904,29 @@ describe('The column window of the row source mode', () => {
         expect(cellColumns(worksheet, 0)[0]).to.be.above(50);
     });
 });
+
+describe('The formulas in the column window', () => {
+    it('calculates a formula with the columns that came in with it, and again when a column that it names comes in', () => {
+        const formulas: Record<number, string> = { 0: '=CV1+1', 99: '=CW2', 100: '=CV1' };
+        const { worksheet } = build(
+            {
+                row: (y, columns) => {
+                    const values: Jspreadsheet.CellValue[] = [];
+                    for (const x of columns!) {
+                        // The formulas are in the second row of the columns 99 and 100, and of the frozen column
+                        values[x] = y === 1 && formulas[x] ? formulas[x] : x + y;
+                    }
+                    return values;
+                },
+            },
+            { freezeColumns: 1 }
+        );
+        const text = (x: number) => worksheet.records[1][x].element.textContent;
+        expect(text(0)).to.equal('1');
+        worksheet.scrollToColumn(100);
+        // CV1 is column 99 of the first row
+        expect([text(0), text(99), text(100)]).to.eql(['100', '99', '99']);
+        worksheet.scrollToColumn(1);
+        expect(text(0)).to.equal('100');
+    });
+});

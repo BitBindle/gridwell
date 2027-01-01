@@ -40,6 +40,9 @@ export class Rows {
      */
     setFreeze(rows?: number, columns?: number) {
         const worksheet = this.worksheet;
+        if (worksheet.rowSource?.defers('setFreeze', [rows, columns], (a, b) => this.setFreeze(a, b))) {
+            return;
+        }
         function count(value: number) {
             const number = Math.floor(Number(value));
             return Number.isFinite(number) && number > 0 ? number : 0;
