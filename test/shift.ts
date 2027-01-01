@@ -445,6 +445,77 @@ describe('The undo history after shiftRows and shiftColumns (issue #308)', () =>
         ]);
     });
 
+    it('drops the records of deleted cells also for styles and comments, and keeps the records of the application', () => {
+        const { worksheet } = load({ data: grid(3, 1) });
+        worksheet.setValue('A1', 'x');
+        worksheet.setStyle('A2', 'color', 'red');
+        worksheet.setComments('A2', 'comment');
+        worksheet.shiftRows(1, 1, false);
+        worksheet.undo();
+        expect(worksheet.getData()).to.eql([['A1'], ['A3']]);
+        expect(worksheet.history.canUndo()).to.equal(false);
+
+        const own = { action: 'tag', column: 'B' };
+        worksheet.history.add(own as never);
+        worksheet.shiftColumns(1, 1, true);
+        expect(worksheet.history.records).to.eql([own]);
+    });
+
+    it('keeps the last row and the last column in an undo and a redo, unless the worksheet can be empty', () => {
+        const rows = load({ data: grid(1, 1) }).worksheet;
+        rows.setValue('A1', 'x');
+        rows.insertRow(1, 0, false);
+        rows.shiftRows(0, 1, false);
+        expect(rows.history.canUndo()).to.equal(false);
+        expect(rows.getData()).to.eql([['']]);
+
+        const redone = load({ data: grid(2, 1) }).worksheet;
+        redone.deleteRow(1, 1);
+        redone.undo();
+        redone.shiftRows(0, 1, false);
+        expect(redone.history.canRedo()).to.equal(false);
+
+        const columns = load({ data: grid(1, 1) }).worksheet;
+        columns.insertColumn(1, 0, false);
+        columns.shiftColumns(0, 1, false);
+        expect(columns.history.canUndo()).to.equal(false);
+
+        const empty = load({ data: grid(1, 1), allowDeletingAllRows: true }).worksheet;
+        empty.insertRow(1, 0, false);
+        empty.shiftRows(0, 1, false);
+        empty.undo();
+        expect(empty.getData()).to.eql([]);
+    });
+
+    it('moves the records through many sorts at once', () => {
+        const count = 60;
+        const { worksheet } = load({ data: Array.from({ length: count }, (_, y) => [`${(y * 37) % count}`, `${(y * 23) % count}`, `r${y}`]) });
+        const first = worksheet.getData();
+        worksheet.setValue('C31', 'x');
+        worksheet.insertRow(2, 40, false);
+        for (const column of [0, 1, 0]) {
+            worksheet.orderBy(column, 0);
+            worksheet.moveRow(3, 30);
+        }
+        const gone = worksheet.getColumnData(2).slice(10, 40);
+        worksheet.shiftRows(10, 30, false);
+        const left = first.filter((row) => !gone.includes(row[2]) && !(gone.includes('x') && row[2] === 'r30'));
+        expect(all(worksheet, 'undo')).to.eql(left);
+    });
+
+    it('undoes older actions after a shift deletes rows that a move and a delete put in other places', () => {
+        const { worksheet } = load({ data: grid(5, 2) });
+        worksheet.deleteColumn(1);
+        worksheet.moveRow(4, 0);
+        worksheet.deleteRow(1, 1);
+        worksheet.shiftRows(0, 2, false);
+        expect(all(worksheet, 'undo')).to.eql([
+            ['A1', 'B1'],
+            ['A3', 'B3'],
+            ['A4', 'B4'],
+        ]);
+    });
+
     it('drops the undo of an insert when another source inserts between its rows', () => {
         const { worksheet } = load({ data: grid(2, 1) });
         worksheet.setValue('A1', 'x');

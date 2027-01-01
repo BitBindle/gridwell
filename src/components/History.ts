@@ -55,8 +55,11 @@ export class History {
      * before. The records that cannot apply any more are dropped.
      */
     shift(shift: Shift) {
-        const undoable = shiftRecords(this.records.slice(0, this.index + 1).reverse(), shift, true).reverse();
-        const redoable = shiftRecords(this.records.slice(this.index + 1), shift, false);
+        const { headers, options, rows } = this.worksheet;
+        const lines = shift.axis === 1 ? rows.length : headers.length;
+        const size = shift.axis === 1 && options.allowDeletingAllRows === true ? Infinity : lines;
+        const undoable = shiftRecords(this.records.slice(0, this.index + 1).reverse(), shift, true, size).reverse();
+        const redoable = shiftRecords(this.records.slice(this.index + 1), shift, false, size);
         this.records = [...undoable, ...redoable];
         this.index = undoable.length - 1;
     }
