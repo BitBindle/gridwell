@@ -48,7 +48,8 @@ jobs:
             - name: Set the version
               env:
                   VERSION: ${{ steps.version.outputs.version }}
-              run: npm version "$VERSION" --no-git-tag-version
+              # The first version of a new minor or major is in package.json already
+              run: npm version "$VERSION" --no-git-tag-version --allow-same-version
 
             - run: npm run prettier
             - run: npm run lint

@@ -22,6 +22,29 @@ describe('The version that the publish workflow publishes', () => {
         expect(nextVersion('6.0.0', ['6.0.0-beta.1', '5.0.4', '60.0.1'])).to.equal('6.0.0');
     });
 
+    it('can be the version that package.json has already', function () {
+        // npm takes some time to start
+        this.timeout(20000);
+        const { execSync } = require('node:child_process') as { execSync: (command: string, options: object) => string };
+        const fs = require('node:fs') as {
+            copyFileSync: (from: string, to: string) => void;
+            mkdtempSync: (prefix: string) => string;
+            readFileSync: (path: string, encoding: string) => string;
+            rmSync: (path: string, options: object) => void;
+        };
+        const { tmpdir } = require('node:os') as { tmpdir: () => string };
+        const { version } = require('../package.json') as { version: string };
+        const [command] = /npm version .*/.exec(fs.readFileSync('.github/workflows/publish.yml', 'utf8'))!;
+        const folder = fs.mkdtempSync(`${tmpdir()}/gridwell-`);
+        try {
+            fs.copyFileSync('package.json', `${folder}/package.json`);
+            const output = execSync(command.replace('$VERSION', version), { cwd: folder, encoding: 'utf8', stdio: 'pipe' });
+            expect(output.trim()).to.equal(`v${version}`);
+        } finally {
+            fs.rmSync(folder, { recursive: true });
+        }
+    });
+
     it('fails on a version that is not a version', () => {
         expect(() => nextVersion('next', [])).to.throw('not a version');
     });
