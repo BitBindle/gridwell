@@ -2264,7 +2264,7 @@ declare namespace jspreadsheet {
          *
          * A reference of a formula to a removed cell becomes #REF!, and the formula shows #REF!. A range ends at the cells that stay. The undo gives the formulas their texts again.
          *
-         * This method returns false if the {@link SpreadsheetOptions.onbeforedeletecolumn} event returns false or if the "This action will destroy any existing merged cells. Are you sure?" dialog receives a negative response.
+         * This method returns false if the {@link SpreadsheetOptions.onbeforedeletecolumn} event returns false or if the "This action will destroy any existing merged cells. Are you sure?" dialog receives a negative response. It also returns false when a handler of the editor that it closes leaves none of the columns to remove, or only one column of the table.
          *
          * The selection and an open editor stay on their cells. A selection with a cell in the removed columns is removed, and an editor in a removed column closes without a save.
          * @param columnNumber - Column index from which removal starts. A text that is a number, such as the value of data-x, works as that number. A value that is not a number does nothing, and the method returns false.
@@ -2279,7 +2279,7 @@ declare namespace jspreadsheet {
          *
          * A reference of a formula to a removed cell becomes #REF!, and the formula shows #REF!. A range ends at the cells that stay. The undo gives the formulas their texts again.
          *
-         * This method returns false if the {@link SpreadsheetOptions.onbeforedeleterow} event returns false or if the dialog cases "This action will destroy any existing merged cells. Are you sure?" or "This action will clear your search results. Are you sure?" receive a negative response.
+         * This method returns false if the {@link SpreadsheetOptions.onbeforedeleterow} event returns false or if the dialog cases "This action will destroy any existing merged cells. Are you sure?" or "This action will clear your search results. Are you sure?" receive a negative response. It also returns false when a handler of the editor that it closes leaves none of the rows to remove, or only one row of the table.
          *
          * The selection and an open editor stay on their cells. A selection with a cell in the removed rows is removed, and an editor in a removed row closes without a save.
          * @param rowNumber - Row index from which removal starts. A text that is a number, such as the value of data-y, works as that number. A value that is not a number does nothing, and the method returns false.

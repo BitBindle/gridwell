@@ -1,6 +1,6 @@
 import { translate } from '../utils/dictionary.js';
 import { getColumnName } from '../utils/helpers.js';
-import { getIdFromColumnName, injectArray, toNumber } from '../utils/internalHelpers.js';
+import { findLeft, getIdFromColumnName, injectArray, toNumber } from '../utils/internalHelpers.js';
 import { setHeaderRole } from './Accessibility.js';
 import type jspreadsheet from '../jspreadsheet';
 import type { ColumnFilter, NestedColumn, Worksheet, WorksheetHistoryRecord } from '../types/internal';
@@ -829,7 +829,7 @@ export class Columns {
                     numOfColumns = count - columnNumber;
                 }
 
-                const removedColumns = [];
+                let removedColumns = [];
                 for (let i = 0; i < numOfColumns; i++) {
                     removedColumns.push(i + columnNumber);
                 }
@@ -851,8 +851,22 @@ export class Columns {
                         return false;
                     }
 
-                    // An editor in a deleted column closes without a save. A handler of this can change the ranges.
+                    // An editor in a deleted column closes without a save. A handler of this can change the columns and the ranges.
+                    const cols = worksheet.cols.slice(columnNumber, columnNumber + numOfColumns);
                     worksheet.editor.closeIn(0, columnNumber, columnNumber + numOfColumns - 1);
+                    const [first, left] = findLeft(cols, worksheet.cols, (col) => col.x);
+                    if (!left) {
+                        return false;
+                    }
+                    if (worksheet.cols.length === 1) {
+                        console.error('Jspreadsheet: It is not possible to delete the last column');
+                        return false;
+                    }
+                    if (first !== columnNumber || left !== numOfColumns) {
+                        columnNumber = first;
+                        numOfColumns = left;
+                        removedColumns = Array.from({ length: left }, (_, i) => first + i);
+                    }
                     const merges = worksheet.merges.removeCrossed(worksheet.merges.inColumns(columnNumber, columnNumber + numOfColumns - 1));
 
                     const nested = this.removeNested(columnNumber, numOfColumns);

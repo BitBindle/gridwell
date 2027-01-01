@@ -1156,6 +1156,14 @@ handler moves or sorts rows so that this range splits, there is no question, and
 When it inserts or deletes a row or a column in the range, the range does not come back. `setMerge` and `removeMerge` in such a
 handler get no history entry.
 
+When `deleteRow` or `deleteColumn` closes an editor, a handler of `oneditionend` or the `closeEditor` of a custom editor can
+move, insert or delete rows or columns. The same is true for a handler of the save when `deleteRow` clears a search. The delete
+now removes the rows or columns of the call at their new place, and `ondeleterow` and `ondeletecolumn` get the new positions.
+When they are not next to each other any more, it removes the first one and the ones next to it. When none is left, or only one
+row or column of the table, it deletes nothing and returns `false`. Before, it removed other rows or columns, or threw an error.
+After a `setData` in the handler, `deleteRow` deletes nothing, because all rows are new, and `deleteColumn` deletes the columns of
+the call.
+
 `deleteRow` and `deleteColumn` now close an editor in the deleted rows or columns before they split merged ranges. So
 `oneditionend` comes before `onunmerge`. Before, it was the other way around. The editor always closes without a save. Before,
 it saved when its cell was the first one of a merged range and stood in another row than its own, because its row was hidden or
