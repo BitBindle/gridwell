@@ -1161,9 +1161,13 @@ handler get no history entry.
 it saved when its cell was the first one of a merged range and stood in another row than its own, because its row was hidden or
 on another page.
 
-An undo that clears a search first saves the open editor. When a handler of this save moves or sorts rows, this undo takes back
-both the change of the handler and the last entry. A redo of rows then does nothing, because a new change removes the steps to
-redo.
+An undo or a redo that clears a search first saves the open editor. When a handler of this save moves or sorts rows, the undo
+takes back both the change of the handler and the last entry. When the save or its handler changes a cell, or moves or sorts rows,
+the redo does nothing. A new history entry removes the steps to redo. When there is no new entry, the next `redo()` runs them.
+
+`redo()` in a handler of a save during an undo, a redo, `shiftRows` or `shiftColumns` also does nothing after a change of a cell,
+a move or a sort, and `history.canRedo()` is `false`. A `setMerge` that empties cells counts as such a change. The steps that the
+handler itself undoes after the change can be redone. A redo that does nothing gives `onredo` with `undefined`, as before.
 
 ## A merged range over frozen and other columns scrolls with its columns
 

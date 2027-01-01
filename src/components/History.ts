@@ -2,7 +2,7 @@ import { askConfirm } from '../utils/dialogs.js';
 import { translate } from '../utils/dictionary.js';
 import { freeRadios, shiftRecords, type Shift } from '../utils/historyShift.js';
 import { getColumnNameFromId, getIdFromColumnName, injectArray } from '../utils/internalHelpers.js';
-import { isFormula } from '../utils/values.js';
+import { isChecked, isFormula } from '../utils/values.js';
 import type { CellRecord, HistoryCellChange, WorksheetHistoryRecord, Worksheet } from '../types/internal';
 
 /** 1 removes the rows or columns of the record, 0 inserts them again. */
@@ -193,6 +193,12 @@ export class History {
     /** The number of the last change in places or restored. */
     private time = 0;
 
+    /**
+     * During run, the number of the last records that redo leaves out, because a save changed a cell after their undo. The save
+     * removes them when it gets its record, at the end of run.
+     */
+    private blocked = 0;
+
     /** The steps that run, the outer one first: a handler of a change can change other cells. */
     private open: OpenStep[] = [];
 
@@ -249,6 +255,7 @@ export class History {
         const index = ++this.index;
         this.records = this.records.slice(0, index + 1);
         this.records[index] = record;
+        this.blocked = 0;
     }
 
     /**
@@ -441,6 +448,7 @@ export class History {
                 this.addSaves(saves ?? []);
                 this.restored.clear();
                 this.places.clear();
+                this.blocked = 0;
             }
         }
     }
@@ -464,18 +472,34 @@ export class History {
     /** Note the cell of a change during a save, before the handlers of the change. */
     place(change: HistoryCellChange, cell: CellRecord | undefined) {
         if (this.saving && cell) {
+            // A change that the handler hides from the history removes no steps
+            if (change.value !== change.oldValue && !this.ignore) {
+                this.blocked = this.records.length - 1 - this.index;
+            }
             this.places.set(change, { cell, time: ++this.time, texts: {} });
         }
     }
 
-    /** Note the cells that an undo or a redo changed. Saves before it can have changed them too. */
+    /**
+     * Note the cells that an undo or a redo changed. Saves before it can have changed them too.
+     * @param changes - The changes of the record.
+     */
     private noteRestored(changes: HistoryCellChange[]) {
-        const { records } = this.worksheet;
+        const { cells, options, records } = this.worksheet;
         this.time++;
         for (const { x, y } of changes.filter(isChange)) {
             const cell = records[y]?.[x];
-            if (cell) {
-                this.restored.set(cell, this.time);
+            if (!cell) {
+                continue;
+            }
+            this.restored.set(cell, this.time);
+            // A radio that it checked unchecked the radio that a save checked. It does not change a read-only radio.
+            if (options.columns[cells.getColumnIndex(x, y)]?.type === 'radio' && isChecked(options.data[y][x])) {
+                for (const save of this.kept?.flat() ?? []) {
+                    if (save.cell.x === cell.x) {
+                        this.restored.set(save.cell, this.time);
+                    }
+                }
             }
         }
     }
@@ -583,6 +607,7 @@ export class History {
         }
         this.records = [];
         this.index = -1;
+        this.blocked = 0;
     }
 
     /**
@@ -712,27 +737,28 @@ export class History {
      * of this save can change the rows, so the next record can be another one.
      * @param records - The records to undo or redo: a change and its spare rows and columns.
      * @param undo - True for an undo.
-     * @returns False when the user keeps the search.
+     * @returns False when the user keeps the search, and after the questions of a move, the merged ranges that the user lets
+     * it split, for removeMoveCrossed.
      */
-    private leaveSearch(records: WorksheetHistoryRecord[], undo: boolean) {
-        const { editor, merges, options, parent, rowManager, rows, view } = this.worksheet;
+    private leaveSearch(records: WorksheetHistoryRecord[], undo: boolean): boolean | string[] {
+        const { editor, options, parent, rowManager, rows, view } = this.worksheet;
         if (!editor.isOpen() || options.search !== true || !view.results || view.results.length === rows.length) {
             return true;
         }
         const shifts = records.map(getShift).filter((shift) => shift?.axis === 1);
         const [record] = records;
         // The undo of spare rows after the move clears the search without a question
+        let crossed: string[] | null = null;
         if (record?.action === 'moveRow' && !(undo && shifts.length)) {
             const [o, d] = undo ? [record.newValue, record.oldValue] : [record.oldValue, record.newValue];
             // The questions of moveRow, in its order, before it changes anything
-            const crossed = rows[o] && rows[d] ? rowManager.getMoveCrossed(o, d) : [];
+            crossed = rows[o] && rows[d] ? rowManager.getMoveCrossed(o, d) : [];
             if (crossed.length && !askConfirm(parent.config, translate('This action will destroy any existing merged cells. Are you sure?'))) {
                 return false;
             }
             if (!askConfirm(parent.config, translate('This action will clear your search results. Are you sure?'))) {
                 return false;
             }
-            merges.removeCrossed(crossed);
         } else if (!shifts.length) {
             return true;
         }
@@ -743,7 +769,22 @@ export class History {
             }
         }
         this.worksheet.resetSearch();
-        return true;
+        return crossed ?? true;
+    }
+
+    /**
+     * Remove the merged ranges that an undo or a redo of a move splits, after leaveSearch asked for them. The save of the editor
+     * until then can have cancelled the redo or changed the ranges. When there are others, the move asks itself.
+     */
+    private removeMoveCrossed(record: WorksheetHistoryRecord | undefined, undo: boolean, asked: string[]) {
+        const { merges, rowManager, rows } = this.worksheet;
+        if (record?.action === 'moveRow') {
+            const [o, d] = undo ? [record.newValue, record.oldValue] : [record.oldValue, record.newValue];
+            const crossed = rows[o] && rows[d] ? rowManager.getMoveCrossed(o, d) : [];
+            if (crossed.every((name) => asked.includes(name))) {
+                merges.removeCrossed(crossed);
+            }
+        }
     }
 
     /** Move the positions in the records with an insert or a delete that gets no record, or add the record of a move or a sort. */
@@ -769,6 +810,11 @@ export class History {
         const size = shift.axis === 1 && options.allowDeletingAllRows === true ? Infinity : lines;
         const undoable = shiftRecords(this.records.slice(0, this.index + 1).reverse(), shift, true, size).reverse();
         const redoable = shiftRecords(this.records.slice(this.index + 1), shift, false, size);
+        if (this.blocked) {
+            // The records that redo does not leave out come first
+            const left = shiftRecords(this.records.slice(this.index + 1, this.records.length - this.blocked), shift, false, size);
+            this.blocked = isSpare(redoable[0]) ? 0 : redoable.length - left.length;
+        }
         // Without the change that the spare rows belong to, the next records do not fit the table
         this.records = isSpare(redoable[0]) ? undoable : [...undoable, ...redoable];
         this.index = undoable.length - 1;
@@ -786,7 +832,8 @@ export class History {
 
     /** Whether there is a record to redo. */
     canRedo() {
-        return this.index < this.records.length - 1;
+        // A move or a sort of a handler gets its record later
+        return this.index < this.records.length - 1 - this.blocked && !this.changes?.some((change) => 'order' in change);
     }
 
     /** The record to undo, or undefined when there is none. The next record to undo is the one before it. */
@@ -799,7 +846,8 @@ export class History {
 
     /** The record to redo, or undefined when there is none. The next record to redo is the one after it. */
     forward(): WorksheetHistoryRecord | undefined {
-        if (this.canRedo()) {
+        // Not canRedo, because a redo that runs goes on after a move of a handler
+        if (this.index < this.records.length - 1 - this.blocked) {
             return this.records[++this.index];
         }
         return undefined;
@@ -1151,7 +1199,9 @@ export class History {
     /** Redo the spare rows and columns that belong to the last record. */
     private redoSpare() {
         while (isSpare(this.records[this.index + 1])) {
-            this.redoRecord();
+            if (!this.redoRecord()) {
+                return;
+            }
         }
     }
 
@@ -1169,7 +1219,8 @@ export class History {
             }
             const next = this.records.slice(Math.max(first, 0), this.index + 1);
             const { index: top } = this;
-            if (this.canUndo() && !this.leaveSearch(next, true)) {
+            const left = !this.canUndo() || this.leaveSearch(next, true);
+            if (!left) {
                 return next[0];
             }
             // The steps that a handler added go first
@@ -1180,6 +1231,9 @@ export class History {
                 this.undoRecord();
             }
             const { index } = this;
+            if (Array.isArray(left)) {
+                this.removeMoveCrossed(this.records[index], true, left);
+            }
             const record = this.undoRecord();
             // A move that was cancelled keeps its spare rows
             if (record && this.index === index) {
@@ -1294,9 +1348,21 @@ export class History {
             while (isSpare(this.records[last])) {
                 last++;
             }
-            const next = this.records.slice(this.index + 1, last);
-            if (!this.leaveSearch(next, false)) {
+            // After a change of a save, a handler has nothing to redo
+            const next = this.canRedo() ? this.records.slice(this.index + 1, last) : [];
+            if (!next.length) {
+                return undefined;
+            }
+            const left = this.leaveSearch(next, false);
+            if (!left) {
                 return next[0];
+            }
+            // The editor saved another value before the redo
+            if (!this.canRedo()) {
+                return undefined;
+            }
+            if (Array.isArray(left)) {
+                this.removeMoveCrossed(this.records[this.index + 1], false, left);
             }
             const record = this.redoRecord();
             this.redoSpare();
@@ -1311,7 +1377,8 @@ export class History {
     private redoRecord() {
         const worksheet = this.worksheet;
 
-        // Update cells
+        // A save during this redo does not stop it or the redo of its spare rows
+        this.blocked = Math.max(Math.min(this.blocked, this.records.length - 2 - this.index), 0);
         const historyRecord = worksheet.history.forward();
         // A move can be cancelled at the search question
         let refused = false;
