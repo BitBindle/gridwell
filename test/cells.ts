@@ -162,11 +162,137 @@ describe('Render the cells', () => {
 
         const input = worksheet.getCell('A1').querySelector('input')!;
         expect(input.type).to.equal('radio');
-        expect(input.name).to.equal('c0');
 
         input.click();
 
         expect(worksheet.getValue('A1')).to.equal(true);
+    });
+
+    it('keeps the radios of other worksheets and columns', () => {
+        const column = { type: 'radio' } as const;
+        const options = () => ({
+            worksheets: [
+                {
+                    data: [
+                        [true, true],
+                        [false, false],
+                    ],
+                    columns: [column, column],
+                },
+            ],
+        });
+        const other = document.body.appendChild(document.createElement('div'));
+        const both = [root, other].map((element) => jspreadsheet(element, options())[0]);
+        const checked = () =>
+            both.map((worksheet) => [...worksheet.tbody.querySelectorAll<HTMLInputElement>('input')].map((input) => (input.checked ? 1 : 0)).join(''));
+        expect(checked()).to.eql(['1100', '1100']);
+        both[0].records[1][0].element.querySelector('input')!.click();
+        expect(checked()).to.eql(['0110', '1100']);
+
+        // The name moves with the column, also for the cells of a new row
+        both[0].moveColumn(0, 1);
+        both[0].insertRow(1, 1, false);
+        both[0].insertColumn(1, 0, true, [{ type: 'radio' }]);
+        const groups = [0, 1, 2].map((x) => new Set(both[0].records.map((row) => row[x].element.querySelector('input')!.name)));
+        expect(groups.map((group) => group.size)).to.eql([1, 1, 1]);
+        expect(new Set(groups.flatMap((group) => [...group])).size).to.equal(3);
+        jspreadsheet.destroy(other as unknown as Jspreadsheet.JspreadsheetInstanceElement);
+        other.remove();
+    });
+
+    for (const type of ['checkbox', 'radio'] as const) {
+        describe(`a click on a ${type}`, () => {
+            function load(handlers: Partial<Jspreadsheet.SpreadsheetOptions>) {
+                const worksheet = jspreadsheet(root, { worksheets: [{ data: [[true], [false], [false]], columns: [{ type }] }], ...handlers })[0];
+                const inputs = [...worksheet.tbody.querySelectorAll('input')];
+                return { worksheet, inputs, checked: () => inputs.map((input) => input.checked) };
+            }
+
+            it('shows the value again when onbeforechange cancels the change', () => {
+                const { worksheet, inputs, checked } = load({ onbeforechange: () => false });
+                inputs[1].click();
+                expect(worksheet.getColumnData(0)).to.eql([true, false, false]);
+                expect(checked()).to.eql([true, false, false]);
+            });
+
+            it('shows the value again in a read-only cell', () => {
+                const { worksheet, inputs, checked } = load({});
+                worksheet.setReadOnly('A2', true);
+                inputs[1].click();
+                expect(checked()).to.eql([true, false, false]);
+            });
+
+            it('shows the values that a handler sets instead', () => {
+                let cancel = true;
+                const { worksheet, inputs, checked } = load({
+                    onbeforechange: (instance) => {
+                        if (cancel) {
+                            cancel = false;
+                            instance.setValue('A3', true);
+                            return false;
+                        }
+                    },
+                });
+                inputs[1].click();
+                expect(checked()).to.eql(worksheet.getColumnData(0));
+                expect(checked()).to.eql([type === 'checkbox', false, true]);
+            });
+
+            it('shows the value again when a handler throws, also with a name of the application', () => {
+                const { worksheet, inputs, checked } = load({
+                    onbeforechange: () => {
+                        throw new Error('handler');
+                    },
+                });
+                for (const input of inputs) {
+                    input.name = 'application';
+                }
+                const errors: string[] = [];
+                const listener = (event: ErrorEvent) => {
+                    errors.push(event.message);
+                    event.preventDefault();
+                };
+                window.addEventListener('error', listener);
+                inputs[1].click();
+                window.removeEventListener('error', listener);
+                expect(errors.length).to.equal(1);
+                expect(errors[0]).to.contain('handler');
+                expect(checked()).to.eql([true, false, false]);
+                expect(worksheet.getColumnData(0)).to.eql([true, false, false]);
+            });
+
+            it('shows the values when a handler gives a value that does not check', () => {
+                const { inputs, checked } = load({ onbeforechange: () => 0 });
+                inputs[1].click();
+                expect(checked()).to.eql([true, false, false]);
+            });
+
+            it('shows the values when a handler deletes the row', () => {
+                const { worksheet, inputs, checked } = load({
+                    onbeforechange: (instance) => {
+                        instance.deleteRow(1);
+                        return false;
+                    },
+                });
+                inputs[1].click();
+                expect(worksheet.getColumnData(0)).to.eql([true, false]);
+                expect([checked()[0], checked()[2]]).to.eql([true, false]);
+            });
+        });
+    }
+
+    it('clears an image cell with null', () => {
+        const worksheet = jspreadsheet(root, { worksheets: [{ data: [['data:image/gif;base64,R0lGODlhAQABAAAAACw=']], columns: [{ type: 'image' }] }] })[0];
+        // @ts-expect-error -- null is not a value in the typings, but an application can have it
+        worksheet.setValue('A1', null);
+        expect(worksheet.getValue('A1')).to.equal('');
+        expect(worksheet.getCell('A1').innerHTML).to.equal('');
+
+        // Also while its editor is open
+        worksheet.openEditor(worksheet.getCell('A1') as HTMLTableCellElement);
+        // @ts-expect-error -- as above
+        worksheet.setValue('A1', null);
+        expect(worksheet.getValue('A1')).to.equal('');
     });
 
     it('shows a square of the color for a color column with the render square', () => {

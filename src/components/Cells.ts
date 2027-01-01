@@ -80,6 +80,11 @@ function isChecked(value: unknown) {
 // An offset stays valid when a column outside a merged range is inserted, deleted or moved.
 const cellColumns = new WeakMap();
 
+// The start of the names of the radio columns, and their number. See getRadioName. A page can load the library twice, so the
+// start has a random part.
+const radioPrefix = `jss_radio_${Math.random().toString(36).slice(2, 10)}_`;
+let radioNames = 0;
+
 /**
  * The cells of a worksheet: creating and rendering them, the value that a cell shows, finding the td of a cell and its
  * label, and whether it is read-only.
@@ -91,6 +96,9 @@ export class Cells {
 
     /** The radio cells that the last update unchecked, because it checked another cell of their column. */
     private readonly unchecked: Unchecked[] = [];
+
+    /** The name of the radio inputs of each column, by its header, which moves with the column. */
+    private readonly radioNames = new WeakMap<HTMLTableCellElement, string>();
 
     constructor(worksheet: Worksheet) {
         this.worksheet = worksheet;
@@ -263,7 +271,7 @@ export class Cells {
         // The cell of an open editor shows the value when the editor closes
         if (worksheet.editor.defers(worksheet.records[y][x].element)) {
             if (column?.type === 'image') {
-                value = `${value}`;
+                value = `${value ?? ''}`;
             }
             if (write) {
                 worksheet.options.data[y][x] = value as jspreadsheet.CellValue;
@@ -341,7 +349,8 @@ export class Cells {
                     worksheet.records[y][x].element.textContent = value as string;
                 }
             } else if (column?.type === 'image') {
-                value = `${value}`;
+                // setValue without a value, or with null, clears the cell
+                value = `${value ?? ''}`;
                 if (write) {
                     worksheet.options.data[y][x] = value;
                 }
@@ -409,6 +418,49 @@ export class Cells {
         }
 
         return value;
+    }
+
+    /**
+     * The name of the radio inputs of a column. The browser unchecks the other radios with the same name, so each column of
+     * each worksheet in the document has its own.
+     */
+    private getRadioName(c: number) {
+        const header = this.worksheet.headers[c];
+        let name = this.radioNames.get(header);
+        if (!name) {
+            name = `${radioPrefix}${++radioNames}`;
+            this.radioNames.set(header, name);
+        }
+        return name;
+    }
+
+    /**
+     * After a click on a checkbox or a radio. The browser changes the input before the cell, and the cell can keep its value or
+     * get another one, for example from onbeforechange. Then the input shows the value of the cell. For a radio, so do the
+     * others of its column, because the browser unchecked one of them.
+     * @param name - The name that the input of a radio got. The application can change it.
+     */
+    private syncInput(td: HTMLTableCellElement, element: HTMLInputElement, name: string) {
+        const { worksheet } = this;
+        const { records } = worksheet;
+        const { data } = worksheet.options;
+        if (element.type === 'radio') {
+            // A handler can have moved the column, or deleted the cell
+            const x = worksheet.headers.findIndex((header) => this.radioNames.get(header) === name);
+            forEachRecordRow(worksheet, (y) => {
+                const cell = records[y]?.[x] && (worksheet.merges.ownElement(x, y) ?? records[y][x].element);
+                const input = cell?.children[0] as HTMLInputElement | undefined;
+                if (input) {
+                    input.checked = isChecked(data[y][x]);
+                }
+            });
+            return;
+        }
+        const x = parseInt(td.getAttribute('data-x'));
+        const y = parseInt(td.getAttribute('data-y'));
+        if (records[y]?.[x]?.element === td && data[y]) {
+            element.checked = isChecked(data[y][x]);
+        }
     }
 
     /**
@@ -571,10 +623,15 @@ export class Cells {
                 // Create input
                 const element = document.createElement('input');
                 element.type = column.type;
-                element.name = `c${c}`;
+                const name = column.type === 'radio' ? this.getRadioName(c) : `c${c}`;
+                element.name = name;
                 element.checked = isChecked(value);
                 element.onclick = () => {
-                    worksheet.setValue(td, element.checked);
+                    try {
+                        worksheet.setValue(td, element.checked);
+                    } finally {
+                        this.syncInput(td, element, name);
+                    }
                 };
 
                 if (column.readOnly === true || worksheet.options.editable === false) {
