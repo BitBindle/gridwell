@@ -10,7 +10,7 @@ export function pasteControls(e?: TargetEvent<ClipboardEvent>) {
 
     const current = libraryBase.jspreadsheet.current;
 
-    const area = current?.selection.getPasteArea();
+    const area = current?.selection.getFilledArea();
     if (current && area) {
         const [x, y] = area;
         if (!current.editor.isOpen()) {

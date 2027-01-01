@@ -546,6 +546,15 @@ describe('The context menu', () => {
         ],
     });
 
+    it('keeps a selection from the last cell to the first one when it opens inside', async () => {
+        const [worksheet] = await load({ worksheets: [{ minDimensions: [4, 4] }] });
+        worksheet.updateSelectionFromCoords(2, 2, 1, 1);
+        open(worksheet.getCell('B2')!);
+        expect(worksheet.getSelected(true)).to.eql(['B2', 'C2', 'B3', 'C3']);
+        open(worksheet.getCell('D2')!);
+        expect(worksheet.getSelected(true)).to.eql(['D2']);
+    });
+
     it('is a menu of items and lines, with the attributes of the items', async () => {
         const [worksheet] = await load(options([]));
 

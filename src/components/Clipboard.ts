@@ -127,7 +127,7 @@ export class Clipboard {
 
     /**
      * Keep which cells of the copy a merged range covers, after keep.
-     * @param shown - The text with the shown values, which also has a value for each covered cell.
+     * @param shown - The text on the clipboard, which also has a value for each covered cell.
      */
     private keepCovered(covered: boolean[], shown: string) {
         this.covered = covered;
@@ -313,6 +313,41 @@ export class Clipboard {
     }
 
     /**
+     * In the row source mode: which of the shown cells of an area a merged range covers, by row, or null without a merged range.
+     * @param area - The area, as [left, top, right, bottom].
+     */
+    private getCoveredInSource([x1, y1, x2, y2]: [number, number, number, number]) {
+        const { rowSource, selection } = this.worksheet;
+        const ranges = rowSource!.mergesIn(y1, y2);
+        if (!ranges.length || (x1 === x2 && y1 === y2)) {
+            return null;
+        }
+        const columns: number[] = [];
+        for (let x = x1; x !== -1 && x <= x2; x = selection.nextColumn(x)) {
+            columns.push(x);
+        }
+        const index = new Map<number, number>();
+        const covered: boolean[][] = [];
+        for (let y = y1; y !== -1 && y <= y2; y = selection.nextRow(y)) {
+            index.set(y, covered.length);
+            covered.push(columns.map(() => false));
+        }
+        for (const range of ranges) {
+            // The first cell that shows has the value of the range, as in a copied text
+            const [firstX, firstY] = [selection.nextColumn(range.x1 - 1), selection.nextRow(range.y1 - 1)];
+            for (let y = Math.max(y1, range.y1); y <= Math.min(y2, range.y2); y++) {
+                const row = covered[index.get(y) ?? -1];
+                for (let i = 0; row && i < columns.length; i++) {
+                    if (columns[i] >= range.x1 && columns[i] <= range.x2 && (columns[i] !== firstX || y !== firstY)) {
+                        row[i] = true;
+                    }
+                }
+            }
+        }
+        return covered;
+    }
+
+    /**
      * Copy the selected cells, or give them as text.
      * @param highlighted - Copy only the highlighted cells.
      * @param delimiter - The delimiter of the columns. A tab by default, as spreadsheet applications use.
@@ -336,13 +371,7 @@ export class Clipboard {
             return worksheet.data.get(highlighted, processed, delimiter) as string;
         }
         if (worksheet.rowSource && worksheet.selection.range) {
-            const range = worksheet.selection.range;
-            const selectedRange: [number, number, number, number] = [
-                Math.min(range[0], range[2]),
-                Math.min(range[1], range[3]),
-                Math.max(range[0], range[2]),
-                Math.max(range[1], range[3]),
-            ];
+            const selectedRange = worksheet.selection.getCopiedArea()!;
             const result = worksheet.dispatch('oncopy', worksheet, selectedRange, '', isCut);
             if (result === false) {
                 return false;
@@ -354,6 +383,10 @@ export class Clipboard {
                 worksheet.clipboard.write(written);
             }
             worksheet.clipboard.keep(text, [], written);
+            const covered = this.getCoveredInSource(selectedRange);
+            if (covered && hasShape(text, covered.length, covered[0].length)) {
+                this.keepCovered(covered.flat(), text);
+            }
             worksheet.clipboard.clearBorder();
             worksheet.clipboard.showBorder(worksheet.selection.highlighted);
             return text;
@@ -396,13 +429,7 @@ export class Clipboard {
             }
 
             // Paste event
-            const selectedRange: [number, number, number, number] = [
-                Math.min(worksheet.selection.range[0], worksheet.selection.range[2]),
-                Math.min(worksheet.selection.range[1], worksheet.selection.range[3]),
-                Math.max(worksheet.selection.range[0], worksheet.selection.range[2]),
-                Math.max(worksheet.selection.range[1], worksheet.selection.range[3]),
-            ];
-
+            const selectedRange = worksheet.selection.getCopiedArea()!;
             const result = worksheet.dispatch('oncopy', worksheet, selectedRange, shown, isCut);
 
             if (result === false) {
@@ -421,8 +448,9 @@ export class Clipboard {
         // download keeps what was copied before.
         if (!returnData) {
             worksheet.clipboard.keep(data, style, replaced ? data : endRows(data));
-            if (!replaced || strLabel === shown) {
-                this.keepCovered(covered, shown);
+            // A text of oncopy with as many rows and columns has the same cells
+            if (!replaced || hasShape(strLabel, numOfRows, covered.length / numOfRows)) {
+                this.keepCovered(covered, replaced ? strLabel : shown);
             }
 
             // Any exiting border should go
@@ -702,7 +730,7 @@ export class Clipboard {
         const text = parseText(copied);
 
         // The end of the selection, to repeat the data over it. Without a selection, the data is pasted once.
-        const [, , ex, ey] = worksheet.selection.getPasteArea() ?? [x, y, x, y];
+        const [, , ex, ey] = worksheet.selection.getFilledArea() ?? [x, y, x, y];
 
         const w = ex - x + 1;
         const h = ey - y + 1;
@@ -870,6 +898,12 @@ function parseText(text: string) {
     const rows = text.replace(/(\r\n|\r|\n)$/, '');
     // parseCSV leaves out one line break at the end and an empty row after it. A text with an open quote has no such row.
     return parseCSV(rows.split('"').length % 2 ? `${rows}\n\n` : rows, '\t');
+}
+
+/** Whether a text has a value for each cell of the given number of rows and columns. */
+function hasShape(text: string, rows: number, columns: number) {
+    const parsed = text ? parseText(text) : [];
+    return parsed.length === rows && parsed.every((row) => row.length === columns);
 }
 
 /** A 32-bit hash of a text. The clipboard can change the line breaks, so each kind of line break counts as the same. */

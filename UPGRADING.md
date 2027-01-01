@@ -1323,8 +1323,9 @@ own value. Now:
 - The value of a covered cell of the copy, and an empty value of another text, have no effect where the paste meets a covered cell.
   A covered cell has this empty value in the text of other spreadsheet applications. The other values still go to the cells
   after the range. When they need more rows or columns than the worksheet has, one insert adds all of them.
-- The same applies to the covered cells of a range that starts above the cells of the paste, or to the left of them. Another
-  value is written in the data of such a covered cell, as before.
+- The same applies to the covered cells of a range that starts above the cells of the paste, or to the left of them. Each
+  other value is written in the data of its covered cell. Before, only the first one was, and the next values went to the cells
+  after the range.
 - The values that a paste repeats to fill the selection stay in the selection. Before, each merged range or hidden row or column
   in the selection moved the last values to the cells after it, or added rows and columns. The values of the text itself still
   go to the cells after the range.
@@ -1338,5 +1339,9 @@ own value. Now:
   area is one merged range, the text is pasted once.
 - The selected area now also grows over a merged range that only another range of the area touches.
 
-The paste knows the covered cells of a copy from a worksheet of the same page. When an `oncopy` or an `onbeforepaste` handler gives
-another text, only the empty values of this text have no effect on a covered cell.
+- `oncopy` gets this area as `selectedRange`, so that a text that the handler makes from it fits the paste. One merged range
+  gives its first cell. Before, it got the cells where the selection starts and ends, without the merged ranges between them.
+
+The paste knows the covered cells of a copy from a worksheet of the same page, also when an `oncopy` handler gives a text with as
+many rows and columns. Of another text, for example of an `onbeforepaste` handler, only the empty values have no effect on a
+covered cell.

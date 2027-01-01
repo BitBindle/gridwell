@@ -147,7 +147,7 @@ function defaultContextMenu(worksheet: Worksheet, x: number, y: number, role: js
                 onclick() {
                     if (worksheet.selection.range) {
                         navigator.clipboard.readText().then((text) => {
-                            const area = worksheet.selection.getPasteArea();
+                            const area = worksheet.selection.getFilledArea();
                             if (text && area) {
                                 worksheet.clipboard.paste(area[0], area[1], text);
                             }
@@ -212,13 +212,11 @@ export function contextMenuControls(e: TargetEvent<PointerEvent>) {
                 y = cellElement.getAttribute('data-y');
                 x = cellElement.getAttribute('data-x');
 
-                if (
-                    !current.selection.range ||
-                    Number(x) < parseInt(current.selection.range[0]) ||
-                    Number(x) > parseInt(current.selection.range[2]) ||
-                    Number(y) < parseInt(current.selection.range[1]) ||
-                    Number(y) > parseInt(current.selection.range[3])
-                ) {
+                // The user can select from the last cell to the first one
+                const [x1, y1, x2, y2] = (current.selection.range ?? [NaN, NaN, NaN, NaN]).map(Number);
+                const isInside =
+                    Number(x) >= Math.min(x1, x2) && Number(x) <= Math.max(x1, x2) && Number(y) >= Math.min(y1, y2) && Number(y) <= Math.max(y1, y2);
+                if (!isInside) {
                     current.selection.updateFromCoords(parseInt(x), parseInt(y), parseInt(x), parseInt(y), e);
                 }
             } else if (role === 'row' || role === 'header') {

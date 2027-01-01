@@ -643,10 +643,9 @@ export class Selection {
         let uy = Math.max(y1, y2);
 
         // Verify merged columns. The cells that a range adds to the area can be in other ranges.
-        for (let size = 0; size !== (ux - px + 1) * (uy - py + 1);) {
-            size = (ux - px + 1) * (uy - py + 1);
-            for (let i = px; i <= ux; i++) {
-                for (let j = py; j <= uy; j++) {
+        function scan(left: number, top: number, right: number, bottom: number) {
+            for (let i = left; i <= right; i++) {
+                for (let j = top; j <= bottom; j++) {
                     if (worksheet.records[j][i]?.element.getAttribute('data-merged')) {
                         const x = parseInt(worksheet.records[j][i].element.getAttribute('data-x'));
                         const y = parseInt(worksheet.records[j][i].element.getAttribute('data-y'));
@@ -659,6 +658,17 @@ export class Selection {
                     }
                 }
             }
+        }
+        let [left, top, right, bottom] = [px, py, ux, uy];
+        scan(left, top, right, bottom);
+        while (px < left || py < top || ux > right || uy > bottom) {
+            // Only the cells that the area got: above, below, on the left and on the right
+            const [x1, y1, x2, y2] = [px, py, ux, uy];
+            scan(x1, y1, x2, top - 1);
+            scan(x1, bottom + 1, x2, y2);
+            scan(x1, top, left - 1, bottom);
+            scan(right + 1, top, x2, bottom);
+            [left, top, right, bottom] = [x1, y1, x2, y2];
         }
 
         // Vertical limits
@@ -760,27 +770,7 @@ export class Selection {
     private sourceBounds(x1: number, y1: number, x2: number, y2: number): Range {
         const worksheet = this.worksheet;
         const source = worksheet.rowSource!;
-        let px = Math.min(x1, x2);
-        let ux = Math.max(x1, x2);
-        let py = Math.min(y1, y2);
-        let uy = Math.max(y1, y2);
-
-        // The selection grows until it holds each merged range that it touches
-        let grown = true;
-        while (grown) {
-            grown = false;
-            for (const range of source.mergesIn(py, uy)) {
-                if (range.x1 <= ux && range.x2 >= px) {
-                    if (range.x1 < px || range.x2 > ux || range.y1 < py || range.y2 > uy) {
-                        px = Math.min(px, range.x1);
-                        ux = Math.max(ux, range.x2);
-                        py = Math.min(py, range.y1);
-                        uy = Math.max(uy, range.y2);
-                        grown = true;
-                    }
-                }
-            }
-        }
+        const [px, py, ux, uy] = this.sourceArea(x1, y1, x2, y2);
 
         // The first and the last row that show
         const layout = source.layout;
@@ -1399,22 +1389,58 @@ export class Selection {
     }
 
     /**
-     * The selected area that a paste fills, as [left, top, right, bottom], or null without a selection. The user can select
-     * from the last cell to the first one, and the area grows over the merged ranges that it touches. It starts at its
-     * first column and row that show, because a paste does not write in the hidden ones.
+     * The selected area that a paste fills, as [left, top, right, bottom], or null without a
+     * selection. The user can select from the last cell to the first one, and the area grows over the merged ranges that it
+     * touches. It starts and ends at a column and a row that show, because a copy and a paste leave out the hidden ones.
      */
-    getPasteArea(): Range | null {
+    getFilledArea(): Range | null {
         if (!this.range) {
             return null;
         }
-        const [x1, y1, x2, y2] = this.area ?? this.sourceArea(...this.range);
-        const nextColumn = this.nextColumn(x1 - 1);
-        const nextRow = this.nextRow(y1 - 1);
-        const left = nextColumn === -1 || nextColumn > x2 ? x1 : nextColumn;
-        const top = nextRow === -1 || nextRow > y2 ? y1 : nextRow;
-        // One merged range is one cell for the user, so a paste does not repeat the data over it
-        const isMerge = this.worksheet.merges.rangeOf(left, top)?.join() === [x1, y1, x2, y2].join();
-        return isMerge ? [left, top, left, top] : [left, top, x2, y2];
+        // An insert or a delete moves the range, also when onbeforeselection cancels the selection of the moved cells
+        let [x1, y1, x2, y2] = this.growOverMerges(...this.range);
+        if (this.worksheet.merges.rangeOf(x1, y1)?.join() === [x1, y1, x2, y2].join()) {
+            // One merged range is one cell for the user, so a paste does not repeat the data over it
+            const [x, y] = [this.nextColumn(x1 - 1), this.nextRow(y1 - 1)];
+            x1 = x2 = x === -1 || x > x2 ? x1 : x;
+            y1 = y2 = y === -1 || y > y2 ? y1 : y;
+            return [x1, y1, x2, y2];
+        }
+        const columns = Array.from({ length: x2 - x1 + 1 }, (_, i) => x1 + i).filter((x) => !this.columnHidden(x));
+        if (columns.length) {
+            [x1, x2] = [columns[0], columns.at(-1)!];
+        }
+        const first = this.nextRow(y1 - 1);
+        if (first !== -1 && first <= y2) {
+            y1 = first;
+            while (this.nextRow(y2 - 1) !== y2) {
+                y2--;
+            }
+        }
+        return [x1, y1, x2, y2];
+    }
+
+    /** The selected area that a copy gives to oncopy. One merged range gives its first cell, which has the value. */
+    getCopiedArea(): Range | null {
+        const area = this.getFilledArea();
+        if (area && area[0] === area[2] && area[1] === area[3]) {
+            const [x, y] = this.worksheet.merges.rangeOf(area[0], area[1]) ?? area;
+            return [x, y, x, y];
+        }
+        return area;
+    }
+
+    /** The area between two cells, with the merged ranges that it touches. */
+    private growOverMerges(x1: number, y1: number, x2: number, y2: number): Range {
+        const { records, rowSource } = this.worksheet;
+        if (rowSource) {
+            return this.sourceArea(x1, y1, x2, y2);
+        }
+        if (records[y1]?.[x1] && records[y2]?.[x2]) {
+            return this.areaOf(x1, y1, x2, y2).area;
+        }
+        // The data can have fewer rows since the selection
+        return [Math.min(x1, x2), Math.min(y1, y2), Math.max(x1, x2), Math.max(y1, y2)];
     }
 
     /** In the row source mode: the area between two cells, with the merged ranges that it touches. */
