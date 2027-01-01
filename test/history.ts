@@ -646,6 +646,26 @@ describe('The history of changes with handlers that change the worksheet', () =>
             expect(worksheet.getData()).to.eql([['1', '=D1', '7', '8']]);
         });
 
+        it('empties a covered formula that only calculates again, or whose cells the handler deletes', () => {
+            for (const [text, handler] of [
+                ['=C4', (w) => (w.insertRow(1, 2, true), w.setValue('C5', '50'))],
+                ['=SUM(C3:C4)', (w) => w.deleteRow(2, 2)],
+                ['=C4', (w) => (w.insertRow(1, 0, false), w.undo(), w.redo())],
+            ] as [string, (worksheet: Worksheet) => void][]) {
+                const sheet = () => [
+                    ['Total', 'y', '10'],
+                    ['x', text, '20'],
+                    ['', '', '30'],
+                    ['', '', '40'],
+                ];
+                const worksheet = create({ data: sheet() }, 'onchange', (instance) => handler(instance as Worksheet));
+                worksheet.setMerge('A1', 2, 2);
+                expect(worksheet.getColumnData(1).join('')).to.equal('');
+                checkUndoAndRedo(worksheet, sheet());
+                root.innerHTML = '';
+            }
+        });
+
         it('empties a covered cell with the value NaN', () => {
             const [worksheet] = jspreadsheet(root, { worksheets: [{ data: [['a', NaN]] }] });
             worksheet.setMerge('A1', 2, 1);
@@ -703,6 +723,34 @@ describe('The history of changes with handlers that change the worksheet', () =>
             expect(worksheet.getMerge()).to.eql({ A2: [2, 1], B4: [1, 2] });
             expect(worksheet.getColumnData(1)).to.eql(['', '', 'b2', 'b3', '']);
         });
+    });
+
+    it('writes the values of setRowData and setColumnData in the cells that the call adds', () => {
+        const values = ['1', '2', '3', '4', '5'];
+        const [spare] = jspreadsheet(root, { worksheets: [{ data: [['a', 'b']], minSpareRows: 1, minSpareCols: 1 }] });
+        spare.setColumnData(0, values);
+        expect(spare.getColumnData(0)).to.eql([...values, '']);
+        spare.setRowData(0, values);
+        expect(spare.getRowData(0)).to.eql([...values, '']);
+        root.innerHTML = '';
+
+        // A handler that keeps an empty last row
+        const [grows] = jspreadsheet(root, {
+            worksheets: [{ data: [['a'], ['b'], ['']] }],
+            onchange: (instance, cell, x, y, value) => {
+                if (Number(y) === (instance as Worksheet).rows.length - 1 && value !== '') {
+                    instance.insertRow();
+                }
+            },
+        });
+        grows.setColumnData(0, values);
+        expect(grows.getColumnData(0)).to.eql([...values, '']);
+        root.innerHTML = '';
+
+        // The value after the last cell does not go to a cell that has its value already
+        const moved = load((instance) => instance.insertRow(1, 0, true), { data: [['a'], ['b']] });
+        moved.setColumnData(0, ['new', 'x', 'y']);
+        expect(moved.getColumnData(0)).to.eql(['', 'new', 'x']);
     });
 
     it('leaves out the values of setRowData and setColumnData for a row or a column that the handler deletes', () => {

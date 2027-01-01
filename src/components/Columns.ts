@@ -1090,15 +1090,7 @@ export class Columns {
     setData(colNumber: number, data: (jspreadsheet.CellValue | null)[], force?: boolean) {
         const worksheet = this.worksheet;
 
-        // A handler of an earlier change can move or delete the cells
-        const cells = worksheet.records.map((row) => row[colNumber]);
-        const { loads } = worksheet.data;
-        for (let j = 0, { length } = worksheet.rows; j < length; j++) {
-            const place = data[j] != null && worksheet.cells.placeOf(cells[j], colNumber, j, loads);
-            if (place) {
-                worksheet.setValue(getColumnNameFromId(place), data[j]!, force);
-            }
-        }
+        worksheet.cells.setLine(data, worksheet.rows.length, (j) => [colNumber, j], force);
     }
 
     /**

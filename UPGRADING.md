@@ -1380,14 +1380,17 @@ can change the worksheet, for example insert or delete rows, and an undo of `set
 no history record, as before. Before, such a handler made the merge throw an error or lose values.
 
 - The `cell` of these events is the first cell of the range, which shows. `x` and `y` are still the place of the emptied cell.
-- A cell of the range that the handler gives another value keeps it.
+- A cell of the range that the handler gives another value keeps it. A formula whose references the handler only moves does not.
 - When the handler undoes the merge, the cells keep their values. When it removes the range, for example with `removeMerge`, the
   cells that are not empty yet keep them. But when it splits the range with an insert, a delete or a sort, the cells are emptied.
 - `onmerge` has the place of the range after the changes of the handlers. It does not occur when they removed the range.
 - The undo of `setMerge` gives the values back also when `removeMerge` or `replaceMerges` removed the range since. A cell that
   another range covers now, or that has another value, keeps its value.
 - When a handler moves a cell of `setRowData` or `setColumnData`, for example with an insert, the cell gets its value at the new
-  place. The value of a deleted cell is left out. Before, the next values went to the old place, or an error occurred.
+  place. The value of a deleted cell is left out. Before, the next values went to the old place, or an error occurred. Cells that
+  the call adds after the last one, for example with `minSpareRows`, get the next values, as before.
+- The record of `setMerge` that `onundo` and `onredo` get has the new field `emptied`: the values of the cells after the merge.
+- A merged cell on the left of a new range still hides the text that is too long for it.
 
 ## setData removes a selection that the new data does not have
 

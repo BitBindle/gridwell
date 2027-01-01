@@ -3,17 +3,10 @@ import { getColumnNameFromId, getIdFromColumnName } from '../utils/internalHelpe
 import type jspreadsheet from '../jspreadsheet';
 import type { CellRecord, HistoryCellChange, MergeInfo, Worksheet, WorksheetHistoryRecord } from '../types/internal';
 import { mergeProblem } from './RowSource.js';
-import { isFormula } from '../utils/values.js';
 import { showAlert } from '../utils/dialogs.js';
 
 /** A cell that a merged range covers, with the value that it had before. */
 type CoveredCell = { cell: CellRecord; value: jspreadsheet.CellValue };
-
-/** Whether a cell still has the same value. An insert or a delete changes the references of a formula, but not the formula. */
-function isSameValue(a: jspreadsheet.CellValue, b: jspreadsheet.CellValue) {
-    const [first, second] = [a, b].map((value) => (isFormula(value) ? `${value}`.replace(/\$?[A-Z]+\$?[0-9]+|#REF!/g, '#') : value));
-    return Object.is(first, second);
-}
 
 /**
  * The merged cells of a worksheet. The ranges are in options.mergeCells: the colspan, the rowspan and the td elements
@@ -421,9 +414,8 @@ export class Merges {
      * @param colspan - The number of columns.
      * @param rowspan - The number of rows.
      * @param ignoreHistoryAndEvents - Add no history and trigger no event.
-     * @param keepSelection - Do not select the first cell of the range, as for the ranges of the options.
      */
-    set(cellName?: string, colspan?: number, rowspan?: number, ignoreHistoryAndEvents?: boolean | 1, keepSelection?: boolean): null | undefined {
+    set(cellName?: string, colspan?: number, rowspan?: number, ignoreHistoryAndEvents?: boolean | 1): null | undefined {
         const worksheet = this.worksheet;
 
         // The row source mode keeps the merged ranges of the sheet, with no history entry
@@ -462,9 +454,7 @@ export class Merges {
             colspan = colspan! > 1 ? colspan! : 1;
             rowspan = rowspan! > 1 ? rowspan! : 1;
             const covered = this.merge(cellName, colspan, rowspan);
-            if (!keepSelection) {
-                this.place([cellName]);
-            }
+            this.place([cellName]);
 
             // The record comes before the events of the cells that lose their values, because their handlers can change the
             // worksheet
@@ -482,13 +472,9 @@ export class Merges {
             this.clear(covered, emptied);
             const merged = this.getMerged([first]);
 
-            // The build of a worksheet with many merged ranges would select each range and dispatch onselection for it, and
-            // calculate the formulas for each
-            if (!keepSelection) {
-                this.updateDependents();
-                if (Object.keys(merged).length) {
-                    worksheet.selection.update(first.element);
-                }
+            this.updateDependents();
+            if (Object.keys(merged).length) {
+                worksheet.selection.update(first.element);
             }
 
             if (!ignoreHistoryAndEvents && Object.keys(merged).length) {
@@ -740,10 +726,11 @@ export class Merges {
         if (records[y]?.[x] !== cell || (!this.split.has(cell) && this.ownElement(x, y) === null)) {
             return false;
         }
-        return this.written.has(cell) ? Object.is(options.data[y][x], value) : isSameValue(options.data[y][x], value);
+        // Without a write, only the references of its formula can have changed
+        return !this.written.has(cell) || Object.is(options.data[y][x], value);
     }
 
-    /** Keep that a cell got a value, which clear must not remove. */
+    /** Keep that a cell got another value, which clear must not remove. */
     noteWrite(cell: CellRecord) {
         if (this.clearing) {
             this.written.add(cell);
@@ -903,17 +890,24 @@ export class Merges {
         for (const cellName of cellNames) {
             const [colspan, rowspan] = mergeCells[cellName];
             removed[cellName] = [colspan, rowspan];
-            if (this.clearing) {
-                const [x, y] = getIdFromColumnName(cellName);
-                for (const row of this.worksheet.records.slice(y, y + rowspan)) {
-                    for (const cell of row.slice(x, x + colspan)) {
-                        this.split.add(cell);
-                    }
-                }
-            }
+            this.noteSplit(cellName);
             this.remove(cellName, undefined, false, true);
         }
         return removed;
+    }
+
+    /** While clear runs, keep the cells of a range that an action or its redo splits. */
+    private noteSplit(cellName: string) {
+        if (!this.clearing) {
+            return;
+        }
+        const [x, y] = getIdFromColumnName(cellName);
+        const [colspan, rowspan] = this.worksheet.options.mergeCells![cellName];
+        for (const row of this.worksheet.records.slice(y, y + rowspan)) {
+            for (const cell of row.slice(x, x + colspan)) {
+                this.split.add(cell);
+            }
+        }
     }
 
     /**
@@ -923,6 +917,7 @@ export class Merges {
     dropCrossed(removed: Record<string, [number, number]>) {
         for (const cellName of Object.keys(removed)) {
             if (this.worksheet.options.mergeCells?.[cellName]) {
+                this.noteSplit(cellName);
                 this.unmerge(cellName);
                 this.forget(cellName);
             }

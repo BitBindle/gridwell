@@ -759,6 +759,44 @@ export class Cells {
     }
 
     /**
+     * Set the values of a row or a column, each with setValue. A handler of an earlier change can move or delete the other cells. The
+     * cells that a change adds after the last one, for example with minSpareRows, get the next values.
+     * @param values - The values. Null and undefined keep the value of the cell.
+     * @param length - The number of cells in the row or the column.
+     * @param at - Gives the column and the row of the cell at an index.
+     * @param force - Also change read-only cells.
+     */
+    setLine(values: (jspreadsheet.CellValue | null)[], length: number, at: (index: number) => [number, number], force?: boolean) {
+        const { worksheet } = this;
+        function cellAt([x, y]: [number, number]): CellRecord | undefined {
+            return worksheet.records[y]?.[x];
+        }
+        const cells = Array.from({ length }, (_, i) => cellAt(at(i)));
+        const known = new Set(cells);
+        const { loads } = worksheet.data;
+        for (let i = 0; i < values.length; i++) {
+            if (i >= length) {
+                // The cell after the last one that the table still has
+                let last: [number, number] | null = null;
+                for (let k = i - 1; k >= 0 && !last; k--) {
+                    last = this.placeOf(cells[k], ...at(k), loads);
+                }
+                const [dx, dy] = [at(1)[0] - at(0)[0], at(1)[1] - at(0)[1]];
+                const next = last && cellAt([last[0] + dx, last[1] + dy]);
+                if (!next || known.has(next)) {
+                    break;
+                }
+                known.add(next);
+                cells.push(next);
+            }
+            const place = values[i] != null && this.placeOf(cells[i], ...at(i), loads);
+            if (place) {
+                worksheet.setValue(getColumnNameFromId(place), values[i]!, force);
+            }
+        }
+    }
+
+    /**
      * Update the content of a cell.
      * @param x - The column.
      * @param y - The row.
@@ -859,7 +897,10 @@ export class Cells {
             this.unchecked.length = 0;
             worksheet.formulas.forget(x, y);
             value = this.display(x, y, value, true, c, column);
-            worksheet.merges.noteWrite(worksheet.records[y]?.[x]);
+            // A formula that only calculates again keeps its text
+            if (!Object.is(value, oldValue)) {
+                worksheet.merges.noteWrite(worksheet.records[y]?.[x]);
+            }
             // An onchange handler can change another radio
             const others = this.unchecked.splice(0);
             keep?.(record, others);
