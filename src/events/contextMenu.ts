@@ -147,8 +147,9 @@ function defaultContextMenu(worksheet: Worksheet, x: number, y: number, role: js
                 onclick() {
                     if (worksheet.selection.range) {
                         navigator.clipboard.readText().then((text) => {
-                            if (text) {
-                                worksheet.clipboard.paste(...worksheet.selection.getStart(), text);
+                            const area = worksheet.selection.getPasteArea();
+                            if (text && area) {
+                                worksheet.clipboard.paste(area[0], area[1], text);
                             }
                         });
                     }

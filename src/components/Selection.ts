@@ -642,30 +642,20 @@ export class Selection {
         let py = Math.min(y1, y2);
         let uy = Math.max(y1, y2);
 
-        // Verify merged columns
-        for (let i = px; i <= ux; i++) {
-            for (let j = py; j <= uy; j++) {
-                if (worksheet.records[j][i]?.element.getAttribute('data-merged')) {
-                    const x = parseInt(worksheet.records[j][i].element.getAttribute('data-x'));
-                    const y = parseInt(worksheet.records[j][i].element.getAttribute('data-y'));
-                    const [colspan, rowspan] = worksheet.merges.spanOf(x, y);
+        // Verify merged columns. The cells that a range adds to the area can be in other ranges.
+        for (let size = 0; size !== (ux - px + 1) * (uy - py + 1);) {
+            size = (ux - px + 1) * (uy - py + 1);
+            for (let i = px; i <= ux; i++) {
+                for (let j = py; j <= uy; j++) {
+                    if (worksheet.records[j][i]?.element.getAttribute('data-merged')) {
+                        const x = parseInt(worksheet.records[j][i].element.getAttribute('data-x'));
+                        const y = parseInt(worksheet.records[j][i].element.getAttribute('data-y'));
+                        const [colspan, rowspan] = worksheet.merges.spanOf(x, y);
 
-                    if (colspan > 1) {
-                        if (x < px) {
-                            px = x;
-                        }
-                        if (x + colspan > ux) {
-                            ux = x + colspan - 1;
-                        }
-                    }
-
-                    if (rowspan > 1) {
-                        if (y < py) {
-                            py = y;
-                        }
-                        if (y + rowspan > uy) {
-                            uy = y + rowspan - 1;
-                        }
+                        px = Math.min(px, x);
+                        ux = Math.max(ux, x + colspan - 1);
+                        py = Math.min(py, y);
+                        uy = Math.max(uy, y + rowspan - 1);
                     }
                 }
             }
@@ -1409,12 +1399,40 @@ export class Selection {
     }
 
     /**
-     * The first column and row of the selected area. The user can select from the last cell to the first one, and the area
-     * grows over the merged ranges that it touches.
+     * The selected area that a paste fills, as [left, top, right, bottom], or null without a selection. The user can select
+     * from the last cell to the first one, and the area grows over the merged ranges that it touches. It starts at its
+     * first column and row that show, because a paste does not write in the hidden ones.
      */
-    getStart(): [number, number] {
-        const [x1, y1, x2, y2] = this.area ?? this.range!;
-        return [Math.min(x1, x2), Math.min(y1, y2)];
+    getPasteArea(): Range | null {
+        if (!this.range) {
+            return null;
+        }
+        const [x1, y1, x2, y2] = this.area ?? this.sourceArea(...this.range);
+        const nextColumn = this.nextColumn(x1 - 1);
+        const nextRow = this.nextRow(y1 - 1);
+        const left = nextColumn === -1 || nextColumn > x2 ? x1 : nextColumn;
+        const top = nextRow === -1 || nextRow > y2 ? y1 : nextRow;
+        // One merged range is one cell for the user, so a paste does not repeat the data over it
+        const isMerge = this.worksheet.merges.rangeOf(left, top)?.join() === [x1, y1, x2, y2].join();
+        return isMerge ? [left, top, left, top] : [left, top, x2, y2];
+    }
+
+    /** In the row source mode: the area between two cells, with the merged ranges that it touches. */
+    private sourceArea(x1: number, y1: number, x2: number, y2: number): Range {
+        const source = this.worksheet.rowSource!;
+        let [left, top, right, bottom] = [Math.min(x1, x2), Math.min(y1, y2), Math.max(x1, x2), Math.max(y1, y2)];
+        for (let size = 0; size !== (right - left + 1) * (bottom - top + 1);) {
+            size = (right - left + 1) * (bottom - top + 1);
+            for (const range of source.mergesIn(top, bottom)) {
+                if (range.x1 <= right && range.x2 >= left) {
+                    left = Math.min(left, range.x1);
+                    top = Math.min(top, range.y1);
+                    right = Math.max(right, range.x2);
+                    bottom = Math.max(bottom, range.y2);
+                }
+            }
+        }
+        return [left, top, right, bottom];
     }
 
     /** True when column x is hidden. */

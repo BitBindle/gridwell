@@ -1322,8 +1322,9 @@ own value. Now:
 
 - The value of a covered cell of the copy, and an empty value of another text, have no effect where the paste meets a covered cell.
   A covered cell has this empty value in the text of other spreadsheet applications. The other values still go to the cells
-  after the range.
-- The same applies to the covered cells of a range that starts above the cells of the paste, or to the left of them.
+  after the range. When they need more rows or columns than the worksheet has, one insert adds all of them.
+- The same applies to the covered cells of a range that starts above the cells of the paste, or to the left of them. Another
+  value is written in the data of such a covered cell, as before.
 - The values that a paste repeats to fill the selection stay in the selection. Before, each merged range or hidden row or column
   in the selection moved the last values to the cells after it, or added rows and columns. The values of the text itself still
   go to the cells after the range.
@@ -1331,8 +1332,11 @@ own value. Now:
 - When there is no next column or row, and the worksheet cannot add one, the paste leaves out the values. Before, they could
   overwrite the last cell.
 - A copy leaves out the hidden columns and rows of a merged range, as it does for other cells.
-- Ctrl+V and the context menu paste from the first cell of the selected area. Before, they started at the cell where the user
-  started the selection, for example at the last one after a selection from right to left.
+- Ctrl+V and the context menu fill the selected area, which grows over the merged ranges that it touches. They start at its first
+  column and row that are not hidden. Before, they started at the cell where the user started the selection, for example at the
+  last one after a selection from right to left, and they ended at the last selected cell without the merged ranges. When the
+  area is one merged range, the text is pasted once.
+- The selected area now also grows over a merged range that only another range of the area touches.
 
 The paste knows the covered cells of a copy from a worksheet of the same page. When an `oncopy` or an `onbeforepaste` handler gives
 another text, only the empty values of this text have no effect on a covered cell.

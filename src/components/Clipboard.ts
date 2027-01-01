@@ -566,12 +566,14 @@ export class Clipboard {
         }
 
         /**
-         * Go to the next row or column that shows, and insert one after the last one, if the worksheet allows it.
+         * Go to the next row or column that shows. After the last one, insert the missing ones, if the worksheet allows it.
          * @param down - Go to the next row.
-         * @param spare - The value of the next cell can be left out.
+         * @param spares - Whether each value of the row, or the first value of each row, can be left out.
+         * @param index - The index of the value for the next cell.
          * @returns Whether the next cell gets the value, or null when there is no cell for it.
          */
-        function goNext(down: boolean, spare: boolean) {
+        function goNext(down: boolean, spares: boolean[], index: number) {
+            const spare = spares[index];
             if (!worksheet.rowSource) {
                 // A handler can have deleted the last rows or columns
                 colIndex = Math.min(colIndex, worksheet.headers.length - 1);
@@ -589,10 +591,13 @@ export class Clipboard {
                     return null;
                 }
                 if (next === -1 && !worksheet.rowSource) {
+                    // With a limit, the paste ends at the next value that can be left out
+                    const end = limit === null ? -1 : spares.indexOf(true, index);
+                    const missing = (end === -1 ? spares.length : end) - index;
                     if (down && worksheet.options.allowInsertRow !== false) {
-                        worksheet.insertRow();
+                        worksheet.insertRow(missing);
                     } else if (!down && worksheet.options.allowInsertColumn !== false) {
-                        worksheet.insertColumn();
+                        worksheet.insertColumn(missing);
                     }
                     next = getNext();
                 }
@@ -617,8 +622,10 @@ export class Clipboard {
         }
 
         try {
+            const spares = rows.map((row, j) => row.map((value, i) => value === '' || !!spare[j]?.[i]));
+            const firstSpares = spares.map(([first]) => first);
             for (const [j, row] of rows.entries()) {
-                const isSpare = row.map((value, i) => value === '' || !!spare[j]?.[i]);
+                const isSpare = spares[j];
                 let i = 0;
                 const last = colIndex;
                 colIndex = parseInt(x);
@@ -627,7 +634,7 @@ export class Clipboard {
                     if (!worksheet.rowSource && !worksheet.headers[x]) {
                         break;
                     }
-                    isWritten = goNext(true, isSpare[0]);
+                    isWritten = goNext(true, firstSpares, j);
                     if (isWritten === null) {
                         colIndex = last;
                         break;
@@ -655,7 +662,7 @@ export class Clipboard {
                     styleIndex++;
                     i++;
                     if (row[i] != null) {
-                        isWritten = goNext(false, isSpare[i]);
+                        isWritten = goNext(false, isSpare, i);
                         if (isWritten === null) {
                             break;
                         }
@@ -695,9 +702,7 @@ export class Clipboard {
         const text = parseText(copied);
 
         // The end of the selection, to repeat the data over it. Without a selection, the data is pasted once.
-        const { range } = worksheet.selection;
-        const ex = range ? Math.max(range[0], range[2]) : x;
-        const ey = range ? Math.max(range[1], range[3]) : y;
+        const [, , ex, ey] = worksheet.selection.getPasteArea() ?? [x, y, x, y];
 
         const w = ex - x + 1;
         const h = ey - y + 1;
