@@ -1028,4 +1028,189 @@ describe('Formulas after changes of other cells', () => {
         worksheet.setValue('C1', '=A1+1');
         expect(['A1', 'B1', 'C1'].map((name) => text(worksheet, name))).to.eql(['3', '5', '4']);
     });
+
+    describe('of many cells', () => {
+        const cells = (...changes: [number, number, Jspreadsheet.CellValue][]) => changes.map(([x, y, value]) => ({ x, y, value }));
+
+        // Count the calculations of a cell. An undo and a redo dispatch no event, so its render counts them.
+        function load(data: Jspreadsheet.CellValue[][], counted = 1) {
+            const counts = { calculated: 0 };
+            const changes: string[] = [];
+            const worksheet = jspreadsheet(root, {
+                worksheets: [
+                    {
+                        data,
+                        columns: data[0].map((_, x) => ({
+                            render: () => {
+                                counts.calculated += x === counted ? 1 : 0;
+                            },
+                        })),
+                    },
+                ],
+                onchange: (instance, cell, x, y, value) => {
+                    changes.push(`${getCellName(Number(x), Number(y))} ${value}`);
+                },
+            })[0];
+            counts.calculated = 0;
+            const calculated = () => {
+                const { calculated: count } = counts;
+                counts.calculated = 0;
+                return count;
+            };
+            return { worksheet, changes, calculated };
+        }
+        const getCellName = (x: number, y: number) => `${String.fromCharCode(65 + x)}${y + 1}`;
+
+        it('calculates a formula once for setValue, its undo and its redo', () => {
+            const { worksheet, changes, calculated } = load([
+                ['1', '=A1+A2+A3'],
+                ['2', ''],
+                ['3', ''],
+            ]);
+
+            worksheet.setValue(cells([0, 0, '10'], [0, 1, '20'], [0, 2, '30']));
+            expect([text(worksheet, 'B1'), calculated()]).to.eql(['60', 1]);
+            expect(changes).to.eql(['A1 10', 'A2 20', 'A3 30', 'B1 =A1+A2+A3']);
+
+            worksheet.undo();
+            expect([text(worksheet, 'B1'), calculated()]).to.eql(['6', 1]);
+            worksheet.redo();
+            expect([text(worksheet, 'B1'), calculated()]).to.eql(['60', 1]);
+        });
+
+        it('calculates a formula once for a paste and for a fill', () => {
+            const { worksheet, calculated } = load([
+                ['1', '=A1+A2+A3'],
+                ['2', ''],
+                ['3', ''],
+            ]);
+            worksheet.updateSelectionFromCoords(0, 0, 0, 0);
+            worksheet.paste(0, 0, '10\n20\n30');
+            expect([text(worksheet, 'B1'), calculated()]).to.eql(['60', 1]);
+
+            // The fill stops at a cell with a value
+            worksheet.setValue(['A2', 'A3'], '');
+            calculated();
+            worksheet.updateSelectionFromCoords(0, 0, 0, 0);
+            worksheet.pointer.fill(worksheet.getCell('A2'), worksheet.getCell('A3'));
+            expect(worksheet.getColumnData(0)).to.eql(['10', 11, 12]);
+            expect([text(worksheet, 'B1'), calculated()]).to.eql(['33', 1]);
+        });
+
+        it('calculates each formula of a chain once in the undo', () => {
+            const { worksheet, calculated } = load([['1', '=A1+1'], ...Array.from({ length: 9 }, (_, y) => ['', `=B${y + 1}+1`])]);
+            worksheet.setValue('A1', '5');
+            calculated();
+            worksheet.undo();
+            expect([text(worksheet, 'B10'), calculated()]).to.eql(['11', 10]);
+        });
+
+        it('calculates a changed formula again only when a cell that it names changes after it', () => {
+            const { worksheet, changes } = load([['1', '', '3', '']]);
+
+            worksheet.setValue(cells([0, 0, '5'], [1, 0, '=A1+1'], [3, 0, '=C1+1'], [2, 0, '7']));
+
+            expect(['B1', 'D1'].map((name) => text(worksheet, name))).to.eql(['6', '8']);
+            expect(changes).to.eql(['A1 5', 'B1 =A1+1', 'D1 =C1+1', 'C1 7', 'D1 =C1+1']);
+
+            worksheet.undo();
+            expect(worksheet.getData()).to.eql([['1', '', '3', '']]);
+            worksheet.redo();
+            expect(['B1', 'D1'].map((name) => text(worksheet, name))).to.eql(['6', '8']);
+        });
+
+        it('shows an error in all cells of a circle that setValue makes, and the results after its undo', () => {
+            const { worksheet } = load([['1', '2', '=A1+B1']]);
+            worksheet.setValue(cells([0, 0, '=B1'], [1, 0, '=A1']));
+            expect(['A1', 'B1', 'C1'].map((name) => text(worksheet, name))).to.eql(['#ERROR', '#ERROR', '#ERROR']);
+            worksheet.undo();
+            expect(['A1', 'B1', 'C1'].map((name) => text(worksheet, name))).to.eql(['1', '2', '3']);
+        });
+
+        it('shows the results when a handler of a formula changes the cells again', () => {
+            const worksheet = jspreadsheet(root, {
+                worksheets: [{ data: [['1', '2', '=A1+B1']] }],
+                onchange: (instance, cell, x) => {
+                    if (Number(x) === 2) {
+                        instance.setValue(cells([0, 0, '100'], [1, 0, '200']));
+                    }
+                },
+            })[0];
+            worksheet.setValue(cells([0, 0, '10'], [1, 0, '20']));
+            expect(worksheet.getData()).to.eql([['100', '200', '=A1+B1']]);
+            expect(text(worksheet, 'C1')).to.equal('300');
+        });
+
+        for (const [name, change] of [
+            ['setValue', (worksheet: Worksheet) => worksheet.setValue(cells([0, 0, '10'], [0, 1, '20'], [0, 2, 'bad']))],
+            ['a paste', (worksheet: Worksheet) => worksheet.paste(0, 0, '10\n20\nbad')],
+        ] as const) {
+            it(`calculates the formulas of the cells that ${name} changed before a handler throws`, () => {
+                const worksheet = jspreadsheet(root, {
+                    worksheets: [{ data: [['1', '=A1+A2'], ['2'], ['3']] }],
+                    onchange: (instance, cell, x, y, value) => {
+                        if (value === 'bad') {
+                            throw new Error('handler');
+                        }
+                    },
+                })[0];
+                expect(() => change(worksheet)).to.throw('handler');
+                expect(text(worksheet, 'B1')).to.equal('30');
+            });
+        }
+
+        it('shows the result for the value that onbeforechange gives a formula', () => {
+            const worksheet = jspreadsheet(root, {
+                worksheets: [{ data: [['1', '=A1+1', '']] }],
+                onbeforechange: (instance, cell, x) => (Number(x) === 1 ? '99' : undefined),
+            })[0];
+            worksheet.setValue(cells([0, 0, '5'], [2, 0, '=B1+1']));
+            expect(text(worksheet, 'C1')).to.equal('100');
+        });
+
+        for (const refresh of ['refreshRows', 'resetRows'] as const) {
+            it(`calculates the formulas when a handler calls ${refresh} in the row source mode`, () => {
+                const store: Jspreadsheet.CellValue[][] = [
+                    ['1', '2', '=A2+B2'],
+                    ['3', '4', ''],
+                ];
+                const worksheet = jspreadsheet(root, {
+                    worksheets: [{ columns: [{}, {}, {}], tableOverflow: true, rowSource: { count: 2, row: (y) => [...store[y]] } }],
+                    onchange: (instance, cell, x, y, value) => {
+                        store[Number(y)][Number(x)] = value!;
+                        if (refresh === 'refreshRows') {
+                            instance.refreshRows(Number(y), Number(y));
+                        } else {
+                            instance.resetRows();
+                        }
+                    },
+                })[0];
+                worksheet.setValue('A2', '10');
+                expect(text(worksheet, 'C1')).to.equal('14');
+                worksheet.setValueFromCoords(1, 1, '20');
+                expect(text(worksheet, 'C1')).to.equal('30');
+                worksheet.setValue(cells([0, 1, '1'], [1, 1, '2']));
+                expect(text(worksheet, 'C1')).to.equal('3');
+            });
+        }
+
+        it('calculates the formulas when a handler inserts a row during the change', () => {
+            let inserted = false;
+            const worksheet = jspreadsheet(root, {
+                worksheets: [{ data: [['1', '=A1+1']] }],
+                onchange: (instance) => {
+                    if (!inserted) {
+                        inserted = true;
+                        instance.insertRow(1, 0, true);
+                    }
+                },
+            })[0];
+            worksheet.setValue([{ x: 0, y: 0, value: '5' }]);
+            expect(worksheet.getData()).to.eql([
+                ['', ''],
+                ['5', '=A2+1'],
+            ]);
+            expect(text(worksheet, 'B2')).to.equal('6');
+        });
+    });
 });

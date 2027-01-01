@@ -878,3 +878,22 @@ describe('Paste in a calendar column', () => {
         expect(worksheet.getValueFromCoords(2, 0)).to.match(/^2024-12-25/);
     });
 });
+
+describe('The undo of a paste', () => {
+    it('gives a read-only cell its style back in the undo', () => {
+        const worksheet = jspreadsheet(root, { worksheets: [{ data: [['a', 'b']], style: { A1: 'color: red;' } }] })[0];
+        worksheet.setReadOnly('B1', true);
+        worksheet.updateSelectionFromCoords(0, 0, 0, 0);
+        worksheet.copy();
+        worksheet.updateSelectionFromCoords(1, 0, 1, 0);
+        const before = worksheet.getStyle('B1');
+
+        worksheet.paste(1, 0, worksheet.clipboard.data);
+        expect(worksheet.getStyle('B1')).to.contain('color: red');
+
+        worksheet.undo();
+        expect(worksheet.getStyle('B1')).to.equal(before);
+        worksheet.redo();
+        expect(worksheet.getStyle('B1')).to.contain('color: red');
+    });
+});
