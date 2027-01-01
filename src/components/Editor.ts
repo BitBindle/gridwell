@@ -157,7 +157,7 @@ export class Editor {
     end() {
         if (this.cell) {
             this.cell.classList.remove('jss_editing');
-            markClippedLines(this.cell);
+            markClippedLines([this.cell]);
         }
         this.cell = null;
         this.html = '';

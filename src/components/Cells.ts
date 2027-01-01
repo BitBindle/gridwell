@@ -365,7 +365,7 @@ export class Cells {
 
         const shown = worksheet.records[y]?.[x]?.element;
         if (shown) {
-            markClippedLines(shown);
+            markClippedLines([shown]);
         }
 
         // Accessible name of the active cell
@@ -409,7 +409,7 @@ export class Cells {
         }
         if (this.wraps(before, element) !== this.wraps(after, td)) {
             element.style.whiteSpace = td.style.whiteSpace;
-            markClippedLines(element);
+            markClippedLines([element]);
         }
         if (before.type === 'color' || after.type === 'color') {
             element.style.color = td.style.color;

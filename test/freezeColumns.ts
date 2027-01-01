@@ -886,7 +886,23 @@ describe('A merged range over frozen and other columns (issue #309)', () => {
             scroll(worksheet, 121);
             return cell.classList.contains('jss_clipped_lines');
         };
-        expect(['text', '<b>bold</b> text', '<div>text</div>', '<img alt="">', '<button>text</button>'].map(lines)).to.eql([false, false, false, false, false]);
+        expect(['text', '<b>bold</b> text', '<div>text</div>', '<img alt="">', '<button>text</button>', '<svg><text>a</text></svg>'].map(lines)).to.eql([
+            false,
+            false,
+            false,
+            false,
+            false,
+            false,
+        ]);
+        cell.style.direction = 'rtl';
+        expect(lines('text')).to.equal(true);
+        cell.style.direction = '';
+        // A box out of the flow would get wider
+        expect(['float: right', 'position: absolute', 'position: relative'].map((style) => lines(`a <span style="${style}">b</span>`))).to.eql([
+            true,
+            true,
+            false,
+        ]);
         expect(['a<br>b', '<div style="display: flex"><i>a</i></div>', '<span style="display: inline-block">a</span>'].map(lines)).to.eql([true, true, true]);
     });
 

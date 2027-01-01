@@ -146,7 +146,7 @@ export class Styles {
                 } else {
                     (worksheet.records[cell[1]][cell[0]].element.style as unknown as StyleProperties)[key] = value;
                 }
-                markClippedLines(worksheet.records[cell[1]][cell[0]].element);
+                markClippedLines([worksheet.records[cell[1]][cell[0]].element]);
                 worksheet.rowSource?.texts.styled(cellId, key);
 
                 // History

@@ -60,25 +60,33 @@ export function clippedWidth(cell: HTMLElement) {
 /** The elements without text of their own, whose inside does not change when the text before them moves. */
 const replaced = new Set(['IMG', 'INPUT', 'BUTTON', 'SELECT', 'TEXTAREA', 'CANVAS', 'VIDEO', 'SVG']);
 
-/** Whether an element in a clipped cell, or the cell, has only lines that can move to the right without another break. */
-function isOneLine(element: Element) {
+/** Whether an indent of a clipped cell moves an element in it, or the cell, to the right without another change. */
+function isOneLine(element: Element, index: number) {
     const name = element.tagName.toUpperCase();
     if (element.parentElement?.closest('svg, select') || replaced.has(name)) {
         return true;
     }
-    const { display, whiteSpace } = getComputedStyle(element);
-    return name !== 'BR' && whiteSpace === 'nowrap' && ['inline', 'block', 'list-item', 'table-cell', 'none'].includes(display);
+    const { direction, display, float, position, whiteSpace } = getComputedStyle(element);
+    // A box out of the flow gets wider with the indent. The cell itself is always positioned.
+    const inFlow = index === 0 || ((float === 'none' || !float) && position !== 'absolute' && position !== 'fixed');
+    // A text from the right to the left has its indent at the right
+    return (
+        name !== 'BR' && whiteSpace === 'nowrap' && direction !== 'rtl' && inFlow && ['inline', 'block', 'list-item', 'table-cell', 'none'].includes(display)
+    );
 }
 
 /**
- * Mark a clipped cell with content that cannot move into the part that shows, after a change of its content or its style: a
- * text that wraps or has several lines, or a layout such as a flex box. Such content keeps its place in the cell, because
- * the height of the row would change with the scroll.
+ * Mark the clipped cells with content that cannot move into the part that shows, after a change of their content or their
+ * style: a text that wraps, has several lines or goes from the right to the left, or a layout such as a flex box. Such
+ * content keeps its place in the cell, because the height of the row would change with the scroll.
  */
-export function markClippedLines(cell: HTMLElement) {
+export function markClippedLines(cells: Iterable<HTMLElement>) {
     // The end of the edit marks the cell, and Columns.observeRows marks a cell that comes into the document
-    if (cell.isConnected && cell.classList.contains('jss_clipped') && !cell.classList.contains('jss_editing')) {
-        cell.classList.toggle('jss_clipped_lines', ![cell, ...cell.querySelectorAll('*')].every(isOneLine));
+    const clipped = [...cells].filter((cell) => cell.isConnected && cell.classList.contains('jss_clipped') && !cell.classList.contains('jss_editing'));
+    // Read all styles before the writes, so that the browser calculates them once
+    const lines = clipped.map((cell) => ![cell, ...cell.querySelectorAll('*')].every(isOneLine));
+    for (const [i, cell] of clipped.entries()) {
+        cell.classList.toggle('jss_clipped_lines', lines[i]);
     }
 }
 
@@ -113,7 +121,7 @@ export function setStyleText(cell: HTMLElement, text: string) {
         cell.style.left = left;
         if (clipped) {
             cell.style.setProperty('--jss-clipped', clipped);
-            markClippedLines(cell);
+            markClippedLines([cell]);
         }
     }
 }

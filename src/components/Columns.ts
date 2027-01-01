@@ -1273,6 +1273,8 @@ export class Columns {
         // The last frozen column that is not hidden shows the line of the frozen pane, also without a scroll
         const last = this.lastFrozenColumn(freezeColumns);
         this.placeHeadAndFoot(freezeColumns, last);
+        // The cells that get a clip now
+        const clipped: HTMLElement[] = [];
         if (scrollLeft > 0) {
             for (let i = 0; i < freezeColumns; i++) {
                 if (i > 0) {
@@ -1300,6 +1302,9 @@ export class Columns {
                         // and starts in one column
                         if (cell.parentNode === worksheet.rows[j].element && parseInt(cell.getAttribute('data-x')!) === i) {
                             const hidden = this.scrolledPart(cell, i, freezeColumns, shifted);
+                            if (hidden > 0 && !clippedWidth(cell)) {
+                                clipped.push(cell);
+                            }
                             this.clip(cell, hidden);
                             const left = `${(j < frozenRows ? width : shifted) - hidden}px`;
                             // A write of the same value costs a layout too, for example after an insert of one row
@@ -1323,6 +1328,8 @@ export class Columns {
                 this.unfreeze(i);
             }
         }
+
+        markClippedLines(clipped);
 
         // Place the corner in the correct place
         worksheet.selection.updateCorner();
@@ -1495,10 +1502,7 @@ export class Columns {
         }
         if (hidden > 0) {
             cell.style.setProperty('--jss-clipped', `${hidden}px`);
-            if (!before) {
-                cell.classList.add('jss_clipped');
-                markClippedLines(cell);
-            }
+            cell.classList.add('jss_clipped');
         } else {
             cell.style.removeProperty('--jss-clipped');
             cell.classList.remove('jss_clipped', 'jss_clipped_lines');
@@ -1537,11 +1541,13 @@ export class Columns {
             if (!this.placedAt) {
                 return;
             }
+            const cells: HTMLElement[] = [];
             for (const { addedNodes } of mutations) {
                 for (const row of addedNodes as NodeListOf<HTMLElement>) {
-                    row.querySelectorAll<HTMLElement>('.jss_clipped').forEach(markClippedLines);
+                    cells.push(...row.querySelectorAll<HTMLElement>('.jss_clipped'));
                 }
             }
+            markClippedLines(cells);
         });
         observer.observe(this.worksheet.tbody, { childList: true });
     }
@@ -1594,13 +1600,8 @@ export class Columns {
         if (!(freezeColumns! > 0)) {
             return;
         }
-        if (what === 'nested') {
-            // The place of a merged range over frozen and other columns depends on its other columns too
-            if (hasCrossing(mergeCells, freezeColumns!)) {
-                what = 'all';
-            } else if (!nestedHeaders?.length) {
-                return;
-            }
+        if (what === 'nested' && !nestedHeaders?.length && !mergeCells) {
+            return;
         }
         const waits = this.scheduled !== null;
         this.scheduled = what === 'all' ? what : (this.scheduled ?? what);
@@ -1615,9 +1616,10 @@ export class Columns {
             if (columns !== this || !(options.freezeColumns! > 0)) {
                 return;
             }
-            if (all) {
+            // The place of a merged range over frozen and other columns depends on its other columns too
+            if (all || hasCrossing(options.mergeCells, options.freezeColumns!)) {
                 this.updateFreezePosition();
-            } else {
+            } else if (options.nestedHeaders?.length) {
                 const freezeColumns = Math.min(options.freezeColumns!, headers.length);
                 this.placeHeadAndFoot(freezeColumns, this.lastFrozenColumn(freezeColumns));
             }

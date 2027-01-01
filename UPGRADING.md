@@ -1150,8 +1150,8 @@ the cell. An element in the cell with a fixed position that is larger than the c
 an open editor. Such a cell has the class `jss_editing`, as each cell with an open editor.
 
 A text on one line stays in the part that shows. Other content keeps its place in the range, so that the height of the row
-does not change with the scroll: a text that wraps or has several lines, a layout such as a flex box, and a block without
-text. Its left part scrolls away with the columns, and narrow content does not show when the scroll is wider than it.
+does not change with the scroll: a text that wraps, has several lines or goes from the right to the left, a layout such as a
+flex box, a floated or absolutely positioned element, and a block without text. Its left part scrolls away with the columns, and narrow content does not show when the scroll is wider than it.
 
 ## The styles of a frozen cell do not contain its place
 
