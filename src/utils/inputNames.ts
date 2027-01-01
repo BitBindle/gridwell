@@ -6,9 +6,13 @@ import { getColumnNameFromId } from './internalHelpers.js';
  */
 const names = new WeakMap<Element, string>();
 
+function getCellName(td: HTMLTableCellElement) {
+    return getColumnNameFromId([parseInt(td.getAttribute('data-x')), parseInt(td.getAttribute('data-y'))]);
+}
+
 /** Give a new input of a checkbox or radio cell the name of the cell, for example "A1". */
 export function nameInput(input: HTMLInputElement, td: HTMLTableCellElement) {
-    const name = getColumnNameFromId([parseInt(td.getAttribute('data-x')), parseInt(td.getAttribute('data-y'))]);
+    const name = getCellName(td);
     input.setAttribute('aria-label', name);
     names.set(input, name);
 }
@@ -22,6 +26,11 @@ export function getInput(td: HTMLTableCellElement): HTMLInputElement | null {
     return Array.from(td.querySelectorAll('input')).find((input) => names.has(input)) ?? null;
 }
 
+/** The checkbox or radio that a cell shows: the input of the grid, or one that the application put in its place. Or null. */
+export function getShownInput(td: HTMLTableCellElement): HTMLInputElement | null {
+    return getInput(td) ?? td.querySelector('input');
+}
+
 /** Whether an input still has the name of a cell, and not one of the application. */
 function hasCellName(input: HTMLInputElement) {
     return input.getAttribute('aria-label') === names.get(input);
@@ -32,17 +41,27 @@ export function renameInput(td: HTMLTableCellElement) {
     const input = getInput(td);
     if (input && hasCellName(input)) {
         nameInput(input, td);
+    } else if (input) {
+        // The name of the application can go away later
+        names.set(input, getCellName(td));
     }
 }
 
 /**
  * After the application rendered a cell: a title, a label in the cell or aria-labelledby names the input. aria-label would
- * hide the first two.
+ * hide the first two. An input that no longer has such a name gets the one of its cell again.
  */
 export function keepOwnName(td: HTMLTableCellElement) {
     const input = getInput(td);
-    if (input && hasCellName(input) && (input.title || input.hasAttribute('aria-labelledby') || td.querySelector('label'))) {
-        input.removeAttribute('aria-label');
+    if (!input) {
+        return;
+    }
+    if (input.title || input.hasAttribute('aria-labelledby') || td.querySelector('label')) {
+        if (hasCellName(input)) {
+            input.removeAttribute('aria-label');
+        }
+    } else if (!input.hasAttribute('aria-label') && names.has(input)) {
+        input.setAttribute('aria-label', names.get(input)!);
     }
 }
 

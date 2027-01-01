@@ -264,6 +264,36 @@ describe('The checkbox or radio of a merged range whose first cell has no place 
         });
     }
 
+    it('is checked when a cell that the range covers is checked too', () => {
+        const worksheet = build({ row: (y) => ['', y === 2 || y === 3, '', ''] }, { columns: [{}, { type: 'radio' }, {}, {}], mergeCells: { B3: [1, 3] } });
+        expect(worksheet.getValue('B3')).to.equal(true);
+        expect(td(worksheet, 1, 2).querySelector('input')!.checked).to.equal(true);
+    });
+
+    it('is unchecked when a row with a checked radio comes into the window', () => {
+        const worksheet = build(
+            { row: (y) => ['', y === 4 || y === 1480, '', ''] },
+            { columns: [{}, { type: 'radio' }, {}, {}], mergeCells: { B5: [1, 1470] } }
+        );
+        worksheet.scrollToRow(1400);
+        const moved = () => worksheet.tbody.querySelector<HTMLInputElement>('input.jss_outside')!;
+        expect(moved().checked).to.equal(true);
+        worksheet.scrollToRow(1470);
+        expect(td(worksheet, 1, 1480).querySelector('input')!.checked).to.equal(true);
+        expect(moved()?.checked ?? false).to.equal(false);
+    });
+
+    it('scrolls a radio column whose cells show a text in place of the input', () => {
+        const render = (cell: HTMLTableCellElement, value: unknown) => {
+            cell.textContent = value === true ? 'yes' : 'no';
+        };
+        const worksheet = build({ row: (y) => ['', y === 8 || y === 22, '', ''] }, { columns: [{}, { type: 'radio', render }, {}, {}] });
+        for (const y of [10, 20, 30]) {
+            worksheet.scrollToRow(y);
+            expect(td(worksheet, 1, y).textContent).to.equal('no');
+        }
+    });
+
     it('is unchecked when another radio of the column is checked', () => {
         const worksheet = build({ row: (y) => ['', y === 4, '', ''] }, { columns: [{}, { type: 'radio' }, {}, {}], mergeCells: { B5: [1, 1480] } });
         worksheet.scrollToRow(1480);

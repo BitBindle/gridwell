@@ -4,7 +4,7 @@ import { getMask, isFormula } from '../utils/values.js';
 import { formatDate, parseDate } from '../utils/dates.js';
 import { markClippedLines } from '../utils/position.js';
 import { render } from '../utils/mask.js';
-import { getCellHtml, keepOwnName, nameInput } from '../utils/inputNames.js';
+import { getCellHtml, getShownInput, keepOwnName, nameInput } from '../utils/inputNames.js';
 import type { CellRecord, HistoryCellChange, Worksheet } from '../types/internal';
 import { forEachRecordRow } from './RowSource.js';
 import type jspreadsheet from '../jspreadsheet';
@@ -310,11 +310,8 @@ export class Cells {
                         worksheet.options.data[row][c] = false;
                         const cell = worksheet.records[row][c];
                         if (row !== Number(y) && isChecked(oldValue) && cell) {
-                            // A cell outside the table, for example on another page, is not in the group of the radio
-                            const input = (worksheet.merges.ownElement(c, row) ?? cell.element).children[0] as HTMLInputElement | undefined;
-                            if (input) {
-                                input.checked = false;
-                            }
+                            // Also a cell outside the table, for example on another page, which is not in the group of the radio
+                            this.showValue(c, row);
                             this.unchecked.push({ cell, change: { x: c, y: row, col: c, row, value: false, oldValue, unchecked: true } });
                         }
                     });
@@ -322,9 +319,13 @@ export class Cells {
                 }
 
                 // Update data and cell
-                (worksheet.records[y][x].element.children[0] as HTMLInputElement).checked = checked;
+                const input = getShownInput(worksheet.records[y][x].element);
+                // The application can show a text in place of the input
+                if (input) {
+                    input.checked = checked;
+                }
                 if (write) {
-                    worksheet.options.data[y][x] = (worksheet.records[y][x].element.children[0] as HTMLInputElement).checked;
+                    worksheet.options.data[y][x] = checked;
                 }
             } else if (column?.type === 'dropdown') {
                 // Update data and cell
@@ -472,7 +473,7 @@ export class Cells {
 
     /**
      * Keep one checked radio in each radio column, as the browser does: the last one of the new rows. The data of the other rows
-     * gets false, and their cells show it.
+     * gets false, and their cells show it. A cell that a merged range covers shows no radio, so it is never the last one.
      * @param rows - The new rows, in their order.
      * @param columns - The columns to look at. All columns by default.
      * @returns The cells that had the value true before.
@@ -485,7 +486,8 @@ export class Cells {
             if (options.columns[x]?.type !== 'radio') {
                 continue;
             }
-            const last = rows.filter((y) => isChecked(options.data[y]?.[x])).at(-1);
+            const isCovered = worksheet.merges.coveredRows(x);
+            const last = rows.filter((y) => isChecked(options.data[y]?.[x]) && !isCovered(y)).at(-1);
             if (last === undefined) {
                 continue;
             }
@@ -502,6 +504,7 @@ export class Cells {
             forEachRecordRow(worksheet, uncheck);
             // The application can give the same array for several rows
             options.data[last][x] = true;
+            worksheet.rowSource?.texts.uncheck(x, last);
         }
         this.showRadios(unchecked, false);
         return unchecked;
@@ -544,7 +547,7 @@ export class Cells {
                     return;
                 }
                 const cell = records[y]?.[x] && (worksheet.merges.ownElement(x, y) ?? records[y][x].element);
-                const input = cell?.children[0] as HTMLInputElement | undefined;
+                const input = cell && getShownInput(cell);
                 if (input) {
                     input.checked = isChecked(data[y][x]);
                 }

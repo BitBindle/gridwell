@@ -1383,6 +1383,7 @@ only the last one. Now the data has one `true` too, for the radio that is checke
 
 - Of the first data, of `setData` and of a new column, the last `true` stays, and the others get `false`.
 - `insertRow` with a `true` unchecks the other radio of the column, without an `onchange`. The undo checks it again.
+- A cell that a merged range covers is never the one that stays.
 - In the row source mode, this applies to the rows of the window. The application keeps the values of the other rows.
 
 The checkbox and radio columns now have their booleans before the first formula calculates. A formula that names a later checkbox
@@ -1393,7 +1394,11 @@ with the text `"true"` calculates with the boolean.
 The input of a checkbox or radio cell has the name of its cell as its `aria-label`, for example `A1`. The name follows the cell. A
 name that the `render` function of the column or an `oncreatecell` handler gives the input stays: an `aria-label`, an
 `aria-labelledby`, a `title` or a `<label>` in the cell. The HTML that `getLabel` and the processed values of `getData` give, and
-that a search reads, has no `aria-label` of the grid.
+that a search reads, has no `aria-label` of the grid. A `<label for>` outside the cell does not name the input now, and neither
+does a `title` that the input gets later. Set its `aria-label`, or remove it.
+
+A cell can show the input in another element, such as a `<label>`. A change of the value, an undo and `openEditor` now change this
+input too. A cell that shows a text in place of the input can change its value. Before, this threw an error.
 
 In the row source mode, a merged range whose first cell is outside the window shows the checkbox or the radio with its state. It
 is disabled, because the cell to change is outside the window. Before, it was always unchecked, and a click changed only the

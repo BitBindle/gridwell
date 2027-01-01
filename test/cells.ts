@@ -524,6 +524,79 @@ describe('One checked radio in each radio column (issue #331)', () => {
         }
     });
 
+    it('keeps the one of a merged range when a cell that the range covers is checked too', () => {
+        const worksheet = create({ data: [[true], [true], [false]], mergeCells: { A1: [1, 2] } });
+        expect(values(worksheet)).to.eql([true, false, false]);
+        expect(inputs(worksheet)).to.eql([true, true, false]);
+        worksheet.setData([[true], [true], [false]]);
+        expect(values(worksheet)).to.eql([true, false, false]);
+        expect(inputs(worksheet)).to.eql([true, true, false]);
+    });
+
+    it('works with cells that show a text in place of the input', () => {
+        const show = (td: HTMLTableCellElement, value: unknown) => {
+            td.textContent = value === true ? 'yes' : 'no';
+        };
+        let inserts = 0;
+        const [worksheet] = jspreadsheet(root, {
+            worksheets: [{ data: [[true], [false]], columns: [{ type: 'radio', render: show }] }],
+            oninsertrow: () => inserts++,
+        });
+        const texts = () => worksheet.records.map((row) => row[0].element.textContent);
+        worksheet.insertRow([true]);
+        expect([inserts, values(worksheet), texts()]).to.eql([1, [false, false, true], ['no', 'no', 'yes']]);
+        worksheet.undo();
+        expect([values(worksheet), texts()]).to.eql([
+            [true, false],
+            ['yes', 'no'],
+        ]);
+        worksheet.setValue('A2', true);
+        expect([values(worksheet), texts()]).to.eql([
+            [false, true],
+            ['no', 'yes'],
+        ]);
+    });
+
+    it('shows each change in an input that the application put in a label', () => {
+        const [worksheet] = jspreadsheet(root, {
+            worksheets: [{ data: [[true], [false]], columns: [{ type: 'radio' }] }],
+            oncreatecell: (instance, td) => {
+                const label = document.createElement('label');
+                label.append(...td.childNodes, 'Paid');
+                td.replaceChildren(label);
+            },
+        });
+        const checked = () => worksheet.records.map((row) => row[0].element.querySelector('input')!.checked);
+        worksheet.insertRow([true]);
+        expect(checked()).to.eql([false, false, true]);
+        worksheet.undo();
+        expect(checked()).to.eql([true, false]);
+        worksheet.setValue('A2', true);
+        expect(checked()).to.eql([false, true]);
+        worksheet.undo();
+        expect(checked()).to.eql([true, false]);
+    });
+
+    it('toggles a checkbox that shows a text or is in another element with openEditor', () => {
+        for (const render of [
+            (td: HTMLTableCellElement, value: unknown) => void (td.textContent = String(value)),
+            (td: HTMLTableCellElement) => {
+                if (td.firstElementChild?.tagName === 'INPUT') {
+                    const div = document.createElement('div');
+                    div.append(...td.childNodes);
+                    td.append(div);
+                }
+            },
+        ]) {
+            const worksheet = create({ data: [[false]], columns: [{ type: 'checkbox', render }] });
+            for (const expected of [true, false, true]) {
+                worksheet.openEditor(worksheet.getCell('A1') as HTMLTableCellElement);
+                expect(worksheet.getValue('A1')).to.equal(expected);
+            }
+            root.innerHTML = '';
+        }
+    });
+
     it('calculates the formulas that name the old radio after an insert, an undo and a redo', () => {
         const worksheet = create({ data: [[false, '=A2+10'], [true]] });
         const result = () => worksheet.records.map((row) => row[1].element.textContent).join('');
@@ -617,6 +690,21 @@ describe('The accessible names of checkboxes and radios (issue #333)', () => {
         const [worksheet] = jspreadsheet(root, { worksheets: [{ data: [[false]], columns: [{ type: 'checkbox', render }] }] });
         worksheet.insertRow(1, 0, true);
         expect(labels(worksheet)).to.eql(['Paid', 'Paid']);
+    });
+
+    it('come back when the application takes its name away', () => {
+        const render = (td: HTMLTableCellElement) => {
+            const input = td.querySelector('input')!;
+            input.title = input.checked ? 'Paid' : '';
+        };
+        const [worksheet] = jspreadsheet(root, { worksheets: [{ data: [[true]], columns: [{ type: 'checkbox', render }] }] });
+        expect(labels(worksheet)).to.eql([null]);
+        worksheet.insertRow(1, 0, true);
+        expect(labels(worksheet)).to.eql(['A1', null]);
+        worksheet.setValue('A2', false);
+        expect(labels(worksheet)).to.eql(['A1', 'A2']);
+        worksheet.setValue('A2', true);
+        expect(labels(worksheet)).to.eql(['A1', null]);
     });
 
     for (const [name, own] of [

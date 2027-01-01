@@ -98,12 +98,17 @@ export class MovedText {
      * no record, a click has no cell to change, so the input is disabled.
      */
     private moveInput(input: HTMLInputElement, first: [number, number], x: number, y: number) {
-        const { records } = this.worksheet;
+        const { options, records, rowSource } = this.worksheet;
         // The group of the radios has the input of the first cell already
         input.removeAttribute('name');
         if (!records[first[1]]?.[first[0]]) {
             input.disabled = true;
             input.classList.add('jss_outside');
+            // The checked radio of a row in the window is the one of the column
+            const others = Array.from(rowSource!.attachedRows()).filter((row) => row !== first[1]);
+            if (input.type === 'radio' && others.some((row) => options.data[row]?.[first[0]] === true)) {
+                input.checked = false;
+            }
         }
         records[y][x].element.replaceChildren(input);
     }
@@ -116,10 +121,11 @@ export class MovedText {
     /**
      * Before a radio of column x is checked: the radios of merged ranges whose first cell is outside the window are unchecked,
      * as the browser does for the radios of one group.
+     * @param checked - The row of the radio that is checked. A range that starts there keeps its state.
      */
-    uncheck(x: number) {
+    uncheck(x: number, checked?: number) {
         for (const [name, first] of this.moved) {
-            if (first && this.worksheet.cells.getColumnIndex(first[0], first[1]) === x) {
+            if (first && first[1] !== checked && this.worksheet.cells.getColumnIndex(first[0], first[1]) === x) {
                 const [column, row] = getIdFromColumnName(name);
                 const cell = this.worksheet.records[row]?.[column];
                 const input = cell && getInput(cell.element);

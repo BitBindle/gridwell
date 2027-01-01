@@ -7,6 +7,7 @@ import { Calendar, type CalendarOptions } from '../utils/calendar.js';
 import { createRichText, getRichText } from '../utils/richText.js';
 import { ImageUpload, type ImageUploadElement } from '../utils/imageUpload.js';
 import type { Worksheet } from '../types/internal';
+import { getShownInput } from '../utils/inputNames.js';
 import { clippedWidth, markClippedLines } from '../utils/position.js';
 import { toGrid, toScreen } from '../utils/zoom.js';
 import type jspreadsheet from '../jspreadsheet';
@@ -321,9 +322,11 @@ export class Editor {
         const worksheet = this.worksheet;
 
         // Get value
-        const value = (cell.children[0] as HTMLInputElement).checked ? false : true;
+        const data = worksheet.options.data[parseInt(cell.getAttribute('data-y'))];
+        // A render function can show a text in place of the input
+        const checked = getShownInput(cell)?.checked ?? data?.[parseInt(cell.getAttribute('data-x'))] === true;
         // Toogle value
-        worksheet.setValue(cell, value);
+        worksheet.setValue(cell, !checked);
         // Do not keep edition open
         worksheet.editor.end();
     }

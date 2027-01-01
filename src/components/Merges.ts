@@ -866,6 +866,31 @@ export class Merges {
     }
 
     /**
+     * Whether a merged range covers the cells of column x, as a function of the row. Before the cells of new data are created
+     * too, when only the options have the ranges.
+     */
+    coveredRows(x: number): (y: number) => boolean {
+        const { options, rowSource } = this.worksheet;
+        if (rowSource) {
+            return (y) => {
+                const range = rowSource.mergeAt(x, y);
+                return !!range && (range[0] !== x || range[1] !== y);
+            };
+        }
+        const covered = new Set<number>();
+        for (const [name, [colspan, rowspan]] of Object.entries((options.mergeCells || {}) as Record<string, MergeInfo>)) {
+            const [x1, y1] = getIdFromColumnName(name);
+            if (x >= x1 && x < x1 + colspan) {
+                const end = Math.min(y1 + rowspan, options.data.length);
+                for (let y = x === x1 ? y1 + 1 : y1; y < end; y++) {
+                    covered.add(y);
+                }
+            }
+        }
+        return (y) => covered.has(y);
+    }
+
+    /**
      * The own element of a cell that a merged range covers, which shows again when the range splits. The record of the cell
      * has the first cell of the range. Null for all other cells.
      */
