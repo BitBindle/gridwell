@@ -732,3 +732,284 @@ describe('The cells around the rows of the frozen columns (issue #294)', () => {
         expect([worksheet.getWidth(0), worksheet.headers[1].style.left]).to.eql([130, '180px']);
     });
 });
+
+describe('A merged range over frozen and other columns (issue #309)', () => {
+    // 6 columns of 100 pixels after the row numbers of 50 pixels. A and B are frozen, and the ranges go from B to D.
+    const create = (options: Partial<Jspreadsheet.WorksheetOptions> = {}) =>
+        jspreadsheet(root, {
+            worksheets: [
+                {
+                    data: Array.from({ length: 6 }, (_, y) => Array.from('ABCDEF', (name) => `${name}${y + 1}`)),
+                    freezeColumns: 2,
+                    freezeRows: 1,
+                    mergeCells: { B1: [3, 1], B3: [3, 2] },
+                    tableOverflow: true,
+                    tableWidth: '300px',
+                    ...options,
+                },
+            ],
+        })[0];
+    const scroll = (worksheet: Worksheet, left: number) => {
+        worksheet.content.scrollLeft = left;
+        worksheet.content.dispatchEvent(new Event('scroll'));
+    };
+    const place = (worksheet: Worksheet, name: string) => {
+        const cell = worksheet.getCell(name);
+        return [cell.style.left, cell.style.getPropertyValue('--jss-clipped'), cell.classList.contains('jss_clipped')];
+    };
+    // The rules of the style sheet, which the tests do not load
+    const addStyle = () => {
+        const sheet = document.createElement('style');
+        sheet.textContent = '.jss_worksheet td, .jss_worksheet td * { white-space: nowrap; }';
+        root.appendChild(sheet);
+    };
+
+    it('scrolls to a range when its frozen columns are hidden', () => {
+        const worksheet = create();
+        worksheet.hideColumn(1);
+        scroll(worksheet, 300);
+        expect(worksheet.getCell('B3').classList.contains('jss_clipped')).to.equal(true);
+        worksheet.updateSelectionFromCoords(0, 2, 0, 2);
+        worksheet.right();
+        expect(worksheet.selection.range!.map(Number)).to.eql([1, 2, 1, 2]);
+        expect(worksheet.content.scrollLeft).to.equal(0);
+        expect(worksheet.getCell('B3').classList.contains('jss_clipped')).to.equal(false);
+
+        scroll(worksheet, 300);
+        worksheet.openEditor(worksheet.getCell('B3'));
+        expect([worksheet.content.scrollLeft, worksheet.getCell('B3').classList.contains('jss_clipped')]).to.eql([0, false]);
+    });
+
+    for (const [name, options, show] of [
+        ['another page', { pagination: 3 }, (worksheet) => worksheet.page(1)],
+        ['the rows that a search hid', { search: true }, (worksheet) => worksheet.search('')],
+    ] as [string, Partial<Jspreadsheet.WorksheetOptions>, (worksheet: Worksheet) => void][]) {
+        it(`marks the text that wraps in ${name} when its rows show`, async () => {
+            const worksheet = create({ ...options, mergeCells: { B4: [3, 1], B5: [3, 1] }, style: { B5: 'white-space: normal' } });
+            addStyle();
+            worksheet.search(options.search ? 'A1' : '');
+            await wait();
+            scroll(worksheet, 121);
+            worksheet.setValue('B4', 'other');
+            show(worksheet);
+            await wait();
+            const marks = ['B4', 'B5'].map((cell) => ['jss_clipped', 'jss_clipped_lines'].map((mark) => worksheet.getCell(cell).classList.contains(mark)));
+            expect(marks).to.eql([
+                [true, false],
+                [true, true],
+            ]);
+        });
+    }
+    const wait = () => new Promise((resolve) => setTimeout(resolve));
+    const copy = (worksheet: Worksheet) => {
+        // jsdom has no execCommand
+        const execCommand = document.execCommand;
+        document.execCommand = () => true;
+        try {
+            worksheet.copy(true);
+        } finally {
+            document.execCommand = execCommand;
+        }
+    };
+
+    it('keeps its place after a paste, the undo and redo of it, and resetStyle', () => {
+        const worksheet = create({ style: { E2: 'color: red' } });
+        scroll(worksheet, 121);
+        const placed = ['0px', '120px', true];
+        const state = () => place(worksheet, 'B3');
+        expect(state()).to.eql(placed);
+
+        worksheet.updateSelectionFromCoords(4, 1, 4, 1);
+        copy(worksheet);
+        worksheet.updateSelectionFromCoords(1, 2, 1, 2);
+        worksheet.paste(1, 2, 'E2');
+        expect([worksheet.getValue('B3'), worksheet.getStyle('B3', 'color'), state()]).to.eql(['E2', 'red', placed]);
+        worksheet.undo();
+        expect([worksheet.getValue('B3'), worksheet.getStyle('B3', 'color'), state()]).to.eql(['B3', '', placed]);
+        worksheet.redo();
+        expect(state()).to.eql(placed);
+        worksheet.resetStyle({ B3: 'color: blue' });
+        expect([worksheet.getStyle('B3'), state()]).to.eql(['color: blue;', placed]);
+
+        scroll(worksheet, 0);
+        expect(place(worksheet, 'B3')).to.eql(['', '', false]);
+    });
+
+    it('does not give its place to other cells or to the options', () => {
+        const worksheet = create({ style: { B3: 'color: red' } });
+        worksheet.setValue('B3', '');
+        scroll(worksheet, 121);
+        for (const style of [worksheet.getStyle('B3'), (worksheet.getStyle() as Record<string, string>).B3, worksheet.getConfig().style!.B3]) {
+            expect(style).to.include('color: red').and.not.include('left').and.not.include('clipped');
+        }
+        expect([worksheet.getStyle('B3', 'left'), worksheet.getStyle(undefined, 'left')]).to.eql(['', {}]);
+        worksheet.updateSelectionFromCoords(1, 2, 1, 2);
+        copy(worksheet);
+        worksheet.paste(4, 4, worksheet.clipboard.data!);
+        expect([worksheet.getStyle('E5', 'color'), ...place(worksheet, 'E5')]).to.eql(['red', '', '', false]);
+        worksheet.paste(0, 5, worksheet.clipboard.data!);
+        expect(place(worksheet, 'A6')).to.eql(['120px', '', false]);
+    });
+
+    it('marks content that an edit changes, and the cell of an open editor', () => {
+        const worksheet = create({
+            columns: [{}, { render: (cell, value) => (cell.innerHTML = `<div style="white-space: normal">${value}</div>`) }],
+        });
+        addStyle();
+        scroll(worksheet, 121);
+        const cell = worksheet.getCell('B3');
+        const state = () => ['jss_clipped_lines', 'jss_editing'].map((name) => cell.classList.contains(name));
+        expect(state()).to.eql([true, false]);
+        for (const save of [true, false]) {
+            worksheet.openEditor(cell);
+            expect(state()).to.eql([true, true]);
+            (cell.firstElementChild as HTMLInputElement).value = 'other';
+            scroll(worksheet, 101);
+            worksheet.closeEditor(cell, save);
+            expect(state()).to.eql([true, false]);
+            scroll(worksheet, 0);
+            expect(state()).to.eql([false, false]);
+            worksheet.openEditor(cell);
+            scroll(worksheet, 121);
+            worksheet.closeEditor(cell, save);
+            expect(state()).to.eql([true, false]);
+        }
+    });
+
+    it('keeps the place of content that has more than one line or a layout', () => {
+        const worksheet = create();
+        addStyle();
+        const cell = worksheet.getCell('B3');
+        const lines = (html: string) => {
+            scroll(worksheet, 0);
+            cell.innerHTML = html;
+            scroll(worksheet, 121);
+            return cell.classList.contains('jss_clipped_lines');
+        };
+        expect(['text', '<b>bold</b> text', '<div>text</div>', '<img alt="">', '<button>text</button>', '<svg><text>a</text></svg>'].map(lines)).to.eql([
+            false,
+            false,
+            false,
+            false,
+            false,
+            false,
+        ]);
+        cell.style.direction = 'rtl';
+        expect(lines('text')).to.equal(true);
+        cell.style.direction = '';
+        // A box out of the flow would get wider
+        expect(['float: right', 'position: absolute', 'position: relative'].map((style) => lines(`a <span style="${style}">b</span>`))).to.eql([
+            true,
+            true,
+            false,
+        ]);
+        expect(['a<br>b', '<div style="display: flex"><i>a</i></div>', '<span style="display: inline-block">a</span>'].map(lines)).to.eql([true, true, true]);
+    });
+
+    it('marks the text that wraps, also after a change of the value or the style', () => {
+        const worksheet = create();
+        addStyle();
+        const lines = () => worksheet.getCell('B3').classList.contains('jss_clipped_lines');
+        scroll(worksheet, 121);
+        expect(lines()).to.equal(false);
+        worksheet.setStyle('B3', 'white-space', 'pre-wrap');
+        expect(lines()).to.equal(true);
+        worksheet.resetStyle({ B3: '' });
+        expect(lines()).to.equal(false);
+        worksheet.setValue('B3', 'a\n'.repeat(200));
+        expect(lines())
+            .to.equal(worksheet.getCell('B3').style.whiteSpace === 'pre-wrap')
+            .and.equal(true);
+        scroll(worksheet, 0);
+        expect(lines()).to.equal(false);
+
+        // The text can also wrap by another value, or by an element that a render puts in the cell
+        worksheet.setValue('B3', 'text');
+        worksheet.setStyle('B3', 'white-space', 'normal');
+        scroll(worksheet, 121);
+        expect(lines()).to.equal(true);
+        worksheet.setStyle('B3', 'white-space', 'nowrap');
+        expect(lines()).to.equal(false);
+        scroll(worksheet, 0);
+        worksheet.getCell('B3').innerHTML = '<div style="white-space: normal">text</div>';
+        scroll(worksheet, 121);
+        expect(lines()).to.equal(true);
+    });
+
+    it('clips only merged ranges, also when a frozen column is hidden', () => {
+        const worksheet = create({ freezeColumns: 1, mergeCells: {} });
+        scroll(worksheet, 121);
+        worksheet.hideColumn(0);
+        worksheet.columns.updateFreezePosition();
+        expect(worksheet.table.querySelectorAll('.jss_clipped').length).to.equal(0);
+    });
+
+    it('keeps the right edge of the range at its last column', () => {
+        const worksheet = create();
+
+        // The left border of the table, 1 pixel, scrolls away too
+        scroll(worksheet, 121);
+        expect(place(worksheet, 'B1')).to.eql(['30px', '120px', true]);
+        expect(place(worksheet, 'B3')).to.eql(['0px', '120px', true]);
+        expect(place(worksheet, 'B2')).to.eql(['120px', '', false]);
+
+        // C and D scrolled away, so only B shows
+        scroll(worksheet, 301);
+        expect(place(worksheet, 'B1')).to.eql(['-50px', '200px', true]);
+        expect(place(worksheet, 'B3')).to.eql(['100px', '200px', true]);
+
+        scroll(worksheet, 0);
+        expect(place(worksheet, 'B1')).to.eql(['', '', false]);
+        expect(place(worksheet, 'B3')).to.eql(['', '', false]);
+    });
+
+    it('follows the widths and the hidden columns of the range', async () => {
+        const worksheet = create();
+        scroll(worksheet, 301);
+        worksheet.setWidth(2, 60);
+        await wait();
+        expect(place(worksheet, 'B3')).to.eql(['140px', '160px', true]);
+        worksheet.hideColumn(3);
+        await wait();
+        expect(place(worksheet, 'B3')).to.eql(['240px', '60px', true]);
+        worksheet.showColumn(3);
+        await wait();
+        expect(place(worksheet, 'B3')).to.eql(['140px', '160px', true]);
+    });
+
+    it('places a range that setMerge, removeMerge or an undo changes after a scroll', async () => {
+        const worksheet = create({ mergeCells: {} });
+        scroll(worksheet, 121);
+        worksheet.setMerge('B3', 3, 1);
+        await wait();
+        expect(place(worksheet, 'B3')).to.eql(['0px', '120px', true]);
+        worksheet.removeMerge('B3');
+        await wait();
+        expect(place(worksheet, 'B3')).to.eql(['120px', '', false]);
+        worksheet.setMerge('B3', 3, 1);
+        worksheet.undo();
+        await wait();
+        expect(place(worksheet, 'B3')).to.eql(['120px', '', false]);
+        worksheet.redo();
+        await wait();
+        expect(place(worksheet, 'B3')).to.eql(['0px', '120px', true]);
+        worksheet.setFreeze(0, 0);
+        expect(place(worksheet, 'B3')).to.eql(['', '', false]);
+    });
+
+    it('gives the editor the width of the part that shows', () => {
+        const worksheet = create();
+        scroll(worksheet, 121);
+        const cell = worksheet.getCell('B3') as HTMLTableCellElement;
+        cell.getBoundingClientRect = rect(30, 50, 300, 24);
+        worksheet.openEditor(cell);
+        const editor = cell.firstElementChild as HTMLElement;
+        expect(editor.style.width).to.equal('180px');
+        scroll(worksheet, 151);
+        expect(editor.style.width).to.equal('150px');
+        scroll(worksheet, 0);
+        expect(editor.style.width).to.equal('300px');
+        worksheet.closeEditor(cell, false);
+        expect(cell.textContent).to.equal('B3');
+    });
+});

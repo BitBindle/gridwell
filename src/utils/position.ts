@@ -50,3 +50,78 @@ export function getPopupSide(anchor: HTMLElement, popup: HTMLElement, fixed: boo
 export function isRendered(element: HTMLElement) {
     return typeof element.checkVisibility !== 'function' || element.checkVisibility() || element.getClientRects().length > 0;
 }
+
+/** The width of the left part of a cell that Columns.clip hides, in grid pixels, or 0 when the whole cell shows. */
+export function clippedWidth(cell: HTMLElement) {
+    // The application can copy the style of a clipped cell to another cell
+    return cell.classList.contains('jss_clipped') ? parseFloat(cell.style.getPropertyValue('--jss-clipped')) || 0 : 0;
+}
+
+/** The elements without text of their own, whose inside does not change when the text before them moves. */
+const replaced = new Set(['IMG', 'INPUT', 'BUTTON', 'SELECT', 'TEXTAREA', 'CANVAS', 'VIDEO', 'SVG']);
+
+/** Whether an indent of a clipped cell moves an element in it, or the cell, to the right without another change. */
+function isOneLine(element: Element, index: number) {
+    const name = element.tagName.toUpperCase();
+    if (element.parentElement?.closest('svg, select') || replaced.has(name)) {
+        return true;
+    }
+    const { direction, display, float, position, whiteSpace } = getComputedStyle(element);
+    // A box out of the flow gets wider with the indent. The cell itself is always positioned.
+    const inFlow = index === 0 || ((float === 'none' || !float) && position !== 'absolute' && position !== 'fixed');
+    // A text from the right to the left has its indent at the right
+    return (
+        name !== 'BR' && whiteSpace === 'nowrap' && direction !== 'rtl' && inFlow && ['inline', 'block', 'list-item', 'table-cell', 'none'].includes(display)
+    );
+}
+
+/**
+ * Mark the clipped cells with content that cannot move into the part that shows, after a change of their content or their
+ * style: a text that wraps, has several lines or goes from the right to the left, or a layout such as a flex box. Such
+ * content keeps its place in the cell, because the height of the row would change with the scroll.
+ */
+export function markClippedLines(cells: Iterable<HTMLElement>) {
+    // The end of the edit marks the cell, and Columns.observeRows marks a cell that comes into the document
+    const clipped = [...cells].filter((cell) => cell.isConnected && cell.classList.contains('jss_clipped') && !cell.classList.contains('jss_editing'));
+    // Read all styles before the writes, so that the browser calculates them once
+    const lines = clipped.map((cell) => ![cell, ...cell.querySelectorAll('*')].every(isOneLine));
+    for (const [i, cell] of clipped.entries()) {
+        cell.classList.toggle('jss_clipped_lines', lines[i]);
+    }
+}
+
+/** The cell of getStyleText, which gets one style after the other. */
+let styled: HTMLElement | null = null;
+
+/** Whether a property of a cell is the place that the grid gives a frozen cell after a scroll. */
+export function isPlace(cell: HTMLElement, property: string) {
+    return (property === 'left' || property === '--jss-clipped') && cell.classList.contains('jss_freezed');
+}
+
+/** The style text of a cell, without the place of a frozen cell after a scroll, which belongs to the grid. */
+export function getStyleText(cell: HTMLElement) {
+    // A hook of the application can remove the style attribute of a cell
+    const text = cell.getAttribute('style') || '';
+    if (!text || !cell.classList.contains('jss_freezed')) {
+        return text;
+    }
+    styled ??= document.createElement('td');
+    styled.setAttribute('style', text);
+    styled.style.left = '';
+    styled.style.removeProperty('--jss-clipped');
+    return styled.getAttribute('style') || '';
+}
+
+/** Replace the style text of a cell. A frozen cell keeps its place. */
+export function setStyleText(cell: HTMLElement, text: string) {
+    const { left } = cell.style;
+    const clipped = cell.style.getPropertyValue('--jss-clipped');
+    cell.setAttribute('style', text);
+    if (cell.classList.contains('jss_freezed')) {
+        cell.style.left = left;
+        if (clipped) {
+            cell.style.setProperty('--jss-clipped', clipped);
+            markClippedLines([cell]);
+        }
+    }
+}

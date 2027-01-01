@@ -1299,6 +1299,56 @@
     z-index: 5;
 }
 
+/* A merged range over frozen and other columns after a scroll. Its other columns scroll under the frozen columns, so its
+   left part, --jss-clipped wide, does not show. The other sides get no clip, for the shadow. */
+.jss_worksheet > tbody > tr > td.jss_clipped {
+    clip-path: inset(-10px -10px -10px var(--jss-clipped));
+}
+
+/* A text on one line moves into the part that shows. An indent keeps the width of the content, which a padding would change.
+   Other content keeps its place, so the height of the row does not change with the scroll. */
+.jss_worksheet > tbody > tr > td.jss_clipped:not(.jss_clipped_lines) {
+    text-indent: var(--jss-clipped) !important;
+}
+
+/* The left border of the cell, also that of a selection or a copy, at the part that shows */
+.jss_worksheet > tbody > tr > td.jss_clipped::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: calc(var(--jss-clipped) - 1px) !important;
+    border-left: inherit;
+    pointer-events: none;
+}
+
+/* A list or a picker of an editor is larger than its cell, so nothing clips it. The part of the cell under the frozen
+   columns is a transparent border, and a press on it is a press on the frozen columns. */
+.jss_worksheet > tbody > tr > td.jss_clipped.jss_editing {
+    clip-path: none;
+    text-indent: 0 !important;
+    border-color: transparent !important;
+    border-left: var(--jss-clipped) solid transparent !important;
+    background-clip: padding-box !important;
+    box-shadow: none !important;
+    pointer-events: none;
+}
+
+/* The border of the selection is around the part that shows */
+.jss_worksheet > tbody > tr > td.jss_clipped.jss_editing::before {
+    top: -1px;
+    right: -1px;
+    bottom: -1px;
+    left: -1px !important;
+    border: 1px solid var(--border_color_highlighted, #000) !important;
+    background: none !important;
+}
+
+.jss_worksheet > tbody > tr > td.jss_clipped.jss_editing > * {
+    pointer-events: auto;
+}
+
 /* The list of an editor in a frozen row opens over the other frozen rows and the header */
 .jss_worksheet > tbody > tr.jss_frozen_row > td.editor {
     z-index: 4;

@@ -7,7 +7,8 @@ import { Calendar, type CalendarOptions } from '../utils/calendar.js';
 import { createRichText, getRichText } from '../utils/richText.js';
 import { ImageUpload, type ImageUploadElement } from '../utils/imageUpload.js';
 import type { Worksheet } from '../types/internal';
-import { toGrid } from '../utils/zoom.js';
+import { clippedWidth, markClippedLines } from '../utils/position.js';
+import { toGrid, toScreen } from '../utils/zoom.js';
 import type jspreadsheet from '../jspreadsheet';
 
 /**
@@ -30,7 +31,8 @@ type ColumnOptions = Worksheet['options']['columns'][number];
 function createEditor<K extends keyof HTMLElementTagNameMap>(worksheet: Worksheet, cell: HTMLTableCellElement, type: K, label: string) {
     // The size of the cell on the screen, as a size in the zoomed grid
     const info = cell.getBoundingClientRect();
-    const width = toGrid(worksheet, info.width);
+    // The left part of a merged range over the frozen columns can be under them
+    const width = toGrid(worksheet, info.width) - clippedWidth(cell);
     const height = toGrid(worksheet, info.height);
 
     // Create dropdown
@@ -54,6 +56,11 @@ function createEditor<K extends keyof HTMLElementTagNameMap>(worksheet: Workshee
     cell.appendChild(editor);
 
     return editor;
+}
+
+/** The left on the screen of the part of a cell that shows. */
+function shownLeft(worksheet: Worksheet, cell: HTMLElement, rect: DOMRect) {
+    return rect.left + toScreen(worksheet, clippedWidth(cell));
 }
 
 /**
@@ -92,6 +99,7 @@ export class Editor {
     /** Keep the cell that an editor opens on. */
     start(cell: HTMLTableCellElement, x: number, y: number) {
         this.cell = cell;
+        cell.classList.add('jss_editing');
         this.html = cell.innerHTML;
         this.x = x;
         this.y = y;
@@ -147,6 +155,10 @@ export class Editor {
 
     /** Forget the cell when its editor closes, or when the column type has no editor to keep open. */
     end() {
+        if (this.cell) {
+            this.cell.classList.remove('jss_editing');
+            markClippedLines([this.cell]);
+        }
         this.cell = null;
         this.html = '';
         this.x = -1;
@@ -281,7 +293,7 @@ export class Editor {
             if (fixed) {
                 const rect = cell.getBoundingClientRect();
                 picker.content.style.top = `${rect.top + rect.height}px`;
-                picker.content.style.left = `${rect.left}px`;
+                picker.content.style.left = `${shownLeft(worksheet, cell, rect)}px`;
             }
 
             // The picker takes the focus
@@ -329,10 +341,10 @@ export class Editor {
             div.style.top = `${rect.top}px`;
         }
 
-        if (window.innerWidth < rect.left + rectContent.width) {
+        if (window.innerWidth < shownLeft(worksheet, cell, rect) + rectContent.width) {
             div.style.left = `${rect.right - (rectContent.width + 2)}px`;
         } else {
-            div.style.left = `${rect.left}px`;
+            div.style.left = `${shownLeft(worksheet, cell, rect)}px`;
         }
     }
 
@@ -368,7 +380,7 @@ export class Editor {
             div.style.top = `${rect.top}px`;
         }
 
-        div.style.left = `${rect.left}px`;
+        div.style.left = `${shownLeft(worksheet, cell, rect)}px`;
         upload.focus();
     }
 
@@ -471,6 +483,8 @@ export class Editor {
         if (cell.classList.contains('readonly') === true) {
             // Do nothing
         } else {
+            worksheet.columns.showRange(cell);
+
             // Holder
             worksheet.editor.start(worksheet.records[y][x].element, x, y);
 

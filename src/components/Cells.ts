@@ -2,6 +2,7 @@ import { getCoordsFromCellName } from '../utils/helpers.js';
 import { getIdFromColumnName, getColumnNameFromId } from '../utils/internalHelpers.js';
 import { getMask, isFormula } from '../utils/values.js';
 import { formatDate, parseDate } from '../utils/dates.js';
+import { markClippedLines } from '../utils/position.js';
 import { render } from '../utils/mask.js';
 import type { HistoryCellChange, Worksheet } from '../types/internal';
 import { forEachRecordRow } from './RowSource.js';
@@ -362,8 +363,13 @@ export class Cells {
         // Another cell can show the text of the range of this cell
         worksheet.rowSource?.texts.refresh(x, y);
 
+        const shown = worksheet.records[y]?.[x]?.element;
+        if (shown) {
+            markClippedLines([shown]);
+        }
+
         // Accessible name of the active cell
-        if (worksheet.selection.activeCell && worksheet.records[y]?.[x]?.element === worksheet.selection.activeCell) {
+        if (worksheet.selection.activeCell && shown === worksheet.selection.activeCell) {
             worksheet.accessibility.setCellLabel(worksheet.selection.activeCell);
         }
 
@@ -403,6 +409,7 @@ export class Cells {
         }
         if (this.wraps(before, element) !== this.wraps(after, td)) {
             element.style.whiteSpace = td.style.whiteSpace;
+            markClippedLines([element]);
         }
         if (before.type === 'color' || after.type === 'color') {
             element.style.color = td.style.color;

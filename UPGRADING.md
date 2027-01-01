@@ -1137,3 +1137,24 @@ inserted, or deletes with a redo, this entry and the entries behind it leave the
 more. The same happens to an entry that would remove the last row or column, unless `allowDeletingAllRows` is true for rows.
 
 As the methods keep the texts of the formulas, a formula that an undo or a redo gives back has its text from before the call.
+
+## A merged range over frozen and other columns scrolls with its columns
+
+A merged range that starts in the frozen columns and ends in the others now stays over its columns: its frozen columns stay
+in place, and the part over its other columns scrolls away under them. Before, the whole range stayed at the left, over
+columns that are not in the range, and at the end of the scroll it moved out of its place or made the content wider.
+
+After a scroll, the first cell of such a range has the class `jss_clipped`, and `--jss-clipped` in its `style` has the
+width of the part that does not show. The class sets `clip-path` and `text-indent`, also over a `text-indent` in the style of
+the cell. An element in the cell with a fixed position that is larger than the cell is clipped too, except while the cell has
+an open editor. Such a cell has the class `jss_editing`, as each cell with an open editor.
+
+A text on one line stays in the part that shows. Other content keeps its place in the range, so that the height of the row
+does not change with the scroll: a text that wraps, has several lines or goes from the right to the left, a layout such as a
+flex box, a floated or absolutely positioned element, and a block without text. Its left part scrolls away with the columns, and narrow content does not show when the scroll is wider than it.
+
+## The styles of a frozen cell do not contain its place
+
+After a scroll to the right, `getStyle` and `getConfig` gave the `left` of the cells of the frozen columns, and a copy took
+it to other cells. The `left` of these cells is now left out, and `getStyle('A1', 'left')` gives an empty text for them.
+`resetStyle` and a paste keep the place of such a cell.

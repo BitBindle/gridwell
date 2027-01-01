@@ -1,15 +1,23 @@
 import { translate } from '../utils/dictionary.js';
 import { getColumnName } from '../utils/helpers.js';
-import { getColumnNameFromId, injectArray, toNumber } from '../utils/internalHelpers.js';
+import { getColumnNameFromId, getIdFromColumnName, injectArray, toNumber } from '../utils/internalHelpers.js';
 import { setHeaderRole } from './Accessibility.js';
 import type jspreadsheet from '../jspreadsheet';
 import type { ColumnFilter, Worksheet, WorksheetHistoryRecord } from '../types/internal';
 import type { DropdownElement } from '../utils/dropdown.js';
-import { isRendered } from '../utils/position.js';
+import { clippedWidth, isRendered, markClippedLines } from '../utils/position.js';
 import { toGrid, toScreen } from '../utils/zoom.js';
 import { forEachRecordRow } from './RowSource.js';
 import { askConfirm } from '../utils/dialogs.js';
 import { applyQuietly } from '../utils/quiet.js';
+
+/** Check if a merged range starts in the frozen columns and ends in the others. */
+function hasCrossing(ranges: Worksheet['options']['mergeCells'], freezeColumns: number) {
+    return Object.entries(ranges ?? {}).some(([name, [colspan]]) => {
+        const x = getIdFromColumnName(name)[0];
+        return x < freezeColumns && x + Number(colspan) > freezeColumns;
+    });
+}
 
 /**
  * A width is given when it is not undefined, null, empty or NaN. A width of 0 is given.
@@ -1265,6 +1273,8 @@ export class Columns {
         // The last frozen column that is not hidden shows the line of the frozen pane, also without a scroll
         const last = this.lastFrozenColumn(freezeColumns);
         this.placeHeadAndFoot(freezeColumns, last);
+        // The cells that get a clip now
+        const clipped: HTMLElement[] = [];
         if (scrollLeft > 0) {
             for (let i = 0; i < freezeColumns; i++) {
                 if (i > 0) {
@@ -1279,7 +1289,7 @@ export class Columns {
                 // The cells are relative, so all the frozen cells move by the same distance as the scroll, without the
                 // left border of the table. A cell of a frozen row is sticky, as a header is, so it gets the same distance
                 // from the left as the header.
-                const shifted = `${Math.max(0, toGrid(worksheet, scrollLeft) - 1)}px`;
+                const shifted = Math.max(0, toGrid(worksheet, scrollLeft) - 1);
                 const frozenRows = worksheet.rowManager.getFreezeCount();
                 forEachRecordRow(worksheet, (j) => {
                     const cell = worksheet.rows[j] && worksheet.records[j][i]?.element;
@@ -1291,7 +1301,12 @@ export class Columns {
                         // The record of each cell of a merged range has the element of the first cell, which is in one row
                         // and starts in one column
                         if (cell.parentNode === worksheet.rows[j].element && parseInt(cell.getAttribute('data-x')!) === i) {
-                            const left = j < frozenRows ? `${width}px` : shifted;
+                            const hidden = this.scrolledPart(cell, i, freezeColumns, shifted);
+                            if (hidden > 0 && !clippedWidth(cell)) {
+                                clipped.push(cell);
+                            }
+                            this.clip(cell, hidden);
+                            const left = `${(j < frozenRows ? width : shifted) - hidden}px`;
                             // A write of the same value costs a layout too, for example after an insert of one row
                             if (cell.style.left !== left) {
                                 cell.style.left = left;
@@ -1313,6 +1328,8 @@ export class Columns {
                 this.unfreeze(i);
             }
         }
+
+        markClippedLines(clipped);
 
         // Place the corner in the correct place
         worksheet.selection.updateCorner();
@@ -1443,8 +1460,96 @@ export class Columns {
                 worksheet.records[j][i].element.classList.remove('jss_freezed');
                 worksheet.records[j][i].element.classList.toggle('jss_freezed_last', line);
                 worksheet.records[j][i].element.style.left = '';
+                this.clip(worksheet.records[j][i].element, 0);
             }
         });
+    }
+
+    /**
+     * The width of the left part of a merged range that does not show, in grid pixels. The columns of the range that are not
+     * frozen scroll under its frozen columns, as those of a nested header do. So the range is over its other columns, and it
+     * does not go past the end of the table, where it would make the content wider with each scroll.
+     * @param cell - The first cell of the range.
+     * @param x - The column of the cell, which is frozen.
+     * @param freezeColumns - The number of frozen columns.
+     * @param shifted - The width of the columns that scrolled away.
+     */
+    private scrolledPart(cell: HTMLTableCellElement, x: number, freezeColumns: number, shifted: number) {
+        const { headers } = this.worksheet;
+        if (!cell.hasAttribute('data-merged')) {
+            return 0;
+        }
+        // The colspan counts the columns that are not hidden. With a column window, it is that of the part in the table.
+        let rest = 0;
+        for (let count = cell.colSpan; count > 0 && x < headers.length; x++) {
+            if (headers[x].style.display !== 'none') {
+                count--;
+                rest += x < freezeColumns ? 0 : this.shownWidth(x);
+            }
+        }
+        return Math.min(shifted, rest);
+    }
+
+    /**
+     * Hide the left part of a cell. The style sheet clips it and moves the text and the editor to the right of it.
+     * @param cell - The cell of a frozen column.
+     * @param hidden - The width of the part in grid pixels, or 0 to show the whole cell.
+     */
+    clip(cell: HTMLElement, hidden: number) {
+        const before = clippedWidth(cell);
+        if (before === hidden && (hidden > 0 || !cell.classList.contains('jss_clipped'))) {
+            return;
+        }
+        if (hidden > 0) {
+            cell.style.setProperty('--jss-clipped', `${hidden}px`);
+            cell.classList.add('jss_clipped');
+        } else {
+            cell.style.removeProperty('--jss-clipped');
+            cell.classList.remove('jss_clipped', 'jss_clipped_lines');
+        }
+        // An open editor keeps its right edge
+        const editor = cell === this.worksheet.editor.cell ? (cell.firstElementChild as HTMLElement | null) : null;
+        if (editor?.style.width) {
+            editor.style.width = `${parseFloat(editor.style.width) + before - hidden}px`;
+        }
+    }
+
+    /**
+     * Scroll to the start when a merged range starts in the frozen columns, but they are all hidden. Its other columns can
+     * have scrolled away then. They are the first columns after the frozen ones.
+     * @param cell - The first cell of the range. Other cells change nothing.
+     */
+    showRange(cell: HTMLElement) {
+        const { content, headers, options } = this.worksheet;
+        // The scroll event comes with the next frame
+        this.placeScrolled();
+        if (
+            clippedWidth(cell) &&
+            headers.slice(parseInt(cell.getAttribute('data-x')), options.freezeColumns).every((header) => header.style.display === 'none')
+        ) {
+            content.scrollLeft = 0;
+            this.placeScrolled();
+        }
+    }
+
+    /**
+     * Mark the clipped cells of the rows that come into the table, for example with a page or after a search. A cell outside
+     * the document has no computed style, which tells whether its text wraps. This runs before the browser paints.
+     */
+    observeRows() {
+        const observer = new MutationObserver((mutations) => {
+            if (!this.placedAt) {
+                return;
+            }
+            const cells: HTMLElement[] = [];
+            for (const { addedNodes } of mutations) {
+                for (const row of addedNodes as NodeListOf<HTMLElement>) {
+                    cells.push(...row.querySelectorAll<HTMLElement>('.jss_clipped'));
+                }
+            }
+            markClippedLines(cells);
+        });
+        observer.observe(this.worksheet.tbody, { childList: true });
     }
 
     /**
@@ -1491,8 +1596,11 @@ export class Columns {
      * @param what - The nested headers, with the filters and the footers, or also all cells of the frozen columns.
      */
     schedulePlace(what: 'nested' | 'all') {
-        const { freezeColumns, nestedHeaders } = this.worksheet.options;
-        if (!(freezeColumns! > 0) || (what === 'nested' && !nestedHeaders?.length)) {
+        const { freezeColumns, nestedHeaders, mergeCells } = this.worksheet.options;
+        if (!(freezeColumns! > 0)) {
+            return;
+        }
+        if (what === 'nested' && !nestedHeaders?.length && !mergeCells) {
             return;
         }
         const waits = this.scheduled !== null;
@@ -1508,9 +1616,10 @@ export class Columns {
             if (columns !== this || !(options.freezeColumns! > 0)) {
                 return;
             }
-            if (all) {
+            // The place of a merged range over frozen and other columns depends on its other columns too
+            if (all || hasCrossing(options.mergeCells, options.freezeColumns!)) {
                 this.updateFreezePosition();
-            } else {
+            } else if (options.nestedHeaders?.length) {
                 const freezeColumns = Math.min(options.freezeColumns!, headers.length);
                 this.placeHeadAndFoot(freezeColumns, this.lastFrozenColumn(freezeColumns));
             }

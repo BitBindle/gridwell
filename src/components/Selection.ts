@@ -1,7 +1,7 @@
 import { getCellNameFromCoords } from '../utils/helpers.js';
 import { getColumnNameFromId, movedIndex } from '../utils/internalHelpers.js';
 import libraryBase from '../utils/libraryBase.js';
-import { isRendered } from '../utils/position.js';
+import { clippedWidth, isRendered } from '../utils/position.js';
 import { toGrid, toScreen } from '../utils/zoom.js';
 import type { WorksheetState, Worksheet, SelectedWorksheet } from '../types/internal';
 
@@ -196,6 +196,11 @@ export class Selection {
 
     /** Check if the sticky cells at the top or at the left of the content cover the fill handle of the cell. */
     private isCornerCovered(cell: HTMLElement, rect: DOMRect) {
+        // A merged range whose frozen columns are all hidden can be under the row numbers and the frozen columns as a whole
+        const clipped = toScreen(this.worksheet, clippedWidth(cell));
+        if (clipped && rect.width - clipped < 1) {
+            return true;
+        }
         return this.isCornerUnderColumns(cell, rect.right) || this.isCornerUnderHeader(cell, rect.bottom);
     }
 
@@ -2140,6 +2145,8 @@ export class Selection {
         // Direction Left or Up
         const reference = worksheet.records[worksheet.selection.range![3]][worksheet.selection.range![2]].element;
 
+        worksheet.columns.showRange(reference);
+
         // Reference
         const referenceRect = reference.getBoundingClientRect();
         const x2 = referenceRect.left;
@@ -2183,8 +2190,8 @@ export class Selection {
         const left = x2 - x1 + worksheet.content.scrollLeft;
         const atLeft = Math.max(0, left - covered - toScreen(worksheet, 1));
 
-        if (worksheet.selection.range![2] < worksheet.options.freezeColumns!) {
-            // A frozen column is always in the viewport
+        if (parseInt(reference.getAttribute('data-x')) < worksheet.options.freezeColumns!) {
+            // A frozen column is always in the viewport, and so is a merged range that starts in one
         } else if (left < worksheet.content.scrollLeft + covered) {
             worksheet.content.scrollLeft = atLeft;
         } else if (x >= worksheet.content.scrollLeft + w1) {
