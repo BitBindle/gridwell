@@ -712,15 +712,16 @@ export class Editor {
     }
 
     /**
-     * After an event handler, which can open another editor, or delete or hide the cell: whether the editor of the cell can open.
+     * After an event handler, which can open another editor, delete or hide the cell, or destroy the spreadsheet: whether the editor
+     * of the cell can open.
      * A cell that was deleted keeps its attributes.
      * @param opens - The number of edits before the handler.
      */
     private canOpen(cell: HTMLTableCellElement, opens: number) {
         const x = parseInt(cell.getAttribute('data-x'));
         const y = parseInt(cell.getAttribute('data-y'));
-        const { records, selection } = this.worksheet;
-        return !(this.isOpen() && this.opens !== opens) && records[y]?.[x]?.element === cell && selection.isVisibleCell(cell);
+        const { records, selection, parent } = this.worksheet;
+        return !(this.isOpen() && this.opens !== opens) && records[y]?.[x]?.element === cell && parent.element.contains(cell) && selection.isVisibleCell(cell);
     }
 
     /** Make the editor of a cell. */
@@ -1041,21 +1042,19 @@ export class Editor {
 
     /**
      * After the edit of a cell, the cell is a focus target again, unless a handler opened its editor again. When a handler
-     * deleted or hid the cell, another cell is.
+     * deleted or hid the cell, or another cell is selected, this one is.
      */
     private leave(cell: HTMLTableCellElement) {
         const { selection } = this.worksheet;
         if (this.cell === cell) {
             return;
         }
-        if (selection.isVisibleCell(cell)) {
-            selection.restoreActiveCell(cell);
-        } else {
+        if (!selection.isVisibleCell(cell)) {
             selection.updateTabStop(false);
-            if (selection.activeCell) {
-                selection.restoreActiveCell(selection.activeCell);
-            }
+        } else if (selection.activeCell !== cell) {
+            cell.tabIndex = -1;
         }
+        selection.restoreActiveCell();
     }
 
     /**

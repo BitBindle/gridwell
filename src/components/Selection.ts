@@ -1402,14 +1402,13 @@ export class Selection {
     }
 
     /**
-     * After the editor closes, the cell is a focus target again. It gets the focus back when the focus fell to the body
-     * with the removed editor.
+     * After an editor closes, the tab stop of the grid is a focus target again. It gets the focus when the focus fell to the
+     * body with the removed editor.
      */
-    restoreActiveCell(cell: HTMLTableCellElement) {
+    restoreActiveCell() {
         const worksheet = this.worksheet;
-
-        if (worksheet.selection.activeCell !== cell) {
-            cell.tabIndex = -1;
+        const cell = this.activeCell;
+        if (!cell) {
             return;
         }
 

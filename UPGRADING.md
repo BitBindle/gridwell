@@ -1302,6 +1302,9 @@ outside the table. When an `oncreateeditor` handler closes the editor or opens a
 editor does not have yet. Before, an empty value was saved, or the open threw an error. When such a handler throws, the editor
 closes without a save, with `oneditionend`. Before, it stayed open and empty.
 
+When the editor of a cell that is not selected closes, for example with Escape, the selected cell gets the keyboard focus. Before, the
+focus fell to the `body`.
+
 `orderBy` now sorts the row of an open editor by the text that its cell shows without the editor. Before, a text editor sorted
 it as an empty cell.
 
