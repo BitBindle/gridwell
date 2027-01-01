@@ -437,7 +437,8 @@ export class History {
         const size = shift.axis === 1 && options.allowDeletingAllRows === true ? Infinity : lines;
         const undoable = shiftRecords(this.records.slice(0, this.index + 1).reverse(), shift, true, size).reverse();
         const redoable = shiftRecords(this.records.slice(this.index + 1), shift, false, size);
-        this.records = [...undoable, ...redoable];
+        // Without the change that the spare rows belong to, the next records do not fit the table
+        this.records = isSpare(redoable[0]) ? undoable : [...undoable, ...redoable];
         this.index = undoable.length - 1;
     }
 
@@ -742,11 +743,11 @@ export class History {
     }
 
     /**
-     * Whether updateTable adds no spare rows and columns, because an undo or a redo applies their records. A save of the open
-     * editor in the meantime is a change of the user, which adds them.
+     * Whether updateTable adds no spare rows and columns. An undo and a redo apply their records, and an open step adds them at
+     * its end, so that they belong to it. A save of the open editor in the meantime is a change of the user, which adds them.
      */
     holdsSpare() {
-        return this.applying && !this.saving;
+        return (this.applying || this.open.length > 0) && !this.saving;
     }
 
     /** Apply a record, without events and without a new record for it. */
@@ -781,9 +782,12 @@ export class History {
             while (this.canUndo() && isSpare(this.records[this.index])) {
                 this.undoRecord();
             }
+            const { index } = this;
             const record = this.undoRecord();
-            // After a move that was cancelled
-            this.redoSpare();
+            // A move that was cancelled keeps its spare rows
+            if (record && this.index === index) {
+                this.redoSpare();
+            }
             return record;
         });
 

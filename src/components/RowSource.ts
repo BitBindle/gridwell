@@ -1016,7 +1016,7 @@ export class RowSource {
                 // The focus in the row, also in its editor, goes to the table. The application takes the edit before the
                 // editor closes, so the blur of the editor does not save it.
                 const element = worksheet.rows[y].element;
-                const focused = !!document.activeElement && element.contains(document.activeElement);
+                const focused = element.contains(worksheet.selection.getActiveElement());
                 if (worksheet.editor.isOpen() && element.contains(worksheet.editor.cell)) {
                     worksheet.editor.detach();
                 }
@@ -1091,7 +1091,7 @@ export class RowSource {
             worksheet.selection.updateTabStop(false);
             cell = worksheet.selection.activeCell;
             // The focus that the table got from a cell that left the window goes to the new tab stop
-            if (this.focusLost && document.activeElement === worksheet.table && cell && shows(cell) && worksheet.tbody.contains(cell)) {
+            if (this.focusLost && worksheet.selection.getActiveElement() === worksheet.table && cell && shows(cell) && worksheet.tbody.contains(cell)) {
                 this.focusLost = false;
                 cell.focus({ preventScroll: true });
             }
@@ -1360,7 +1360,7 @@ export class RowSource {
 
     /** The focus in an element that the window removes goes to the table, so that the keys keep working. */
     keepFocus(element: HTMLElement) {
-        const active = document.activeElement;
+        const active = this.worksheet.selection.getActiveElement();
         if (active && element.contains(active)) {
             this.focusTable();
         }
@@ -1379,7 +1379,7 @@ export class RowSource {
     restoreFocus() {
         const worksheet = this.worksheet;
         const range = worksheet.selection.range;
-        if (!this.focusLost || document.activeElement !== worksheet.table || !range) {
+        if (!this.focusLost || worksheet.selection.getActiveElement() !== worksheet.table || !range) {
             return;
         }
         const [x, y] = this.shownCell(range[0], range[1]);
@@ -1388,7 +1388,7 @@ export class RowSource {
         if (record && shows(record.element)) {
             record.element.focus({ preventScroll: true });
             // A cell that is not the tab stop yet cannot get the focus, for example a frozen row before its selection
-            this.focusLost = document.activeElement !== record.element;
+            this.focusLost = worksheet.selection.getActiveElement() !== record.element;
         }
     }
 
@@ -1493,7 +1493,7 @@ export class RowSource {
         this.clearMerges();
         for (const y of rows) {
             const old = worksheet.rows[y].element;
-            const focused = !!document.activeElement && old.contains(document.activeElement);
+            const focused = old.contains(worksheet.selection.getActiveElement());
             if (worksheet.editor.isOpen() && old.contains(worksheet.editor.cell)) {
                 worksheet.editor.detach();
             }
@@ -1606,7 +1606,7 @@ export class RowSource {
         if (worksheet.editor.isOpen()) {
             worksheet.editor.detach();
         }
-        if (document.activeElement && worksheet.tbody.contains(document.activeElement)) {
+        if (worksheet.tbody.contains(worksheet.selection.getActiveElement())) {
             this.focusTable();
         }
         // The table can have more frozen rows than freezeRows now, so the rows come from the table

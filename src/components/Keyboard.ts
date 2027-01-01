@@ -1,21 +1,8 @@
-import libraryBase from '../utils/libraryBase.js';
 import { translate } from '../utils/dictionary.js';
 import { copyControls, cutControls, pasteControls } from '../events/clipboard.js';
 import { isCtrl } from '../events/helpers.js';
 import type { EditingWorksheet, SelectedWorksheet, TargetEvent, Worksheet } from '../types/internal';
 import { askConfirm } from '../utils/dialogs.js';
-
-/** The position nearest to `from` that shows, of `count` positions, or null. */
-function nearest(from: number, count: number, shows: (index: number) => boolean) {
-    for (let distance = 0; distance <= Math.max(from, count); distance++) {
-        for (const index of [from - distance, from + distance]) {
-            if (index >= 0 && index < count && shows(index)) {
-                return index;
-            }
-        }
-    }
-    return null;
-}
 
 /**
  * Type text at the caret of a focused field with the insertText command, as the user does. False when the browser does
@@ -175,31 +162,6 @@ export class Keyboard {
     }
 
     /**
-     * Run an undo or a redo, which can remove the selected rows or columns. The keys need a selection, so the nearest cell that
-     * shows gets it, and the next key works too.
-     */
-    private keepSelection(change: () => void) {
-        const worksheet = this.worksheet;
-        const { selection } = worksheet;
-        const before = selection.range;
-        change();
-        // The row source mode inserts and removes no rows and columns
-        if (!before || selection.range || worksheet.rowSource || libraryBase.jspreadsheet.current !== worksheet) {
-            return;
-        }
-        const { results } = worksheet.view;
-        const x = nearest(
-            before[0],
-            worksheet.headers.length,
-            (i) => worksheet.options.columns[i]?.type !== 'hidden' && worksheet.cols[i].colElement.style.display !== 'none'
-        );
-        const y = nearest(before[1], worksheet.rows.length, (j) => worksheet.rows[j].element.style.display !== 'none' && (!results || results.includes(j)));
-        if (x !== null && y !== null) {
-            worksheet.updateSelectionFromCoords(x, y);
-        }
-    }
-
-    /**
      * Ctrl or Cmd with a letter: select all, save, redo, undo, copy, cut and paste.
      */
     private shortcutKeys(e: TargetEvent<KeyboardEvent>) {
@@ -216,11 +178,11 @@ export class Keyboard {
             e.preventDefault();
         } else if (e.which === 89) {
             // Ctrl + Y
-            this.keepSelection(() => worksheet.redo());
+            worksheet.selection.keep(() => worksheet.redo());
             e.preventDefault();
         } else if (e.which === 90) {
             // Ctrl + Z
-            this.keepSelection(() => worksheet.undo());
+            worksheet.selection.keep(() => worksheet.undo());
             e.preventDefault();
         } else if (e.which === 67) {
             // Ctrl + C

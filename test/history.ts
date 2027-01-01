@@ -886,6 +886,50 @@ describe('The undo of a worksheet with spare rows and columns', () => {
         expect(undone).to.eql([undefined, 'setValue']);
     });
 
+    it('takes the spare row back when a handler corrects the value of its own cell', () => {
+        const [worksheet] = jspreadsheet(root, {
+            worksheets: [{ data: [['a']], minSpareRows: 1 }],
+            onchange(instance, cell, x, y, value) {
+                const text = String(value).toUpperCase();
+                if (value !== text) {
+                    instance.setValueFromCoords(Number(x), Number(y), text);
+                }
+            },
+        });
+        const states = [worksheet.getData()];
+        for (const cell of ['A2', 'A3', 'A4']) {
+            worksheet.setValue(cell, 'x');
+            states.push(worksheet.getData());
+        }
+        expect(states[3]).to.eql([['a'], ['X'], ['X'], ['X'], ['']]);
+        for (const state of states.slice(0, 3).reverse()) {
+            worksheet.undo();
+            expect(worksheet.getData()).to.eql(state);
+        }
+        for (const state of states.slice(1)) {
+            worksheet.redo();
+            expect(worksheet.getData()).to.eql(state);
+        }
+    });
+
+    it('adds no spare row when shiftColumns dropped the change that needs it', () => {
+        const records: unknown[] = [];
+        const [worksheet] = jspreadsheet(root, {
+            worksheets: [{ data: [['a', 'b']], minSpareRows: 1 }],
+            onundo: (instance, record) => void records.push(record),
+            onredo: (instance, record) => void records.push(record),
+        });
+        worksheet.setValue('B2', 'x');
+        worksheet.undo();
+        records.length = 0;
+        worksheet.shiftColumns(1, 1, false);
+        expect(worksheet.history.canRedo()).to.equal(false);
+        worksheet.undo();
+        worksheet.redo();
+        expect(worksheet.getData()).to.eql([['a'], ['']]);
+        expect(records).to.eql([undefined, undefined]);
+    });
+
     it('gives the exact table of each step back with an undo and a redo', () => {
         const [worksheet] = jspreadsheet(root, {
             worksheets: [
@@ -963,6 +1007,19 @@ describe('Ctrl+Z and Ctrl+Y', () => {
             ['a', 'x', ''],
             ['', '', ''],
         ]);
+    });
+
+    it('work after the undo button of the toolbar removes the selected row', async () => {
+        const [worksheet] = jspreadsheet(root, { toolbar: true, worksheets: [{ data: [['a'], ['b']] }] });
+        await new Promise((resolve) => setTimeout(resolve));
+        worksheet.setValue('A1', 'x');
+        worksheet.insertRow();
+        worksheet.updateSelectionFromCoords(0, 2, 0, 2);
+        root.querySelector<HTMLElement>('.jss_toolbar [aria-label="Undo"]')!.click();
+        expect(worksheet.getData()).to.eql([['x'], ['b']]);
+        expect(worksheet.getSelection()).to.eql([0, 1, 0, 1]);
+        worksheet.element.dispatchEvent(new window.KeyboardEvent('keydown', { keyCode: 90, which: 90, ctrlKey: true, bubbles: true }));
+        expect(worksheet.getValue('A1')).to.equal('a');
     });
 
     it('select a cell that shows after an undo that removes the selected row', async () => {

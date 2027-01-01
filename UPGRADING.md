@@ -1524,7 +1524,7 @@ them again. Before, they had their own step. So the first Ctrl+Z after an edit i
 which the worksheet added again at once, and a redo added one row more. `onundo` and `onredo` do not occur for these rows and
 columns any more, and the spare rows and columns of new data have no step.
 
-After Ctrl+Z or Ctrl+Y removes the selected row or column, the nearest cell that shows is selected. Before, no cell was selected, so
+After Ctrl+Z, Ctrl+Y or a button of the toolbar removes the selected row or column, the nearest cell that shows is selected. Before, no cell was selected, so
 the next Ctrl+Z did nothing. `undo()` and `redo()` still remove this selection.
 
 `paste` returns `false` and changes nothing for a place before the first row or column. Before, it threw an error.
