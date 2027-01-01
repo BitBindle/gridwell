@@ -1178,6 +1178,21 @@ formulas that it names. Before, a formula that depends on the cell in several wa
 - A formula with a range calculates again after a sort or a move changes the cells of the range. So does a footer.
   After an insert of a row or a column in the range, the formula also follows the new cells.
 
+## A formula calculates once after a change of many cells
+
+A `setValue` of many cells, a paste, a fill, an undo and a redo now change all their cells first. Then each formula that
+names one of these cells, directly or through other formulas, calculates once. Before, the formulas calculated after each
+changed cell, so a formula with a sum of 100 changed cells calculated 100 times.
+
+- The `onbeforechange` and `onchange` of the formulas occur after those of all changed cells, and once for each formula.
+  A formula shows its old result in the `onchange` of the changed cells. Use `onafterchanges` to read the results.
+- The records of `onafterchanges` and of the history have the changed cells first, then each formula once.
+- A changed cell whose new value is a formula occurs a second time only when a cell that it names changes after it.
+- An undo does not write the formulas that only calculated again. So when a handler of the change replaced such a formula,
+  which is a change with its own history record, a second undo gives the formula back.
+- The undo and the redo of a paste also give the read-only cells their styles. Before, they removed these styles, or kept
+  them when the paste changed no value.
+
 ## A formula follows the cells that a merged range covers
 
 `setMerge`, `replaceMerges` and their undo change the values of covered cells. The formulas that read these cells now

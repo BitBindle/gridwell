@@ -1,9 +1,18 @@
 import { shiftRecords, type Shift } from '../utils/historyShift.js';
 import { injectArray } from '../utils/internalHelpers.js';
-import type { WorksheetHistoryRecord, Worksheet } from '../types/internal';
+import { isFormula } from '../utils/values.js';
+import type { HistoryCellChange, WorksheetHistoryRecord, Worksheet } from '../types/internal';
 
 /** 1 removes the rows or columns of the record, 0 inserts them again. */
 type HistoryProcess = 0 | 1;
+
+/**
+ * Whether a record of setValue changed its cell. A formula that only calculated again kept its text, and it calculates
+ * again after the cells that it names have their values.
+ */
+function isChange(record: HistoryCellChange) {
+    return record.value !== record.oldValue || !isFormula(record.value);
+}
 
 /**
  * The undo history of a worksheet: the records of the changes, the position of undo and redo in them, and the flag that
@@ -411,16 +420,15 @@ export class History {
                 worksheet.view.updateOrder(rows);
             } else if (historyRecord.action === 'setValue') {
                 // The last change first, because a call of setValue can change a cell twice
-                for (const record of [...historyRecord.records].reverse()) {
+                for (const record of historyRecord.records.filter(isChange).reverse()) {
                     records.push({
                         x: record.x,
                         y: record.y,
                         value: record.oldValue,
                     });
-
-                    if (historyRecord.oldStyle) {
-                        worksheet.resetStyle(historyRecord.oldStyle);
-                    }
+                }
+                if (historyRecord.oldStyle) {
+                    worksheet.styles.reset(historyRecord.oldStyle, true, true);
                 }
                 // Update records
                 worksheet.setValue(records);
@@ -503,12 +511,10 @@ export class History {
                 worksheet.view.updateOrderArrow(historyRecord.column, historyRecord.order);
                 worksheet.view.updateOrder(historyRecord.rows);
             } else if (historyRecord.action === 'setValue') {
-                worksheet.setValue(historyRecord.records);
+                worksheet.setValue(historyRecord.records.filter(isChange));
                 // Redo for changes in cells
-                for (const record of historyRecord.records) {
-                    if (historyRecord.oldStyle) {
-                        worksheet.resetStyle(historyRecord.newStyle!);
-                    }
+                if (historyRecord.newStyle) {
+                    worksheet.styles.reset(historyRecord.newStyle, true, true);
                 }
                 // Update selection
                 if (historyRecord.selection) {

@@ -216,8 +216,9 @@ export class Styles {
      * Remove the style of cells.
      * @param o - The cells, as the keys.
      * @param ignoreHistoryAndEvents - Add no history. The onchangestyle event still occurs.
+     * @param force - Also give read-only cells their new style, for the undo of a paste.
      */
-    reset(o: Record<string, string | string[]>, ignoreHistoryAndEvents?: boolean) {
+    reset(o: Record<string, string | string[]>, ignoreHistoryAndEvents?: boolean, force = false) {
         const worksheet = this.worksheet;
 
         for (const key of Object.keys(o)) {
@@ -228,6 +229,6 @@ export class Styles {
                 worksheet.rowSource?.texts.styled(key);
             }
         }
-        worksheet.setStyle(o, null, null, false, ignoreHistoryAndEvents);
+        worksheet.setStyle(o, null, null, force, ignoreHistoryAndEvents);
     }
 }
