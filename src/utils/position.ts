@@ -57,20 +57,28 @@ export function clippedWidth(cell: HTMLElement) {
     return cell.classList.contains('jss_clipped') ? parseFloat(cell.style.getPropertyValue('--jss-clipped')) || 0 : 0;
 }
 
-/** Whether the text of an element wraps. */
-function wrapsText(element: Element) {
-    return !['nowrap', 'pre'].includes(getComputedStyle(element).whiteSpace);
+/** The elements without text of their own, whose inside does not change when the text before them moves. */
+const replaced = new Set(['IMG', 'INPUT', 'BUTTON', 'SELECT', 'TEXTAREA', 'CANVAS', 'VIDEO', 'SVG']);
+
+/** Whether an element in a clipped cell, or the cell, has only lines that can move to the right without another break. */
+function isOneLine(element: Element) {
+    const name = element.tagName.toUpperCase();
+    if (element.parentElement?.closest('svg, select') || replaced.has(name)) {
+        return true;
+    }
+    const { display, whiteSpace } = getComputedStyle(element);
+    return name !== 'BR' && whiteSpace === 'nowrap' && ['inline', 'block', 'list-item', 'table-cell', 'none'].includes(display);
 }
 
 /**
- * Mark a clipped cell whose text wraps, after a change of its content or its white-space, which can also come from a style
- * sheet of the application or from an element in the cell. Its text keeps its lines, so the row keeps its height.
+ * Mark a clipped cell with content that cannot move into the part that shows, after a change of its content or its style: a
+ * text that wraps or has several lines, or a layout such as a flex box. Such content keeps its place in the cell, because
+ * the height of the row would change with the scroll.
  */
 export function markClippedLines(cell: HTMLElement) {
-    if (cell.classList.contains('jss_clipped')) {
-        // An open editor is not the content
-        const content = cell.classList.contains('editor') ? [] : Array.from(cell.querySelectorAll('*'));
-        cell.classList.toggle('jss_clipped_lines', [cell, ...content].some(wrapsText));
+    // The end of the edit marks the cell
+    if (cell.classList.contains('jss_clipped') && !cell.classList.contains('jss_editing')) {
+        cell.classList.toggle('jss_clipped_lines', ![cell, ...cell.querySelectorAll('*')].every(isOneLine));
     }
 }
 

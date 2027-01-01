@@ -7,7 +7,7 @@ import { Calendar, type CalendarOptions } from '../utils/calendar.js';
 import { createRichText, getRichText } from '../utils/richText.js';
 import { ImageUpload, type ImageUploadElement } from '../utils/imageUpload.js';
 import type { Worksheet } from '../types/internal';
-import { clippedWidth } from '../utils/position.js';
+import { clippedWidth, markClippedLines } from '../utils/position.js';
 import { toGrid, toScreen } from '../utils/zoom.js';
 import type jspreadsheet from '../jspreadsheet';
 
@@ -99,6 +99,7 @@ export class Editor {
     /** Keep the cell that an editor opens on. */
     start(cell: HTMLTableCellElement, x: number, y: number) {
         this.cell = cell;
+        cell.classList.add('jss_editing');
         this.html = cell.innerHTML;
         this.x = x;
         this.y = y;
@@ -154,6 +155,10 @@ export class Editor {
 
     /** Forget the cell when its editor closes, or when the column type has no editor to keep open. */
     end() {
+        if (this.cell) {
+            this.cell.classList.remove('jss_editing');
+            markClippedLines(this.cell);
+        }
         this.cell = null;
         this.html = '';
         this.x = -1;

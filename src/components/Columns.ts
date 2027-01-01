@@ -1493,13 +1493,15 @@ export class Columns {
         if (before === hidden && (hidden > 0 || !cell.classList.contains('jss_clipped'))) {
             return;
         }
-        cell.classList.toggle('jss_clipped', hidden > 0);
-        cell.classList.remove('jss_clipped_lines');
-        markClippedLines(cell);
         if (hidden > 0) {
             cell.style.setProperty('--jss-clipped', `${hidden}px`);
+            if (!before) {
+                cell.classList.add('jss_clipped');
+                markClippedLines(cell);
+            }
         } else {
             cell.style.removeProperty('--jss-clipped');
+            cell.classList.remove('jss_clipped', 'jss_clipped_lines');
         }
         // An open editor keeps its right edge
         const editor = cell === this.worksheet.editor.cell ? (cell.firstElementChild as HTMLElement | null) : null;

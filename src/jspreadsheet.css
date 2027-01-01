@@ -1300,58 +1300,52 @@
 }
 
 /* A merged range over frozen and other columns after a scroll. Its other columns scroll under the frozen columns, so its
-   left part, --jss-clipped wide, does not show. A text that wraps keeps its lines, so the height of the row does not change
-   with the scroll. The other sides get no clip, for the shadow. */
+   left part, --jss-clipped wide, does not show. The other sides get no clip, for the shadow. */
 .jss_worksheet > tbody > tr > td.jss_clipped {
     clip-path: inset(-10px -10px -10px var(--jss-clipped));
 }
 
-/* Also over a padding in the style of the cell, which would leave the text in the part that does not show */
+/* A text on one line moves into the part that shows. An indent keeps the width of the content, which a padding would change.
+   Other content keeps its place, so the height of the row does not change with the scroll. */
 .jss_worksheet > tbody > tr > td.jss_clipped:not(.jss_clipped_lines) {
-    padding-left: calc(var(--jss-clipped) + 4px) !important;
+    text-indent: var(--jss-clipped) !important;
 }
 
-/* The left border of the part that shows */
+/* The left border of the cell, also that of a selection or a copy, at the part that shows */
 .jss_worksheet > tbody > tr > td.jss_clipped::before {
     content: '';
     position: absolute;
     top: 0;
     right: 0;
     bottom: 0;
-    left: calc(var(--jss-clipped) - 1px);
-    border-left: 1px solid var(--border_color, #ccc);
+    left: calc(var(--jss-clipped) - 1px) !important;
+    border-left: inherit;
     pointer-events: none;
 }
 
-.jss_worksheet > tbody > tr > td.jss_clipped.selection-left::before {
-    border-left: 1px dotted var(--border_color_highlighted, #000);
-}
-
-.jss_worksheet > tbody > tr > td.jss_clipped.highlight-left::before {
-    border-left: 1px solid var(--border_color_highlighted, #000);
-}
-
 /* A list or a picker of an editor is larger than its cell, so nothing clips it. The part of the cell under the frozen
-   columns is transparent, and a press on it is a press on the frozen columns. */
-.jss_worksheet > tbody > tr > td.jss_clipped.editor {
+   columns is a transparent border, and a press on it is a press on the frozen columns. */
+.jss_worksheet > tbody > tr > td.jss_clipped.jss_editing {
     clip-path: none;
-    padding-left: var(--jss-clipped) !important;
-    border-color: transparent;
-    background: none !important;
+    text-indent: 0 !important;
+    border-color: transparent !important;
+    border-left: var(--jss-clipped) solid transparent !important;
+    background-clip: padding-box !important;
     box-shadow: none !important;
     pointer-events: none;
 }
 
 /* The border of the selection is around the part that shows */
-.jss_worksheet > tbody > tr > td.jss_clipped.editor::before {
+.jss_worksheet > tbody > tr > td.jss_clipped.jss_editing::before {
     top: -1px;
     right: -1px;
     bottom: -1px;
+    left: -1px !important;
     border: 1px solid var(--border_color_highlighted, #000) !important;
     background: none !important;
 }
 
-.jss_worksheet > tbody > tr > td.jss_clipped.editor > * {
+.jss_worksheet > tbody > tr > td.jss_clipped.jss_editing > * {
     pointer-events: auto;
 }
 

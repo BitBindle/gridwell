@@ -1145,11 +1145,13 @@ in place, and the part over its other columns scrolls away under them. Before, t
 columns that are not in the range, and at the end of the scroll it moved out of its place or made the content wider.
 
 After a scroll, the first cell of such a range has the class `jss_clipped`, and `--jss-clipped` in its `style` has the
-width of the part that does not show. An application that reads the `padding` or the `clip-path` of the cells sees that of
-this class, also for a cell with a `padding-left` in its own style.
+width of the part that does not show. The class sets `clip-path` and `text-indent`, also over a `text-indent` in the style of
+the cell. An element in the cell with a fixed position that is larger than the cell is clipped too, except while the cell has
+an open editor. Such a cell has the class `jss_editing`, as each cell with an open editor.
 
-Text that wraps keeps its lines, so that the height of the row does not change with the scroll. Its left part scrolls away
-with the columns, and a short text does not show when the scroll is wider than it.
+A text on one line stays in the part that shows. Other content keeps its place in the range, so that the height of the row
+does not change with the scroll: a text that wraps or has several lines, a layout such as a flex box, and a block without
+text. Its left part scrolls away with the columns, and narrow content does not show when the scroll is wider than it.
 
 ## The styles of a frozen cell do not contain its place
 

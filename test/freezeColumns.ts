@@ -808,12 +808,71 @@ describe('A merged range over frozen and other columns (issue #309)', () => {
         expect(place(worksheet, 'A6')).to.eql(['120px', '', false]);
     });
 
+    // The rules of the style sheet, which the tests do not load
+    const addStyle = () => {
+        const sheet = document.createElement('style');
+        sheet.textContent = '.jss_worksheet td, .jss_worksheet td * { white-space: nowrap; }';
+        root.appendChild(sheet);
+    };
+
+    it('scrolls to a range when its frozen columns are hidden', () => {
+        const worksheet = create();
+        worksheet.hideColumn(1);
+        scroll(worksheet, 300);
+        expect(worksheet.getCell('B3').classList.contains('jss_clipped')).to.equal(true);
+        const content = worksheet.content.getBoundingClientRect();
+        // Column C starts under the frozen column
+        worksheet.headers[2].getBoundingClientRect = () => new window.DOMRect(content.left + 151 - 300, 0, 100, 25);
+
+        worksheet.updateSelectionFromCoords(0, 2, 0, 2);
+        worksheet.right();
+        expect(worksheet.selection.range!.map(Number)).to.eql([1, 2, 1, 2]);
+        expect(worksheet.content.scrollLeft).to.equal(0);
+        expect(worksheet.getCell('B3').classList.contains('jss_clipped')).to.equal(false);
+    });
+
+    it('marks content that an edit changes, and the cell of an open editor', () => {
+        const worksheet = create({
+            columns: [{}, { render: (cell, value) => (cell.innerHTML = `<div style="white-space: normal">${value}</div>`) }],
+        });
+        addStyle();
+        scroll(worksheet, 121);
+        const cell = worksheet.getCell('B3');
+        const state = () => ['jss_clipped_lines', 'jss_editing'].map((name) => cell.classList.contains(name));
+        expect(state()).to.eql([true, false]);
+        for (const save of [true, false]) {
+            worksheet.openEditor(cell);
+            expect(state()).to.eql([true, true]);
+            (cell.firstElementChild as HTMLInputElement).value = 'other';
+            scroll(worksheet, 101);
+            worksheet.closeEditor(cell, save);
+            expect(state()).to.eql([true, false]);
+            scroll(worksheet, 0);
+            expect(state()).to.eql([false, false]);
+            worksheet.openEditor(cell);
+            scroll(worksheet, 121);
+            worksheet.closeEditor(cell, save);
+            expect(state()).to.eql([true, false]);
+        }
+    });
+
+    it('keeps the place of content that has more than one line or a layout', () => {
+        const worksheet = create();
+        addStyle();
+        const cell = worksheet.getCell('B3');
+        const lines = (html: string) => {
+            scroll(worksheet, 0);
+            cell.innerHTML = html;
+            scroll(worksheet, 121);
+            return cell.classList.contains('jss_clipped_lines');
+        };
+        expect(['text', '<b>bold</b> text', '<div>text</div>', '<img alt="">', '<button>text</button>'].map(lines)).to.eql([false, false, false, false, false]);
+        expect(['a<br>b', '<div style="display: flex"><i>a</i></div>', '<span style="display: inline-block">a</span>'].map(lines)).to.eql([true, true, true]);
+    });
+
     it('marks the text that wraps, also after a change of the value or the style', () => {
         const worksheet = create();
-        // The rule of the style sheet, which the tests do not load
-        const sheet = document.createElement('style');
-        sheet.textContent = '.jss_worksheet td { white-space: nowrap; }';
-        root.appendChild(sheet);
+        addStyle();
         const lines = () => worksheet.getCell('B3').classList.contains('jss_clipped_lines');
         scroll(worksheet, 121);
         expect(lines()).to.equal(false);

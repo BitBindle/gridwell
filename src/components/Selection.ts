@@ -1,7 +1,7 @@
 import { getCellNameFromCoords } from '../utils/helpers.js';
 import { getColumnNameFromId, movedIndex } from '../utils/internalHelpers.js';
 import libraryBase from '../utils/libraryBase.js';
-import { isRendered } from '../utils/position.js';
+import { clippedWidth, isRendered } from '../utils/position.js';
 import { toGrid, toScreen } from '../utils/zoom.js';
 import type { WorksheetState, Worksheet, SelectedWorksheet } from '../types/internal';
 
@@ -2140,9 +2140,15 @@ export class Selection {
         // Direction Left or Up
         const reference = worksheet.records[worksheet.selection.range![3]][worksheet.selection.range![2]].element;
 
-        // Reference
+        // The first column of the cell that shows. A merged range can start in a hidden column.
+        let column = parseInt(reference.getAttribute('data-x'));
+        while (column < worksheet.headers.length - 1 && worksheet.headers[column].style.display === 'none') {
+            column++;
+        }
+
+        // Reference. Without a frozen column that shows, a clipped range is at the place of its first column.
         const referenceRect = reference.getBoundingClientRect();
-        const x2 = referenceRect.left;
+        const x2 = (clippedWidth(reference) ? worksheet.headers[column].getBoundingClientRect() : referenceRect).left;
         const y2 = referenceRect.top;
         const w2 = referenceRect.width;
         const h2 = referenceRect.height;
@@ -2183,7 +2189,7 @@ export class Selection {
         const left = x2 - x1 + worksheet.content.scrollLeft;
         const atLeft = Math.max(0, left - covered - toScreen(worksheet, 1));
 
-        if (parseInt(reference.getAttribute('data-x')) < worksheet.options.freezeColumns!) {
+        if (column < worksheet.options.freezeColumns!) {
             // A frozen column is always in the viewport, and so is a merged range that starts in one
         } else if (left < worksheet.content.scrollLeft + covered) {
             worksheet.content.scrollLeft = atLeft;
@@ -2191,5 +2197,7 @@ export class Selection {
             // A cell that is wider than the viewport shows its left part
             worksheet.content.scrollLeft = Math.min(atLeft, x - (w1 - 20));
         }
+        // The scroll event comes with the next frame, and an editor can open before it
+        worksheet.columns.placeScrolled();
     }
 }
