@@ -2,6 +2,7 @@ import libraryBase from '../utils/libraryBase.js';
 import { getColumnName } from '../utils/helpers.js';
 import { getColumnNameFromId, getIdFromColumnName } from '../utils/internalHelpers.js';
 import { isFormula, upperCaseNames } from '../utils/values.js';
+import { Errors } from '../utils/errors.js';
 import { renameInput } from '../utils/inputNames.js';
 import type { CellRecord, FormulaText, HistoryCellChange, MergeInfo, Worksheet } from '../types/internal';
 
@@ -1199,6 +1200,8 @@ export class Formulas {
      * moved. With `keepTexts`, their formulas keep their texts, else their references move as the other references do.
      * `removed` gives the rows (axis 1) or the columns (axis 0) that a delete removed, at their old positions: the formula
      * cells that it removed leave the chain. With `refErrors`, the references to the removed cells become #REF!.
+     * @param errors - Keeps an error of a handler of the editor, whose row can leave the frozen rows, until the end of the
+     * change. Without it, the update throws the error at its end.
      * @returns The formula cells whose texts the delete changed, at their positions before the delete, with their texts
      * before it. The undo of the delete gives them back.
      */
@@ -1208,7 +1211,8 @@ export class Formulas {
             column?: number;
             inserted?: { axis: 0 | 1; index: number; count: number; keepTexts?: boolean };
             removed?: Removed & { refErrors?: boolean };
-        } = {}
+        } = {},
+        errors?: Errors
     ): FormulaText[] {
         const worksheet = this.worksheet;
         if (worksheet.skipUpdateTableReferences) {
@@ -1464,7 +1468,8 @@ export class Formulas {
 
         // The frozen rows are the first rows. This comes after the cells know their new rows, because a row that leaves
         // the table saves and closes its editor.
-        worksheet.rowManager.updateFreeze();
+        const kept = errors ?? new Errors();
+        kept.run(() => worksheet.rowManager.updateFreeze());
 
         // The tab stop of the grid can be in a deleted row or column
         worksheet.selection.updateTabStop();
@@ -1474,6 +1479,9 @@ export class Formulas {
 
         // Update table with custom configuration if applicable
         worksheet.data.updateTable();
+        if (!errors) {
+            kept.throwFirst();
+        }
 
         return changed;
     }
