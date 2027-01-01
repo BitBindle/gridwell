@@ -551,8 +551,8 @@ export class Columns {
         }
 
         // A column outside the table moves nothing
-        o = Number(o);
-        d = Number(d);
+        o = parseInt(o);
+        d = parseInt(d);
         if (!worksheet.headers[o] || !worksheet.headers[d]) {
             return false;
         }

@@ -598,6 +598,7 @@ describe('A move to or from a place outside the table', () => {
             [-1, 1],
             [1, -1],
             [NaN, 1],
+            [1, NaN],
         ]) {
             expect(worksheet.moveRow(from, to)).to.equal(false);
             expect(worksheet.moveColumn(from, to)).to.equal(false);

@@ -1357,10 +1357,14 @@ covered cell.
 
 - A formula in a column with the type `hidden` shows its result from the build, and calculates when a cell that it names changes.
   Before, its cell had the text of the formula until another formula named it or its value changed. `getValue`, `getData` and the
-  other methods with `processed: true` give the result now, and the mask of the column applies.
+  other methods with `processed: true` give the result now, and the mask of the column applies. So `onbeforeformula` and a
+  `formulaEngine` of the application get the formulas of hidden columns too.
 - A formula that names a cell after the last row or column calculates when `insertRow` or `insertColumn` adds this cell with a
   value, and when an undo removes it.
+- The undo of an insert in the middle of a range, such as `A1:A3`, gives its formula the result of the old range again. Before, the
+  formula kept the result with the new cell.
 
 ## The undo of deleteColumn keeps the state of the cells
 
-The cells of the column are read-only again when they were before, and a dropdown cell has its arrow again.
+The cells of the column have their class names again: they are read-only when they were before, and a dropdown cell has its arrow,
+a cell with a comment its marker, and a sorted column the arrow of its header. The classes of `options.classes` come back too.

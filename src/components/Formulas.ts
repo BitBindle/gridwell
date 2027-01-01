@@ -424,8 +424,9 @@ export class Formulas {
      * cell twice.
      * @param names - The names of the cells. One that names itself or another one is in the result too.
      * @param isFormulaCell - Whether a dependent of a cell is still a formula. Others end the walk.
+     * @param formulas - The names of formula cells that are in the result too.
      */
-    private getDependents(names: string[], isFormulaCell: (dependent: string, cell: string) => boolean) {
+    private getDependents(names: string[], isFormulaCell: (dependent: string, cell: string) => boolean, formulas: string[] = []) {
         const order: string[] = [];
         const entered = new Set<string>();
         // The cells in progress, each with its dependents that the walk did not enter yet. The last cell to end comes first,
@@ -433,7 +434,7 @@ export class Formulas {
         const open: { name: string | null; next: string[] }[] = [{ name: null, next: [] }];
         const dependentsOf = (name: string) => (this.chain[name] || []).filter((dependent) => isFormulaCell(dependent, name));
         // Cells that changed together often have the same dependents
-        open[0].next = [...new Set(names.flatMap(dependentsOf))];
+        open[0].next = [...new Set([...formulas, ...names.flatMap(dependentsOf)])];
         while (open.length) {
             const { name, next } = open[open.length - 1];
             const dependent = next.pop();
@@ -463,8 +464,12 @@ export class Formulas {
         return true;
     }
 
-    /** Show again the result of each formula that names one of the cells, directly or through other formulas. */
-    showDependents(names: string[]) {
+    /**
+     * Show again the result of each formula that names one of the cells, directly or through other formulas.
+     * @param names - The names of the cells.
+     * @param formulas - The names of formula cells that show their results again too. Each formula calculates once.
+     */
+    showDependents(names: string[], formulas: string[] = []) {
         const { options, cells } = this.worksheet;
         const isFormulaCell = (name: string) => {
             const [x, y] = getIdFromColumnName(name);
@@ -474,7 +479,7 @@ export class Formulas {
             // A cell that has no formula any more stays in the chain until the next change, also when its row is deleted
             return isFormula(options.data[y]?.[x]);
         };
-        for (const name of this.getDependents(names, isFormulaCell)) {
+        for (const name of this.getDependents(names, isFormulaCell, formulas)) {
             const [x, y] = getIdFromColumnName(name);
             cells.showValue(x, y);
         }
@@ -896,10 +901,12 @@ export class Formulas {
      * formulas that name them. The cells of the range that are new to the formula get their place in the chain.
      * @param firstColumn - The first column of the cells that moved.
      * @param firstRow - The first row of the cells that moved.
-     * @param inserted - The new rows or columns of an insert. The other ranges keep their cells then.
+     * @param inserted - The new rows or columns of an insert. The other ranges keep their cells then. With the count 0, the place
+     * where the undo of an insert removed them.
+     * @param changed - The names of other cells that changed. The formulas that name them show their results too.
      */
-    private showRanges(firstColumn: number, firstRow: number, inserted?: { axis: 0 | 1; index: number; count: number }) {
-        const { options, records, cells } = this.worksheet;
+    private showRanges(firstColumn: number, firstRow: number, inserted?: { axis: 0 | 1; index: number; count: number }, changed: string[] = []) {
+        const { options, records } = this.worksheet;
 
         function hasOtherCells(formula: string) {
             for (const [, from, to] of formula.replace(/"(?:[^"]|"")*"|\$/g, '').matchAll(/([A-Z]+[0-9]+):([A-Z]+[0-9]+)/g)) {
@@ -922,12 +929,11 @@ export class Formulas {
             // The row source mode has rows without values
             for (const [x, value] of (row || []).entries()) {
                 if (isFormula(value) && `${value}`.includes(':') && records[y]?.[x] && hasOtherCells(`${value}`)) {
-                    cells.showValue(x, y);
                     names.push(getColumnNameFromId([x, y]));
                 }
             }
         }
-        this.showDependents(names);
+        this.showDependents(changed, names);
         if (!inserted && options.footers) {
             this.setFooter();
         }
@@ -1166,10 +1172,11 @@ export class Formulas {
                 changed = this.updateFormulas(affectedTokens, keepsText, this.shiftOf(inserted, removed), removed?.refErrors ? removed : undefined);
             }
 
+            // The changed cells that a formula names outside the table: an insert adds them, and its undo removes them
+            const named: string[] = [];
+
             // The formulas of the new cells calculate again at their positions, and get their place in the chain
             if (inserted) {
-                // The new cells that a formula named before, for example the first row after the table
-                const named: string[] = [];
                 const rows = inserted.axis === 1 ? [inserted.index, inserted.index + inserted.count] : [0, worksheet.options.data.length];
                 const columns = inserted.axis === 0 ? [inserted.index, inserted.index + inserted.count] : [0, worksheet.options.data[0]?.length || 0];
                 for (let j = rows[0]; j < Math.min(rows[1], worksheet.options.data.length); j++) {
@@ -1183,22 +1190,22 @@ export class Formulas {
                         }
                     }
                 }
+            }
+
+            // The undo of an insert gives no #REF!, and a delete shows the results that it changed already
+            const undone = removed && !removed.refErrors;
+            if (undone) {
+                for (const name of Object.keys(this.chain)) {
+                    const [x, y] = getIdFromColumnName(name);
+                    if (gone.has(name) && !worksheet.records[y]?.[x]) {
+                        named.push(name);
+                    }
+                }
+            }
+            if (this.keepsTexts()) {
                 this.showDependents(named);
-            }
-
-            // The undo of an insert keeps the formula texts, and a formula can name a removed cell that is outside the table now
-            if (removed && !removed.refErrors) {
-                this.showDependents(
-                    Object.keys(this.chain).filter((name) => {
-                        const [x, y] = getIdFromColumnName(name);
-                        return gone.has(name) && !worksheet.records[y]?.[x];
-                    })
-                );
-            }
-
-            // A delete shows the results that it changed already
-            if (!from.removed && !this.keepsTexts()) {
-                this.showRanges(firstColumn, firstRow, inserted);
+            } else if (!removed || undone) {
+                this.showRanges(firstColumn, firstRow, undone ? { axis: removed.axis, index: removed.index, count: 0 } : inserted, named);
             }
 
             // Update meta data
