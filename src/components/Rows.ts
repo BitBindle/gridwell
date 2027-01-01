@@ -1,5 +1,5 @@
 import { translate } from '../utils/dictionary.js';
-import { getColumnNameFromId, toNumber } from '../utils/internalHelpers.js';
+import { toNumber } from '../utils/internalHelpers.js';
 import type jspreadsheet from '../jspreadsheet';
 import type { Worksheet, WorksheetHistoryRecord } from '../types/internal';
 import { toGrid } from '../utils/zoom.js';
@@ -1151,11 +1151,8 @@ export class Rows {
         const worksheet = this.worksheet;
 
         for (let i = 0; i < worksheet.headers.length; i++) {
-            // Update cell
-            const columnName = getColumnNameFromId([i, rowNumber]);
-            // Set value
             if (data[i] != null) {
-                worksheet.setValue(columnName, data[i]!, force);
+                worksheet.setValueFromCoords(i, parseInt(rowNumber), data[i]!, force);
             }
         }
     }

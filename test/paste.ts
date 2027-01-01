@@ -888,6 +888,64 @@ describe('onpaste', () => {
     }
 });
 
+describe('onpaste with a handler that changes the worksheet', () => {
+    for (const [name, change, cells, at] of [
+        ['moves the cell', (worksheet: Worksheet) => worksheet.insertColumn(1, 0, true), ['C2 x', 'B3 y'], 1],
+        ['moves the cells before the second change', (worksheet: Worksheet) => worksheet.insertRow(1, 0, true), ['B3 x', 'B4 y'], 2],
+        ['deletes the cell', (worksheet: Worksheet) => worksheet.deleteRow(1), ['B3 y'], 1],
+        [
+            'calls setData',
+            (worksheet: Worksheet) =>
+                worksheet.setData([
+                    ['a', 'b'],
+                    ['c', 'd'],
+                    ['e', 'f'],
+                    ['g', 'h'],
+                ]),
+            ['B2 x', 'B3 y'],
+            1,
+        ],
+    ] as [string, (worksheet: Worksheet) => void, string[], number][]) {
+        it(`names the cells that have the values after a handler ${name}`, () => {
+            const items: string[] = [];
+            let count = 0;
+            const [worksheet] = jspreadsheet(root, {
+                worksheets: [{ minDimensions: [2, 4] }],
+                onbeforechange: (instance) => {
+                    if (++count === at) {
+                        change(instance as Worksheet);
+                    }
+                },
+                onpaste: (instance, pasted) => {
+                    for (const { x, y, value } of pasted) {
+                        items.push(`${jspreadsheet.helpers.getCellNameFromCoords(x, y)} ${value}`);
+                        expect(instance.getValueFromCoords(x, y)).to.equal(value);
+                    }
+                },
+            });
+            worksheet.paste(1, 1, 'x\ny');
+            expect(items).to.eql(cells);
+        });
+    }
+
+    it('names the first cell of a merged range outside the window of the row source mode', () => {
+        const items: string[] = [];
+        const [worksheet] = jspreadsheet(root, {
+            worksheets: [
+                {
+                    rowSource: { count: 200, row: (y) => [`a${y}`, `b${y}`, `c${y}`, `d${y}`] },
+                    columns: [{}, { type: 'hidden' }, {}, {}],
+                    tableOverflow: true,
+                    mergeCells: { B150: [2, 1] },
+                },
+            ],
+            onpaste: (instance, pasted) => void items.push(...pasted.map(({ x, y, value }) => `${jspreadsheet.helpers.getCellNameFromCoords(x, y)} ${value}`)),
+        });
+        worksheet.paste(0, 149, '1\t2\t3');
+        expect(items).to.eql(['A150 1', 'B150 2', 'D150 3']);
+    });
+});
+
 describe('Paste in a calendar column', () => {
     it('reads a date with the format of the column that gets the value, not of the column at its position in the text', () => {
         const worksheet = jspreadsheet(root, {

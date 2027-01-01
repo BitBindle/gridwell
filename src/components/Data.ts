@@ -1,4 +1,4 @@
-import { getIdFromColumnName } from '../utils/internalHelpers.js';
+import { getIdFromColumnName, isCellName } from '../utils/internalHelpers.js';
 import { getCoordsFromRange } from '../utils/helpers.js';
 import type { CellRecord, HistoryCellChange, Worksheet } from '../types/internal';
 import { RowSource, checkMerges, forEachRecordRow, optionSpans, reportRefusedMerges } from './RowSource.js';
@@ -274,8 +274,10 @@ export class Data {
         const cells: [number, number, CellValue | undefined][] = [];
         for (const item of typeof cell === 'string' || 'getAttribute' in cell ? [cell] : Object.values(cell)) {
             if (typeof item === 'string') {
-                const columnId = getIdFromColumnName(item);
-                cells.push([columnId[0], columnId[1], value]);
+                if (isCellName(item)) {
+                    const columnId = getIdFromColumnName(item);
+                    cells.push([columnId[0], columnId[1], value]);
+                }
             } else if ('getAttribute' in item) {
                 const x = item.getAttribute('data-x');
                 const y = item.getAttribute('data-y');

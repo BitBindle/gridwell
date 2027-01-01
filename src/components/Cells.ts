@@ -759,8 +759,8 @@ export class Cells {
     ) {
         const worksheet = this.worksheet;
 
-        // A cell that the worksheet does not have, or that a handler of an earlier change deleted. In the row source mode, a row outside the window has no record: the
-        // application keeps its values.
+        // A cell that the worksheet does not have, or that a handler of an earlier change deleted. In the row source mode, a row
+        // outside the window has no record: the application keeps its values.
         if (!worksheet.records[y]?.[x]) {
             return null;
         }

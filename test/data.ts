@@ -430,6 +430,17 @@ describe('setData with more columns than the worksheet has', () => {
 });
 
 describe('A change of a cell that the worksheet does not have', () => {
+    it('does not change the cells of another row or column in a large worksheet', () => {
+        const getRows = () => Array.from({ length: 130 }, (_, y) => ['a', 'b', 'c'].map((name) => `${name}${y}`));
+        const [worksheet] = jspreadsheet(root, { worksheets: [{ data: getRows() }] });
+        const values = getRows().map((row, y) => `x${y}`);
+        for (const index of [-1, -5, NaN, 130]) {
+            worksheet.setColumnData(index, values);
+            worksheet.setRowData(index, values);
+        }
+        expect(worksheet.getData()).to.eql(getRows());
+    });
+
     it('changes only the other cells', () => {
         const changes: unknown[] = [];
         const [worksheet] = jspreadsheet(root, {
@@ -441,6 +452,7 @@ describe('A change of a cell that the worksheet does not have', () => {
         worksheet.setValueFromCoords(-1, 0, 'x');
         worksheet.setRowData(3, ['x', 'x']);
         worksheet.setColumnData(7, ['x']);
+        worksheet.setValue(['A0', 'A-1', 'A1:B1', '1', '10', ''], 'x');
         expect(changes).to.eql([]);
         worksheet.setValue(['C1', 'B1', 'A2'], 'y');
         expect(changes).to.eql([[1, 0, 'y']]);

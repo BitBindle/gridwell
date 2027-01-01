@@ -1,6 +1,6 @@
 import { translate } from '../utils/dictionary.js';
 import { getColumnName } from '../utils/helpers.js';
-import { getColumnNameFromId, getIdFromColumnName, injectArray, toNumber } from '../utils/internalHelpers.js';
+import { getIdFromColumnName, injectArray, toNumber } from '../utils/internalHelpers.js';
 import { setHeaderRole } from './Accessibility.js';
 import type jspreadsheet from '../jspreadsheet';
 import type { ColumnFilter, Worksheet, WorksheetHistoryRecord } from '../types/internal';
@@ -1091,11 +1091,8 @@ export class Columns {
         const worksheet = this.worksheet;
 
         for (let j = 0; j < worksheet.rows.length; j++) {
-            // Update cell
-            const columnName = getColumnNameFromId([colNumber, j]);
-            // Set value
             if (data[j] != null) {
-                worksheet.setValue(columnName, data[j]!, force);
+                worksheet.setValueFromCoords(parseInt(colNumber), j, data[j]!, force);
             }
         }
     }
