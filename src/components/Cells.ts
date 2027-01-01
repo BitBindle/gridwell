@@ -245,6 +245,17 @@ export class Cells {
     ) {
         const worksheet = this.worksheet;
 
+        // The cell of an open editor shows the value when the editor closes
+        if (worksheet.editor.defers(worksheet.records[y][x].element)) {
+            if (column?.type === 'image') {
+                value = `${value}`;
+            }
+            if (write) {
+                worksheet.options.data[y][x] = value as jspreadsheet.CellValue;
+            }
+            return value;
+        }
+
         // A part of a merged range in the windows of the row source mode gets its own content before the change
         worksheet.rowSource?.texts.ownContent(x, y);
 
@@ -391,6 +402,11 @@ export class Cells {
         const c = this.getColumnIndex(x, y);
         if (c === previous) {
             return;
+        }
+
+        // The editor is for the other column, so it closes, as when the cell no longer shows
+        if (worksheet.editor?.cell === element) {
+            worksheet.editor.detach();
         }
 
         const td = this.create(x, y, worksheet.options.data[y][x], true);
