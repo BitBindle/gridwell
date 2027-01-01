@@ -404,6 +404,7 @@ export class Clipboard {
         let i;
         let j = 0;
         const records = [];
+        const changed = [];
         const newStyle: Record<string, string> = {};
         const oldStyle: Record<string, string> = {};
         let styleIndex = 0;
@@ -413,79 +414,84 @@ export class Clipboard {
         let rowIndex = parseInt(y);
         let row;
 
-        while ((row = rows[j])) {
-            i = 0;
-            colIndex = parseInt(x);
+        try {
+            while ((row = rows[j])) {
+                i = 0;
+                colIndex = parseInt(x);
 
-            while (row[i] != null) {
-                let value = row[i];
+                while (row[i] != null) {
+                    let value = row[i];
 
-                // The options of the column that gets the value: for the first cell of a merged range over a hidden column,
-                // the first visible column of the range
-                const column = worksheet.options.columns?.[worksheet.cells.getColumnIndex(colIndex, rowIndex)];
-                if (column?.type === 'calendar') {
-                    // A date in the ISO format is kept, and a date in the format of the column is read as one
-                    if (typeof value !== 'string' || !toDateParts(value)) {
-                        value = parseDate(`${value}`, column.options?.format || 'YYYY-MM-DD');
-                    }
-                }
-
-                // Update and keep history. A cell that did not change, such as a read-only cell, has no record.
-                const record = worksheet.cells.update(colIndex, rowIndex, value);
-                if (record) {
-                    records.push(record);
-                    // Update all formulas in the chain
-                    worksheet.formulas.updateChain(colIndex, rowIndex, records);
-                }
-                // Style. An empty style also replaces the style of the cell, and each value has its own style in the list.
-                const newCellStyle = style?.[styleIndex++];
-                if (newCellStyle !== undefined) {
-                    const columnName = getColumnNameFromId([colIndex, rowIndex]);
-                    // The style text of one cell, with the own style of a cell that shows the text of a merged range
-                    const shown = worksheet.getStyle(columnName) as string;
-                    const ownStyle = worksheet.rowSource?.texts.ownStyleText(columnName, shown) ?? shown;
-                    // A cell without a style that gets no style stays as it is
-                    if (newCellStyle || ownStyle) {
-                        newStyle[columnName] = newCellStyle;
-                        oldStyle[columnName] = ownStyle;
-                        const cell = worksheet.records[rowIndex]?.[colIndex]?.element;
-                        if (cell) {
-                            setStyleText(cell, newCellStyle);
+                    // The options of the column that gets the value: for the first cell of a merged range over a hidden column,
+                    // the first visible column of the range
+                    const column = worksheet.options.columns?.[worksheet.cells.getColumnIndex(colIndex, rowIndex)];
+                    if (column?.type === 'calendar') {
+                        // A date in the ISO format is kept, and a date in the format of the column is read as one
+                        if (typeof value !== 'string' || !toDateParts(value)) {
+                            value = parseDate(`${value}`, column.options?.format || 'YYYY-MM-DD');
                         }
-                        worksheet.rowSource?.texts.styled(columnName);
+                    }
+
+                    // Update and keep history. A cell that did not change, such as a read-only cell, has no record.
+                    const cellRecord = worksheet.records[rowIndex]?.[colIndex];
+                    const record = worksheet.cells.update(colIndex, rowIndex, value);
+                    if (record) {
+                        records.push(record);
+                        changed.push(cellRecord);
+                    }
+                    // Style. An empty style also replaces the style of the cell, and each value has its own style in the list.
+                    const newCellStyle = style?.[styleIndex++];
+                    if (newCellStyle !== undefined) {
+                        const columnName = getColumnNameFromId([colIndex, rowIndex]);
+                        // The style text of one cell, with the own style of a cell that shows the text of a merged range
+                        const shown = worksheet.getStyle(columnName) as string;
+                        const ownStyle = worksheet.rowSource?.texts.ownStyleText(columnName, shown) ?? shown;
+                        // A cell without a style that gets no style stays as it is
+                        if (newCellStyle || ownStyle) {
+                            newStyle[columnName] = newCellStyle;
+                            oldStyle[columnName] = ownStyle;
+                            const cell = worksheet.records[rowIndex]?.[colIndex]?.element;
+                            if (cell) {
+                                setStyleText(cell, newCellStyle);
+                            }
+                            worksheet.rowSource?.texts.styled(columnName);
+                        }
+                    }
+                    i++;
+                    if (row[i] != null) {
+                        if (colIndex >= worksheet.headers.length - 1) {
+                            // If the pasted column is out of range, create it if possible
+                            if (worksheet.options.allowInsertColumn !== false) {
+                                worksheet.insertColumn();
+                                // Otherwise skip the pasted data that overflows
+                            } else {
+                                break;
+                            }
+                        }
+                        colIndex = worksheet.selection.rightGet(colIndex, rowIndex);
                     }
                 }
-                i++;
-                if (row[i] != null) {
-                    if (colIndex >= worksheet.headers.length - 1) {
-                        // If the pasted column is out of range, create it if possible
-                        if (worksheet.options.allowInsertColumn !== false) {
-                            worksheet.insertColumn();
+
+                // The values that the row had no column for have styles too
+                styleIndex += row.length - i;
+
+                j++;
+                if (rows[j]) {
+                    if (rowIndex >= worksheet.rows.length - 1) {
+                        // If the pasted row is out of range, create it if possible
+                        if (worksheet.options.allowInsertRow !== false) {
+                            worksheet.insertRow();
                             // Otherwise skip the pasted data that overflows
                         } else {
                             break;
                         }
                     }
-                    colIndex = worksheet.selection.rightGet(colIndex, rowIndex);
+                    rowIndex = worksheet.selection.downGet(x, rowIndex);
                 }
             }
-
-            // The values that the row had no column for have styles too
-            styleIndex += row.length - i;
-
-            j++;
-            if (rows[j]) {
-                if (rowIndex >= worksheet.rows.length - 1) {
-                    // If the pasted row is out of range, create it if possible
-                    if (worksheet.options.allowInsertRow !== false) {
-                        worksheet.insertRow();
-                        // Otherwise skip the pasted data that overflows
-                    } else {
-                        break;
-                    }
-                }
-                rowIndex = worksheet.selection.downGet(x, rowIndex);
-            }
+        } finally {
+            // Update all formulas in the chain, once after all changes, also when a handler throws
+            worksheet.formulas.updateChain(changed, records);
         }
 
         return { records, newStyle, oldStyle, lastColumn: colIndex, lastRow: rowIndex };

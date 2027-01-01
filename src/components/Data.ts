@@ -285,15 +285,20 @@ export class Data {
             }
         }
 
-        for (const [x, y, cellValue] of cells) {
-            const record = worksheet.cells.update(x, y, cellValue, force);
-            // A cell that did not change has no record
-            if (record) {
-                records.push(record);
-
-                // Update all formulas in the chain
-                worksheet.formulas.updateChain(x, y, records);
+        const changed = [];
+        try {
+            for (const [x, y, cellValue] of cells) {
+                const cellRecord = worksheet.records[y]?.[x];
+                const record = worksheet.cells.update(x, y, cellValue, force);
+                // A cell that did not change has no record
+                if (record) {
+                    records.push(record);
+                    changed.push(cellRecord);
+                }
             }
+        } finally {
+            // Update all formulas in the chain, once after all changes, also when a handler throws
+            worksheet.formulas.updateChain(changed, records);
         }
 
         // Nothing changed, for example in a read-only cell
@@ -335,13 +340,14 @@ export class Data {
         const worksheet = this.worksheet;
 
         const records = [];
+        const cellRecord = worksheet.records[y]?.[x];
         const record = worksheet.cells.update(x, y, value, force);
         // A cell that did not change has no record
         if (record) {
             records.push(record);
 
             // Update all formulas in the chain
-            worksheet.formulas.updateChain(x, y, records);
+            worksheet.formulas.updateChain([cellRecord], records);
         }
 
         // Nothing changed, for example in a read-only cell

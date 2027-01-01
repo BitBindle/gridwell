@@ -79,6 +79,7 @@ export class Pointer {
 
         // Records
         const records = [];
+        const changed = [];
         let breakControl = false;
 
         let rowNumber, colNumber;
@@ -103,114 +104,118 @@ export class Pointer {
         // Copy data procedure
         let posy = 0;
 
-        for (let j = y1; j <= y2; j++) {
-            // Skip hidden rows
-            if (worksheet.rows[j]?.element.style.display === 'none') {
-                continue;
-            }
-
-            // Controls
-            if (data[posy] == null) {
-                posy = 0;
-            }
-            let posx = 0;
-
-            // Data columns
-            if (left !== x1) {
-                if (x1 < left) {
-                    colNumber = x1 - left;
-                } else {
-                    colNumber = 1;
+        try {
+            for (let j = y1; j <= y2; j++) {
+                // Skip hidden rows
+                if (worksheet.rows[j]?.element.style.display === 'none') {
+                    continue;
                 }
-            }
-            // Data columns
-            for (let i = x1; i <= x2; i++) {
-                // Update non-readonly
-                if (
-                    worksheet.records[j][i] &&
-                    !worksheet.records[j][i].element.classList.contains('readonly') &&
-                    worksheet.records[j][i].element.style.display !== 'none' &&
-                    breakControl === false
-                ) {
-                    // Stop if contains value
-                    if (!worksheet.selection.fill.length) {
-                        // 0 and false are values, and an empty text, null and undefined are empty cells
-                        const value = worksheet.options.data[j][i];
-                        if (value !== '' && value != null) {
-                            breakControl = true;
-                            continue;
-                        }
-                    }
 
-                    // Column
-                    if (data[posy] == null) {
-                        posx = 0;
-                    } else if (data[posy][posx] == null) {
-                        posx = 0;
-                    }
-
-                    // Value
-                    let value: CellValue = data[posy][posx];
-
-                    if (value && !data[1] && worksheet.parent.config.autoIncrement !== false) {
-                        // The options of the column that the cell uses, which for the first cell of a merged range over a hidden
-                        // column are those of the first visible column of the range
-                        const column = worksheet.options.columns?.[worksheet.cells.getColumnIndex(i, j)];
-                        if (column && (!column.type || column.type === 'text' || (column.type as string) === 'number')) {
-                            if (`${value}`.substr(0, 1) === '=') {
-                                const tokens = (value as string).match(/([A-Z]+[0-9]+)/g);
-
-                                if (tokens) {
-                                    // An array used as a map, as before
-                                    const affectedTokens = [] as unknown as Record<string, string>;
-                                    for (const reference of tokens) {
-                                        const position = getIdFromColumnName(reference);
-                                        position[0] += colNumber;
-                                        position[1] += rowNumber;
-                                        if (position[1] < 0) {
-                                            position[1] = 0;
-                                        }
-                                        const token = getColumnNameFromId([position[0], position[1]]);
-
-                                        if (token !== reference) {
-                                            affectedTokens[reference] = token;
-                                        }
-                                    }
-                                    // Update formula
-                                    if (affectedTokens) {
-                                        value = worksheet.formulas.updateFormula(value as string, affectedTokens);
-                                    }
-                                }
-                            } else {
-                                // eslint-disable-next-line eqeqeq -- a text that is a number equals the number
-                                if (value == Number(value)) {
-                                    value = Number(value) + rowNumber;
-                                }
-                            }
-                        } else if (column?.type === 'calendar') {
-                            // A calendar cell has a date as text
-                            const date = new Date(value as string);
-                            date.setDate(date.getDate() + rowNumber);
-                            value = `${date.getFullYear()}-${doubleDigitFormat(parseInt(date.getMonth() + 1))}-${doubleDigitFormat(date.getDate())} 00:00:00`;
-                        }
-                    }
-
-                    const record = worksheet.cells.update(i, j, value);
-                    // A cell that did not change has no record
-                    if (record) {
-                        records.push(record);
-
-                        // Update all formulas in the chain
-                        worksheet.formulas.updateChain(i, j, records);
-                    }
+                // Controls
+                if (data[posy] == null) {
+                    posy = 0;
                 }
-                posx++;
+                let posx = 0;
+
+                // Data columns
                 if (left !== x1) {
-                    colNumber++;
+                    if (x1 < left) {
+                        colNumber = x1 - left;
+                    } else {
+                        colNumber = 1;
+                    }
                 }
+                // Data columns
+                for (let i = x1; i <= x2; i++) {
+                    // Update non-readonly
+                    if (
+                        worksheet.records[j][i] &&
+                        !worksheet.records[j][i].element.classList.contains('readonly') &&
+                        worksheet.records[j][i].element.style.display !== 'none' &&
+                        breakControl === false
+                    ) {
+                        // Stop if contains value
+                        if (!worksheet.selection.fill.length) {
+                            // 0 and false are values, and an empty text, null and undefined are empty cells
+                            const value = worksheet.options.data[j][i];
+                            if (value !== '' && value != null) {
+                                breakControl = true;
+                                continue;
+                            }
+                        }
+
+                        // Column
+                        if (data[posy] == null) {
+                            posx = 0;
+                        } else if (data[posy][posx] == null) {
+                            posx = 0;
+                        }
+
+                        // Value
+                        let value: CellValue = data[posy][posx];
+
+                        if (value && !data[1] && worksheet.parent.config.autoIncrement !== false) {
+                            // The options of the column that the cell uses, which for the first cell of a merged range over a hidden
+                            // column are those of the first visible column of the range
+                            const column = worksheet.options.columns?.[worksheet.cells.getColumnIndex(i, j)];
+                            if (column && (!column.type || column.type === 'text' || (column.type as string) === 'number')) {
+                                if (`${value}`.substr(0, 1) === '=') {
+                                    const tokens = (value as string).match(/([A-Z]+[0-9]+)/g);
+
+                                    if (tokens) {
+                                        // An array used as a map, as before
+                                        const affectedTokens = [] as unknown as Record<string, string>;
+                                        for (const reference of tokens) {
+                                            const position = getIdFromColumnName(reference);
+                                            position[0] += colNumber;
+                                            position[1] += rowNumber;
+                                            if (position[1] < 0) {
+                                                position[1] = 0;
+                                            }
+                                            const token = getColumnNameFromId([position[0], position[1]]);
+
+                                            if (token !== reference) {
+                                                affectedTokens[reference] = token;
+                                            }
+                                        }
+                                        // Update formula
+                                        if (affectedTokens) {
+                                            value = worksheet.formulas.updateFormula(value as string, affectedTokens);
+                                        }
+                                    }
+                                } else {
+                                    // eslint-disable-next-line eqeqeq -- a text that is a number equals the number
+                                    if (value == Number(value)) {
+                                        value = Number(value) + rowNumber;
+                                    }
+                                }
+                            } else if (column?.type === 'calendar') {
+                                // A calendar cell has a date as text
+                                const date = new Date(value as string);
+                                date.setDate(date.getDate() + rowNumber);
+                                value = `${date.getFullYear()}-${doubleDigitFormat(parseInt(date.getMonth() + 1))}-${doubleDigitFormat(date.getDate())} 00:00:00`;
+                            }
+                        }
+
+                        const cellRecord = worksheet.records[j]?.[i];
+                        const record = worksheet.cells.update(i, j, value);
+                        // A cell that did not change has no record
+                        if (record) {
+                            records.push(record);
+                            changed.push(cellRecord);
+                        }
+                    }
+                    posx++;
+                    if (left !== x1) {
+                        colNumber++;
+                    }
+                }
+                posy++;
+                rowNumber++;
             }
-            posy++;
-            rowNumber++;
+        } finally {
+            // Update all formulas in the chain, once after all changes, also when a handler throws
+            worksheet.formulas.updateChain(changed, records);
         }
 
         // Nothing changed, for example in a read-only cell

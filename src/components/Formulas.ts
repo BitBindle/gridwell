@@ -2,7 +2,7 @@ import libraryBase from '../utils/libraryBase.js';
 import { getColumnName } from '../utils/helpers.js';
 import { getColumnNameFromId, getIdFromColumnName } from '../utils/internalHelpers.js';
 import { isFormula } from '../utils/values.js';
-import type { FormulaText, HistoryCellChange, MergeInfo, Worksheet } from '../types/internal';
+import type { CellRecord, FormulaText, HistoryCellChange, MergeInfo, Worksheet } from '../types/internal';
 
 /** The rows (axis 1) or the columns (axis 0) that a delete removed, at their positions before the delete. */
 interface Removed {
@@ -432,9 +432,8 @@ export class Formulas {
         // and the walk starts at the last dependent, so the dependents of a cell keep their order.
         const open: { name: string | null; next: string[] }[] = [{ name: null, next: [] }];
         const dependentsOf = (name: string) => (this.chain[name] || []).filter((dependent) => isFormulaCell(dependent, name));
-        for (const name of names) {
-            open[0].next.push(...dependentsOf(name));
-        }
+        // Cells that changed together often have the same dependents
+        open[0].next = [...new Set(names.flatMap(dependentsOf))];
         while (open.length) {
             const { name, next } = open[open.length - 1];
             const dependent = next.pop();
@@ -482,58 +481,125 @@ export class Formulas {
     }
 
     /**
-     * Calculate the formulas that name a cell again after a change of it, directly or through other formulas. Each of them
-     * calculates once, with its events.
+     * The changed cells whose formulas must calculate again: another cell that they name, directly or through other
+     * formulas, changed after them. The others have their results already, also when they name themselves through other
+     * cells.
+     * @param names - The names of the changed cells, in the order of their changes.
+     */
+    private getOutdated(names: string[], isFormulaCell: (dependent: string, cell: string) => boolean) {
+        const outdated = new Set<string>();
+        // The cells that name a cell with a later change
+        const reached = new Set<string>();
+        for (const changed of [...names].reverse()) {
+            if (reached.has(changed)) {
+                outdated.add(changed);
+            }
+            const next = [changed];
+            let name: string | undefined;
+            while ((name = next.pop()) !== undefined) {
+                for (const dependent of this.chain[name] || []) {
+                    if (!reached.has(dependent) && isFormulaCell(dependent, name)) {
+                        reached.add(dependent);
+                        next.push(dependent);
+                    }
+                }
+            }
+        }
+        return outdated;
+    }
+
+    /**
+     * Calculate the formulas that name one of the changed cells again, directly or through other formulas. Call it once,
+     * after all cells of the change have their new values: each formula calculates once, with its events.
+     * @param changed - The records of the changed cells, in the order of their changes. A handler can have moved or removed
+     * them since.
      * @param records - Gets the change of each formula cell, for the history and for onafterchanges.
      */
-    updateChain(x: number, y: number, records: HistoryCellChange[]) {
+    updateChain(changed: CellRecord[], records: HistoryCellChange[]) {
         const worksheet = this.worksheet;
-        const cellName = getColumnNameFromId([x, y]);
+
+        // In the row source mode, the cells keep their places, and refreshRows in a handler gives them new records
+        function isThere(cell: CellRecord) {
+            return !!worksheet.rowSource || worksheet.records[cell.y]?.[cell.x] === cell;
+        }
+
+        // The last change of a cell counts
+        const names = new Set<string>();
+        for (const cell of changed) {
+            if (isThere(cell)) {
+                const name = getColumnNameFromId([cell.x, cell.y]);
+                names.delete(name);
+                names.add(name);
+            }
+        }
 
         // An onchange handler of one of the formulas changed the cell again. The formulas show their new results, but without
         // events, because the handler would change the cell without end.
-        if (this.updating.has(cellName)) {
-            this.showDependents([cellName]);
-            return;
+        const again = [...names].filter((name) => this.updating.has(name));
+        if (again.length) {
+            this.showDependents(again);
+            for (const name of again) {
+                names.delete(name);
+            }
         }
 
-        const dependents = this.getDependents([cellName], (dependent, cell) => {
-            const [column, row] = getIdFromColumnName(dependent);
-            if (this.refreshOutside(column, row)) {
-                return false;
+        const kinds = new Map<string, 'formula' | 'value' | 'outside'>();
+        const isFormulaCell = (dependent: string, cell: string) => {
+            let kind = kinds.get(dependent);
+            if (!kind) {
+                const [column, row] = getIdFromColumnName(dependent);
+                if (this.refreshOutside(column, row)) {
+                    kind = 'outside';
+                } else {
+                    kind = isFormula(worksheet.options.data[row]?.[column]) ? 'formula' : 'value';
+                }
+                kinds.set(dependent, kind);
             }
-            if (!isFormula(worksheet.options.data[row]?.[column])) {
+            if (kind === 'value') {
                 // No longer a formula: it leaves the chain. Its value does not change, so the formulas that name it stay as
                 // they are.
                 this.chain[cell] = this.chain[cell].filter((name) => name !== dependent);
-                return false;
             }
-            return true;
-        });
+            return kind === 'formula';
+        };
 
+        const outdated = names.size > 1 ? this.getOutdated([...names], isFormulaCell) : new Set<string>();
         // A handler can insert, move or delete rows and columns during the calculation. The records keep the places of the
-        // cells. The cell of the change has its result already, also when it names itself through other cells.
-        const cells = dependents
-            .filter((dependent) => dependent !== cellName)
+        // cells.
+        const cells = this.getDependents([...names], isFormulaCell)
+            .filter((dependent) => !names.has(dependent) || outdated.has(dependent))
             .map((dependent) => {
                 const [column, row] = getIdFromColumnName(dependent);
                 return worksheet.records[row][column];
             });
 
-        this.updating.add(cellName);
+        for (const name of names) {
+            this.updating.add(name);
+        }
+        // The cells whose formula onbeforechange replaced
+        const replaced: string[] = [];
         try {
             for (const cell of cells) {
                 const { x: column, y: row } = cell;
                 const value = worksheet.options.data[row]?.[column];
-                if (worksheet.records[row]?.[column] === cell && isFormula(value)) {
+                if (isThere(cell) && isFormula(value)) {
                     const record = worksheet.cells.update(column, row, value, true);
                     if (record) {
                         records.push(record);
+                        if (record.value !== value) {
+                            replaced.push(getColumnNameFromId([cell.x, cell.y]));
+                        }
                     }
                 }
             }
+            // A changed cell can name such a cell, and has the result of the old formula
+            if (replaced.length) {
+                this.showDependents(replaced);
+            }
         } finally {
-            this.updating.delete(cellName);
+            for (const name of names) {
+                this.updating.delete(name);
+            }
         }
     }
 
