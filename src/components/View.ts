@@ -650,6 +650,7 @@ export class View {
 
         // Update references
         worksheet.formulas.updateTableReferences();
+        worksheet.history.readyMerges();
 
         // Redo search
         if (worksheet.view.results) {

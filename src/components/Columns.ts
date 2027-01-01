@@ -850,10 +850,10 @@ export class Columns {
                     ) {
                         return false;
                     }
-                    const merges = worksheet.merges.removeCrossed(crossed);
 
-                    // An editor in a deleted column closes without a save
+                    // An editor in a deleted column closes without a save. A handler of this can change the ranges.
                     worksheet.editor.closeIn(0, columnNumber, columnNumber + numOfColumns - 1);
+                    const merges = worksheet.merges.removeCrossed(worksheet.merges.inColumns(columnNumber, columnNumber + numOfColumns - 1));
 
                     const nested = this.removeNested(columnNumber, numOfColumns);
 
