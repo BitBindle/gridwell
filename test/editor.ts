@@ -875,3 +875,264 @@ describe('The editor leaves with its cell', () => {
         });
     });
 });
+
+describe('a change of the cell of an open editor', () => {
+    function open(worksheet: Jspreadsheet.WorksheetInstance, name = 'B1', text?: string) {
+        worksheet.openEditor(worksheet.getCell(name) as HTMLTableCellElement);
+        const input = worksheet.editor.cell!.children[0] as HTMLTextAreaElement;
+        if (text !== undefined) {
+            input.value = text;
+        }
+        return input;
+    }
+
+    const load = (options: Partial<Jspreadsheet.WorksheetOptions> = {}) => jspreadsheet(root, { worksheets: [{ data: [['a', 'b', 'c']], ...options }] })[0];
+
+    it('keeps the editor with its text, and the typed text wins', () => {
+        const worksheet = load();
+        const input = open(worksheet, 'B1', 'typed');
+
+        worksheet.setValue('B1', 'other');
+
+        const cell = worksheet.getCell('B1') as HTMLTableCellElement;
+        expect(cell.firstChild).to.equal(input);
+        expect(input.value).to.equal('typed');
+        expect(worksheet.getValue('B1')).to.equal('other');
+
+        worksheet.closeEditor(cell, true);
+        expect([worksheet.getValue('B1'), cell.textContent]).to.eql(['typed', 'typed']);
+        worksheet.undo();
+        expect([worksheet.getValue('B1'), cell.textContent]).to.eql(['other', 'other']);
+    });
+
+    it('shows the new value when the editor closes without a save or without a change', () => {
+        const worksheet = load();
+        const cell = worksheet.getCell('B1') as HTMLTableCellElement;
+        open(worksheet, 'B1', 'typed');
+        worksheet.setValue('B1', 'one');
+        worksheet.closeEditor(cell, false);
+        expect([worksheet.getValue('B1'), cell.textContent]).to.eql(['one', 'one']);
+
+        open(worksheet);
+        worksheet.setValue('B1', 'two');
+        worksheet.closeEditor(cell, true);
+        expect([worksheet.getValue('B1'), cell.textContent]).to.eql(['two', 'two']);
+        expect(worksheet.history.records.length).to.equal(2);
+    });
+
+    it('keeps the editor of a formula that calculates again', () => {
+        const worksheet = load({ data: [[1, '=A1+1', 'c']] });
+        const cell = worksheet.getCell('B1') as HTMLTableCellElement;
+        const input = open(worksheet);
+
+        worksheet.setValue('A1', 5);
+        expect(cell.firstChild).to.equal(input);
+
+        worksheet.closeEditor(cell, false);
+        expect([worksheet.getValue('B1'), cell.textContent]).to.eql(['=A1+1', '6']);
+    });
+
+    it('keeps the picker of a dropdown, and the color of a color cell follows the change', () => {
+        const worksheet = load({
+            data: [['x', '#ff0000']],
+            columns: [{ type: 'dropdown', source: ['x', 'y', 'z'] }, { type: 'color' }],
+        });
+        const dropdown = worksheet.getCell('A1') as HTMLTableCellElement;
+        worksheet.openEditor(dropdown);
+        worksheet.setValue('A1', 'y');
+        worksheet.closeEditor(dropdown, true);
+        expect([worksheet.getValue('A1'), dropdown.textContent]).to.eql(['y', 'y']);
+
+        const color = worksheet.getCell('B1') as HTMLTableCellElement;
+        worksheet.openEditor(color);
+        worksheet.setValue('B1', '#00ff00');
+        worksheet.closeEditor(color, false);
+        expect([worksheet.getValue('B1'), color.textContent, color.style.color]).to.eql(['#00ff00', '#00ff00', 'rgb(0, 255, 0)']);
+    });
+
+    it('shows the changes in a cell whose custom editor leaves its content', () => {
+        const type = {
+            openEditor: () => undefined,
+            closeEditor: (td: HTMLTableCellElement, save: boolean) => (save ? 'picked' : undefined),
+            setValue: (td: HTMLTableCellElement, value: string) => {
+                td.textContent = value;
+            },
+        };
+        const worksheet = load({ columns: [{}, { type: type as unknown as Jspreadsheet.CustomEditor }, {}] });
+        const cell = worksheet.getCell('B1') as HTMLTableCellElement;
+        worksheet.openEditor(cell);
+
+        for (const value of ['one', 'two']) {
+            worksheet.setValue('B1', value);
+            expect(cell.textContent).to.equal(value);
+        }
+        worksheet.closeEditor(cell, false);
+        expect(cell.textContent).to.equal('two');
+
+        worksheet.openEditor(cell);
+        worksheet.closeEditor(cell, true);
+        expect([worksheet.getValue('B1'), cell.textContent]).to.eql(['picked', 'picked']);
+    });
+
+    // The editor rewrites these values, also when the user changes nothing
+    const rewritten: [string, Jspreadsheet.Column, Jspreadsheet.CellValue, Jspreadsheet.CellValue][] = [
+        ['text with a line break of Windows', {}, 'a\r\nb', 'new'],
+        ['html', { type: 'html' }, 'a & b', 'new'],
+        ['calendar', { type: 'calendar', options: { format: 'DD/MM/YYYY' } }, '05/03/2024', '2024-06-07'],
+        ['numeric with a mask', { type: 'numeric', mask: '#,##0.00' }, '1,234.50', 7],
+        ['image', { type: 'image' }, 'no image', 'data:image/png;base64,AA'],
+    ];
+    for (const [name, column, before, after] of rewritten) {
+        it(`keeps the new value of a cell when the user changes nothing: ${name}`, () => {
+            const worksheet = load({ data: [[before]], columns: [column] });
+            const cell = worksheet.getCell('A1') as HTMLTableCellElement;
+            worksheet.openEditor(cell);
+            worksheet.setValue('A1', after);
+            worksheet.closeEditor(cell, true);
+            expect(worksheet.getValue('A1')).to.equal(after);
+        });
+    }
+
+    for (const [name, change, formula, result] of [
+        ['insertRow', (worksheet: Jspreadsheet.WorksheetInstance) => worksheet.insertRow(1, 0, true), '=A3+1', '11'],
+        ['deleteRow', (worksheet: Jspreadsheet.WorksheetInstance) => worksheet.deleteRow(0, 1), '=A1+1', '11'],
+    ] as const) {
+        it(`keeps the new references of a formula after ${name}`, () => {
+            const worksheet = jspreadsheet(root, { worksheets: [{ data: [[1], [10], ['=A2+1']] }] })[0];
+            const cell = worksheet.getCell('A3') as HTMLTableCellElement;
+            worksheet.openEditor(cell);
+            change(worksheet);
+            worksheet.closeEditor(cell, true);
+            const y = Number(cell.getAttribute('data-y'));
+            expect([worksheet.getValueFromCoords(0, y), cell.textContent]).to.eql([formula, result]);
+        });
+    }
+
+    it('keeps the new date when Enter chooses the day that the calendar opened with', () => {
+        const worksheet = jspreadsheet(root, { worksheets: [{ data: [['2024-03-05']], columns: [{ type: 'calendar' }] }] })[0];
+        const cell = worksheet.getCell('A1') as HTMLTableCellElement;
+        const edit = (keys: string[]) => {
+            worksheet.openEditor(cell);
+            worksheet.setValue('A1', '2024-06-07');
+            for (const key of keys) {
+                cell.children[0].dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+            }
+            if (worksheet.editor.isOpen()) {
+                worksheet.closeEditor(cell, true);
+            }
+            return worksheet.getValue('A1');
+        };
+        expect(edit(['Enter'])).to.equal('2024-06-07');
+        worksheet.setValue('A1', '2024-03-05');
+        expect(edit(['ArrowRight', 'Enter'])).to.equal('2024-03-06 00:00:00');
+    });
+
+    it('shows the value that closeEditor of a custom type sets itself', () => {
+        const type = {
+            openEditor: () => undefined,
+            closeEditor: (td: HTMLTableCellElement, save: boolean, x: number, y: number, instance: Jspreadsheet.WorksheetInstance) => {
+                instance.setValueFromCoords(x, y, 'set');
+                return 'set';
+            },
+            updateCell: (td: HTMLTableCellElement, value: string) => {
+                td.textContent = value;
+            },
+        };
+        const worksheet = jspreadsheet(root, { worksheets: [{ data: [['old']], columns: [{ type: type as unknown as Jspreadsheet.CustomEditor }] }] })[0];
+        const cell = worksheet.getCell('A1') as HTMLTableCellElement;
+        worksheet.openEditor(cell);
+        worksheet.closeEditor(cell, true);
+        expect([worksheet.getValue('A1'), cell.textContent]).to.eql(['set', 'set']);
+    });
+
+    it('saves the text that the user types over the value, also when it is the old value', () => {
+        const worksheet = load({ data: [['5']] });
+        const cell = worksheet.getCell('A1') as HTMLTableCellElement;
+        worksheet.openEditor(cell, true);
+        worksheet.setValue('A1', '9');
+        (cell.children[0] as HTMLTextAreaElement).value = '5';
+        worksheet.closeEditor(cell, true);
+        expect([worksheet.getValue('A1'), cell.textContent]).to.eql(['5', '5']);
+    });
+
+    it('gives the cell the color of its new value and calls the render of the column with the cell', () => {
+        const rendered: HTMLElement[] = [];
+        const worksheet = load({
+            data: [[1, '=A1*2']],
+            columns: [{}, { type: 'numeric', mask: '0;[Red]-0', render: (td) => rendered.push(td as HTMLElement) }],
+        });
+        const cell = worksheet.getCell('B1') as HTMLTableCellElement;
+        for (const [value, red] of [
+            [-5, true],
+            [5, false],
+        ] as const) {
+            open(worksheet);
+            rendered.length = 0;
+            worksheet.setValue('A1', value);
+            worksheet.closeEditor(cell, false);
+            expect([cell.classList.contains('red'), rendered]).to.eql([red, [cell]]);
+        }
+    });
+
+    it('gives a custom type the cell itself, and saves the value that its editor gives', () => {
+        const widgets = new WeakMap<HTMLElement, (value: unknown) => void>();
+        const type = {
+            createCell: (td: HTMLTableCellElement, value: unknown) => {
+                const show = (text: unknown) => {
+                    td.textContent = `*${text as string}`;
+                };
+                widgets.set(td, show);
+                show(value);
+                return td;
+            },
+            updateCell: (td: HTMLTableCellElement, value: unknown) => widgets.get(td)!(value),
+            openEditor: () => undefined,
+            closeEditor: (td: HTMLTableCellElement, save: boolean) => (save ? 'b' : undefined),
+        };
+        const worksheet = load({ columns: [{}, { type: type as unknown as Jspreadsheet.CustomEditor }, {}] });
+        const cell = worksheet.getCell('B1') as HTMLTableCellElement;
+        worksheet.openEditor(cell);
+        worksheet.setValue(['A1', 'B1', 'C1'], 'x');
+        expect(worksheet.getData()).to.eql([['x', 'x', 'x']]);
+        expect(cell.textContent).to.equal('*x');
+        // The editor gives the value from before the change
+        worksheet.closeEditor(cell, true);
+        expect([worksheet.getValue('B1'), cell.textContent]).to.eql(['b', '*b']);
+
+        worksheet.openEditor(cell);
+        worksheet.setValue('B1', 'y');
+        worksheet.closeEditor(cell, false);
+        expect(cell.textContent).to.equal('*y');
+    });
+
+    it('closes without a save when setMerge hides the cell', () => {
+        const worksheet = load();
+        open(worksheet, 'B1', 'typed');
+
+        worksheet.setMerge('A1', 2, 1);
+        expect(worksheet.editor.isOpen()).to.equal(false);
+
+        worksheet.undo();
+        const cell = worksheet.getCell('B1') as HTMLTableCellElement;
+        expect([worksheet.getValue('B1'), cell.textContent, cell.classList.contains('editor')]).to.eql(['b', 'b', false]);
+    });
+
+    it('saves and closes when a merged range shows with another column', () => {
+        const detached: [number, number][] = [];
+        const worksheet = jspreadsheet(root, {
+            worksheets: [{ data: [['a', 'b', 'x']], columns: [{ type: 'hidden' }, {}, { type: 'dropdown', source: ['x', 'typed'] }] }],
+            oneditordetach: (instance, cell, x, y) => {
+                detached.push([x, y]);
+                return undefined;
+            },
+        })[0];
+        worksheet.setMerge('A1', 3, 1);
+        open(worksheet, 'A1', 'typed');
+
+        worksheet.hideColumn(1);
+
+        expect(detached).to.eql([[0, 0]]);
+        expect(worksheet.editor.isOpen()).to.equal(false);
+        expect([worksheet.getValue('A1'), worksheet.getCell('A1').textContent]).to.eql(['typed', 'typed']);
+    });
+});

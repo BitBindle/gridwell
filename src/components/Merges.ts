@@ -600,6 +600,21 @@ export class Merges {
 
         const cell = getIdFromColumnName(cellName);
 
+        // The editor of a cell that the range hides loses its cell, so it closes without a save. The row source mode closes
+        // it for its own ranges, because a window has only a part of them.
+        const editor = worksheet.editor;
+        if (
+            !worksheet.rowSource &&
+            editor?.isOpen() &&
+            editor.x >= cell[0] &&
+            editor.x < cell[0] + colspan &&
+            editor.y >= cell[1] &&
+            editor.y < cell[1] + rowspan &&
+            (editor.x !== cell[0] || editor.y !== cell[1])
+        ) {
+            worksheet.closeEditor(editor.cell, false);
+        }
+
         // Add property
         if (colspan > 1) {
             worksheet.records[cell[1]][cell[0]].element.setAttribute('colspan', colspan);
@@ -946,19 +961,6 @@ export class Merges {
             if (cell[1] + rowspan > worksheet.records.length || cell[0] + colspan > worksheet.headers.length || this.check(cellName, colspan, rowspan)) {
                 refused.push(cellName);
                 continue;
-            }
-
-            // The editor of a cell that the range hides loses its cell, so it closes without a save
-            const editor = worksheet.editor;
-            if (
-                editor.isOpen() &&
-                editor.x >= cell[0] &&
-                editor.x < cell[0] + colspan &&
-                editor.y >= cell[1] &&
-                editor.y < cell[1] + rowspan &&
-                (editor.x !== cell[0] || editor.y !== cell[1])
-            ) {
-                worksheet.closeEditor(editor.cell, false);
             }
 
             this.merge(cellName, colspan, rowspan);
