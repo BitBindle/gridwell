@@ -1319,13 +1319,15 @@ rows, or change the same cell again. An undo then wrote to another cell, or gave
 The rows that come in the window together, and the columns of the column window, now get all their values before their cells are
 created. Before, a formula did not find the values of the rows that were added after it, for example in the first load.
 
-- `rowSource.row` gives the values of all new rows before the first `oncreaterow`, `oncreatecell` and `rowSource.height` of these
-  rows. Before, each row had its calls after its values. The new rows are now created from the first one to the last one.
+- `rowSource.row` gives the values of all new rows before the first `oncreatecell` and `rowSource.height` of these
+  rows. Before, each row had its calls after its values. The new rows are now created from the first one to the last one. A chain of formulas that name the row below goes as deep as the window, so with a
+  `buffer` of about 2,000 rows or more it can end in a stack overflow. The default is 200.
 - When a cell comes in the window, or `refreshRows` gives it a new value, the formulas of the other rows that name it calculate
   again, and their cells render again. When such a formula would now miss more values than in its last calculation, directly or
   through other formulas, because cells left the window, it keeps its result. With a `formulaEngine` of the application, only the
   cells that the formula names itself count.
 - A checkbox or radio column has its booleans before the first formula calculates, also for values such as the text `"true"`.
+  `oncreatecell` and `render` get this boolean too. Before, `oncreatecell` got the value of the row source, such as `"true"` or `0`.
 - A formula uses the results that the other cells show. So a running balance stays right when its first rows leave the window
   and when a scroll up brings back rows before it, and each of its formulas calculates once, with one `onbeforeformula`.
 - When a handler calls a method that changes the window while the cells are created, for example `setHeight`, `hideRow`,
@@ -1333,5 +1335,7 @@ created. Before, a formula did not find the values of the rows that were added a
   function, the change now comes after all new cells. Before, the table could get rows twice or lose rows. The handler runs for
   each cell, so all calls of a method give one change, with the last arguments, or with all rows and merged ranges that the calls
   name. When this change creates cells and their handlers make the same call again, for example a refresh of the same row, the
-  call has no effect. With other arguments each time, it stops after a few times.
-- When such a handler throws an error, the rows that are not in the table have no values. The next window creates them.
+  call has no effect. With other arguments each time, or with two methods that cause each other, it stops after a few times. `setData` builds
+  the worksheet again, so a handler must check whether it still has to call it.
+- When such a handler throws an error during a scroll, the new rows that are not in the table have no values. The next window
+  creates them.
