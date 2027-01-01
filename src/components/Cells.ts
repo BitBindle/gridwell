@@ -25,11 +25,11 @@ function validDate(date: jspreadsheet.CellValue | string[] | undefined) {
 }
 
 /**
- * Strip tags. a is the HTML, then the scripts in it. The DOM converts a number, a boolean or undefined to text.
+ * Strip tags. a is the HTML, then the scripts in it. The DOM converts a number or a boolean to text.
  */
 function stripScript(a: jspreadsheet.CellValue | undefined | HTMLCollectionOf<HTMLScriptElement>) {
     const b = new Option();
-    b.innerHTML = a as string;
+    b.innerHTML = (a ?? '') as string;
     let c;
     // A script in b has a parent
     for (a = b.getElementsByTagName('script'); (c = a[0]);) c.parentNode!.removeChild(c);

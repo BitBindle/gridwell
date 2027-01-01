@@ -136,6 +136,18 @@ describe('Render the cells', () => {
         }
     });
 
+    it('shows nothing for undefined when parseHTML is on', () => {
+        for (const type of ['hidden', 'text'] as const) {
+            const [worksheet] = jspreadsheet(root, {
+                parseHTML: true,
+                worksheets: [{ data: [['a', 'b']], columns: [{ type }, {}] }],
+            });
+            worksheet.setValue('A1', undefined);
+            expect(worksheet.getLabel('A1')).to.equal('');
+            root.innerHTML = '';
+        }
+    });
+
     it('removes the scripts from the HTML of a custom column when parseHTML is on', () => {
         const [worksheet] = jspreadsheet(root, {
             parseHTML: true,
