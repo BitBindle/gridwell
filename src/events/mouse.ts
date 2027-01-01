@@ -1,5 +1,6 @@
 import libraryBase from '../utils/libraryBase.js';
-import { getEdit, getElement, getIndex, startsEdit } from './helpers.js';
+import { getEdit, getElement, getIndex, startsEdit, type Edit } from './helpers.js';
+import { takeTouchEdit } from './touch.js';
 import type { TargetEvent } from '../types/internal';
 
 /**
@@ -57,6 +58,14 @@ export function mouseUpControls(e: TargetEvent<MouseEvent>) {
     libraryBase.jspreadsheet.isMouseAction = false;
 }
 
+/** The edit at the start of each press. */
+const edits = new WeakMap<Event, Edit | null>();
+
+/** Keep the open editor before the press reaches it, because a dropdown, a calendar or a color picker closes first. */
+export function mouseDownStart(event: Event) {
+    edits.set(event, takeTouchEdit(event) ?? getEdit());
+}
+
 export function mouseDownControls(e: TargetEvent<MouseEvent>) {
     e = e || window.event;
 
@@ -67,22 +76,24 @@ export function mouseDownControls(e: TargetEvent<MouseEvent>) {
 
     // A press on a worksheet makes it the active worksheet. A press outside the spreadsheets leaves no active worksheet.
     const previous = libraryBase.jspreadsheet.current;
-    const edit = getEdit();
+    const edit = edits.get(e as unknown as Event) ?? null;
+    // An editor that a handler opened stays
+    function closePrevious() {
+        if (previous?.editor.isOpen() && !startsEdit(edit)) {
+            previous.editor.close(previous.editor.cell, true);
+        }
+    }
     if (jssTable[0]) {
         if (previous !== jssTable[0].jssWorksheet) {
             if (previous) {
-                if (previous.editor.isOpen()) {
-                    previous.editor.close(previous.editor.cell, true);
-                }
+                closePrevious();
                 previous.resetSelection();
             }
             libraryBase.jspreadsheet.current = jssTable[0].jssWorksheet;
         }
     } else {
         if (previous) {
-            if (previous.editor.isOpen()) {
-                previous.editor.close(previous.editor.cell, true);
-            }
+            closePrevious();
 
             if (!e.target.closest('.jss_object')) {
                 previous.selection.reset(true);
@@ -111,7 +122,7 @@ export function mouseDownControls(e: TargetEvent<MouseEvent>) {
             if (jssTable[1] === 2) {
                 if (e.target.classList.contains('jss_row')) {
                     current.pointer.pressRowNumber(e);
-                } else {
+                } else if (!startsEdit(edit)) {
                     current.pointer.pressCell(e);
                 }
             }

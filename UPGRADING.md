@@ -1295,6 +1295,10 @@ When a handler of the save throws, the edit now ends too, without `oneditionend`
 the editor stays open, as before. `oneditordetach` no longer occurs when a handler of the save moves or hides the cell. Escape no
 longer saves a custom editor that closes at the blur of its input.
 
+`openEditor` opens no editor in a cell that does not show, for example in a hidden row, or on another page. Before, the editor was
+outside the table. When an `oncreateeditor` handler closes the editor or opens another one, the cell keeps its value, which the
+editor does not have yet. Before, an empty value was saved, or the open threw an error.
+
 `orderBy` now sorts the row of an open editor by the text that its cell shows without the editor. Before, a text editor sorted
 it as an empty cell.
 

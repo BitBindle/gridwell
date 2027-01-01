@@ -136,6 +136,9 @@ export class Editor {
     /** The number of edits that started. The keydown handler sees with it that a key started another one. */
     opens = 0;
 
+    /** True during oncreateeditor, when the editor of the grid has no value yet. */
+    private creating = false;
+
     /** True while keepOpen moves the cell. */
     private moving = false;
 
@@ -162,6 +165,7 @@ export class Editor {
         this.opened = null;
         this.changed = false;
         this.closing = false;
+        this.creating = false;
     }
 
     /**
@@ -185,6 +189,12 @@ export class Editor {
      */
     shift(axis: 0 | 1, index: number, count: number) {
         if (!this.isOpen()) {
+            return;
+        }
+        // A handler opened it in a cell that the delete removed, after closeIn
+        const position = axis === 0 ? this.x : this.y;
+        if (position >= index && position < index - count) {
+            this.close(this.cell, false);
             return;
         }
         if (axis === 0 && this.x >= index) {
@@ -236,6 +246,7 @@ export class Editor {
         this.opened = null;
         this.changed = false;
         this.closing = false;
+        this.creating = false;
     }
 
     /**
@@ -370,6 +381,29 @@ export class Editor {
     }
 
     /**
+     * Send oncreateeditor for an editor of the grid, which has no value yet. When the handler closes it, also to open another
+     * one, the cell keeps its value.
+     * @returns Whether the editor is still open.
+     */
+    private created(cell: HTMLTableCellElement, x: number, y: number, column: ColumnOptions) {
+        const { opens, worksheet } = this;
+        this.creating = true;
+        try {
+            worksheet.dispatch('oncreateeditor', worksheet, cell, x, y, null, column);
+        } catch (error) {
+            if (this.cell === cell && this.opens === opens) {
+                this.close(cell, false);
+            }
+            throw error;
+        } finally {
+            if (this.opens === opens) {
+                this.creating = false;
+            }
+        }
+        return this.cell === cell && this.opens === opens;
+    }
+
+    /**
      * A checkbox or a radio has no editor: opening it toggles the value.
      */
     private toggleCheckbox(cell: HTMLTableCellElement) {
@@ -418,7 +452,9 @@ export class Editor {
         const editor = createEditor(this.worksheet, cell, 'div', label);
 
         // On edition start
-        worksheet.dispatch('oncreateeditor', worksheet, cell, x, y, null, column);
+        if (!this.created(cell, x, y, column)) {
+            return;
+        }
 
         // The dropdown takes the focus. Closing it, also with a choice, saves the value.
         const dropdown = new Dropdown(editor, {
@@ -447,7 +483,9 @@ export class Editor {
         // Create editor
         const editor = createEditor(this.worksheet, cell, 'input', label);
 
-        worksheet.dispatch('oncreateeditor', worksheet, cell, x, y, null, column);
+        if (!this.created(cell, x, y, column)) {
+            return;
+        }
 
         // The input converts the value to text
         editor.value = value as string;
@@ -506,7 +544,9 @@ export class Editor {
         // Create editor
         const editor = createEditor(this.worksheet, cell, 'div', label);
 
-        worksheet.dispatch('oncreateeditor', worksheet, cell, x, y, null, column);
+        if (!this.created(cell, x, y, column)) {
+            return;
+        }
 
         editor.style.position = 'relative';
         const div = document.createElement('div');
@@ -540,7 +580,9 @@ export class Editor {
         // Create editor
         const editor = createEditor(this.worksheet, cell, 'div', label);
 
-        worksheet.dispatch('oncreateeditor', worksheet, cell, x, y, null, column);
+        if (!this.created(cell, x, y, column)) {
+            return;
+        }
 
         editor.style.position = 'relative';
         const div = document.createElement('div');
@@ -595,7 +637,9 @@ export class Editor {
             editor.style.lineHeight = editor.style.height;
         }
 
-        worksheet.dispatch('oncreateeditor', worksheet, cell, x, y, null, column);
+        if (!this.created(cell, x, y, column)) {
+            return;
+        }
 
         editor.focus();
         // A value with a mask shows as a plain number, such as 1234.5 for "$ 1,234.50", or as a date in the format of the
@@ -642,6 +686,11 @@ export class Editor {
             return;
         }
 
+        // A hidden cell, or a cell of another page, has no editor
+        if (!worksheet.selection.isVisibleCell(cell)) {
+            return;
+        }
+
         // One cell has an editor at a time. The editor of another cell saves, as after a press on this cell.
         if (this.cell === cell) {
             return;
@@ -663,14 +712,15 @@ export class Editor {
     }
 
     /**
-     * After an event handler, which can open another editor, or delete the cell: whether the editor of the cell can open. A cell
-     * that was deleted keeps its attributes.
+     * After an event handler, which can open another editor, or delete or hide the cell: whether the editor of the cell can open.
+     * A cell that was deleted keeps its attributes.
      * @param opens - The number of edits before the handler.
      */
     private canOpen(cell: HTMLTableCellElement, opens: number) {
         const x = parseInt(cell.getAttribute('data-x'));
         const y = parseInt(cell.getAttribute('data-y'));
-        return !(this.isOpen() && this.opens !== opens) && this.worksheet.records[y]?.[x]?.element === cell;
+        const { records, selection } = this.worksheet;
+        return !(this.isOpen() && this.opens !== opens) && records[y]?.[x]?.element === cell && selection.isVisibleCell(cell);
     }
 
     /** Make the editor of a cell. */
@@ -836,7 +886,7 @@ export class Editor {
         this.closing = true;
         const { opens } = this;
         try {
-            this.saveAndClose(cell, save);
+            this.saveAndClose(cell, save && !this.creating);
         } catch (error) {
             // A handler that throws ends the edit too, so that the next editor can open. closeCustom keeps an editor open.
             if (this.closing && this.cell === cell && this.opens === opens) {
@@ -866,6 +916,14 @@ export class Editor {
                 this.closing = false;
             }
             throw error;
+        }
+    }
+
+    /** Close an open editor without a save and without events, when the spreadsheet is destroyed. */
+    discard() {
+        if (this.isOpen()) {
+            this.worksheet.parent.ignoreEvents = true;
+            this.close(this.cell, false);
         }
     }
 
@@ -950,12 +1008,13 @@ export class Editor {
                     this.closeCustom(cell, save, x, y, column as ColumnOptions & { type: jspreadsheet.CustomEditor });
                 }
             } else {
+                // No dropdown, calendar or color picker yet during oncreateeditor
                 if (column?.type === 'dropdown') {
-                    (cell.children[0] as EditorElement).dropdown.close(true);
+                    (cell.children[0] as Partial<EditorElement>).dropdown?.close(true);
                 } else if (column?.type === 'calendar') {
-                    (cell.children[0] as EditorElement).calendar.close(true);
+                    (cell.children[0] as Partial<EditorElement>).calendar?.close(true);
                 } else if (column?.type === 'color') {
-                    (cell.children[0] as EditorElement).color.close(true);
+                    (cell.children[0] as Partial<EditorElement>).color?.close(true);
                 } else {
                     (cell.children[0] as EditorElement).onblur = null;
                 }

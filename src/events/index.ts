@@ -2,9 +2,9 @@ import { pasteControls } from './clipboard.js';
 import { contextMenuControls } from './contextMenu.js';
 import { focusInControls } from './focus.js';
 import { keyDownControls, keyDownStart } from './keyboard.js';
-import { doubleClickControls, mouseDownControls, mouseMoveControls, mouseOverControls, mouseUpControls } from './mouse.js';
+import { doubleClickControls, mouseDownControls, mouseDownStart, mouseMoveControls, mouseOverControls, mouseUpControls } from './mouse.js';
 import { scrollControls } from './scroll.js';
-import { touchEndControls, touchStartControls } from './touch.js';
+import { touchEndControls, touchStart, touchStartControls } from './touch.js';
 
 export function setEvents(root: Document | HTMLElement | ShadowRoot) {
     destroyEvents(root);
@@ -22,6 +22,9 @@ export function setEvents(root: Document | HTMLElement | ShadowRoot) {
     root.addEventListener('touchmove', touchEndControls as EventListener);
     root.addEventListener('focusin', focusInControls as EventListener);
     document.addEventListener('keydown', keyDownStart, true);
+    // Before the listeners of an open dropdown, calendar or color picker, which are on the document
+    window.addEventListener('mousedown', mouseDownStart, true);
+    window.addEventListener('touchstart', touchStart, true);
     document.addEventListener('keydown', keyDownControls as EventListener);
     // A scroll does not bubble, so the document sees the scroll of the page and of any element in the capture phase
     document.addEventListener('scroll', scrollControls, true);
@@ -60,6 +63,8 @@ export function destroyEvents(root: Document | HTMLElement | ShadowRoot) {
     root.removeEventListener('touchmove', touchEndControls as EventListener);
     root.removeEventListener('focusin', focusInControls as EventListener);
     document.removeEventListener('keydown', keyDownStart, true);
+    window.removeEventListener('mousedown', mouseDownStart, true);
+    window.removeEventListener('touchstart', touchStart, true);
     document.removeEventListener('keydown', keyDownControls as EventListener);
     document.removeEventListener('scroll', scrollControls, true);
     for (const shadow of shadowsOf(root)) {
