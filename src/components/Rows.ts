@@ -1154,14 +1154,7 @@ export class Rows {
     setData(rowNumber: number, data: (jspreadsheet.CellValue | null)[], force?: boolean) {
         const worksheet = this.worksheet;
 
-        for (let i = 0; i < worksheet.headers.length; i++) {
-            // Update cell
-            const columnName = getColumnNameFromId([i, rowNumber]);
-            // Set value
-            if (data[i] != null) {
-                worksheet.setValue(columnName, data[i]!, force);
-            }
-        }
+        worksheet.cells.setLine(data, worksheet.headers.length, (i) => [i, rowNumber], force);
     }
 
     /**

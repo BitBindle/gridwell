@@ -150,6 +150,10 @@ export class Data {
             if (!worksheet.view.pageNumber) {
                 worksheet.view.pageNumber = 0;
             }
+            // The new data can have fewer pages. updateTable adds the spare rows.
+            const rows = worksheet.options.data.length + this.missingSpareRows();
+            const lastPage = Math.max(0, Math.ceil(rows / worksheet.options.pagination) - 1);
+            worksheet.view.pageNumber = Math.min(worksheet.view.pageNumber, lastPage);
             startNumber = worksheet.options.pagination * worksheet.view.pageNumber;
             finalNumber = worksheet.options.pagination * worksheet.view.pageNumber + worksheet.options.pagination;
 
@@ -185,19 +189,15 @@ export class Data {
             for (const key of checked.refused) {
                 delete mergeCells[key];
             }
-            for (const [key, [colspan, rowspan]] of Object.entries(checked.merges)) {
-                worksheet.merges.set(key, colspan, rowspan, 1, true);
-            }
-            worksheet.merges.updateDependents();
-            // The rows of a page can hold only the later rows of a range
-            worksheet.merges.place();
+            worksheet.merges.build(checked.merges);
             reportRefusedMerges(checked.refused);
         }
 
         // Update the size of the grid
         worksheet.accessibility.updateGridSize();
 
-        // The rows are new, so the tab stop of the grid is new
+        // The rows are new, so the tab stop of the grid is new. updateTable adds the spare rows and columns.
+        worksheet.selection.dropMissing(this.missingSpareRows(), this.missingSpareColumns());
         worksheet.selection.updateTabStop();
 
         // The frozen rows are new, and the last frozen column shows the line of the frozen pane, also before a scroll
@@ -206,6 +206,43 @@ export class Data {
 
         // Updata table with custom configurations if applicable
         this.updateTable();
+
+        // A handler or the options can refuse the spare rows and columns
+        worksheet.selection.dropMissing();
+        if (worksheet.options.pagination) {
+            const lastPage = Math.max(0, Math.ceil(worksheet.rows.length / worksheet.options.pagination) - 1);
+            if (worksheet.view.pageNumber > lastPage) {
+                worksheet.view.page(lastPage);
+            }
+        }
+    }
+
+    /** The number of empty rows that the end of the data needs for minSpareRows. */
+    private missingSpareRows() {
+        const { data, minSpareRows } = this.worksheet.options;
+        if (!(minSpareRows! > 0)) {
+            return 0;
+        }
+        const { length } = this.worksheet.headers;
+        let blank = 0;
+        while (blank < data.length && !data[data.length - 1 - blank]?.slice(0, length).some(Boolean)) {
+            blank++;
+        }
+        return Math.max(0, minSpareRows! - blank);
+    }
+
+    /** The number of empty columns that the end of the data needs for minSpareCols. */
+    private missingSpareColumns() {
+        const { data, minSpareCols } = this.worksheet.options;
+        if (!(minSpareCols! > 0)) {
+            return 0;
+        }
+        const { length } = this.worksheet.headers;
+        let blank = 0;
+        while (blank < length && !data.some((row) => row?.[length - 1 - blank])) {
+            blank++;
+        }
+        return Math.max(0, minSpareCols! - blank);
     }
 
     /**
@@ -464,46 +501,13 @@ export class Data {
         const worksheet = this.worksheet;
 
         // Check for spare
-        if (worksheet.options.minSpareRows! > 0) {
-            let numBlankRows = 0;
-            for (let j = worksheet.rows.length - 1; j >= 0; j--) {
-                let test = false;
-                for (let i = 0; i < worksheet.headers.length; i++) {
-                    if (worksheet.options.data[j][i]) {
-                        test = true;
-                    }
-                }
-                if (test) {
-                    break;
-                } else {
-                    numBlankRows++;
-                }
-            }
-
-            if (worksheet.options.minSpareRows! - numBlankRows > 0) {
-                worksheet.insertRow(worksheet.options.minSpareRows! - numBlankRows);
-            }
+        const rows = this.missingSpareRows();
+        if (rows) {
+            worksheet.insertRow(rows);
         }
-
-        if (worksheet.options.minSpareCols! > 0) {
-            let numBlankCols = 0;
-            for (let i = worksheet.headers.length - 1; i >= 0; i--) {
-                let test = false;
-                for (let j = 0; j < worksheet.rows.length; j++) {
-                    if (worksheet.options.data[j][i]) {
-                        test = true;
-                    }
-                }
-                if (test) {
-                    break;
-                } else {
-                    numBlankCols++;
-                }
-            }
-
-            if (worksheet.options.minSpareCols! - numBlankCols > 0) {
-                worksheet.insertColumn(worksheet.options.minSpareCols! - numBlankCols);
-            }
+        const columns = this.missingSpareColumns();
+        if (columns) {
+            worksheet.insertColumn(columns);
         }
 
         // Update footers
