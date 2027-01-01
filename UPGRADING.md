@@ -1200,6 +1200,26 @@ show their new results at once. Before, they showed the old results until anothe
 formulas. So a `setMerge` over cells with values costs as much as a change of these cells. `replaceMerges` calculates the
 formulas once for all its ranges, so it is faster than many calls of `setMerge`.
 
+## An open editor of the grid stays when its cell changes
+
+`setValue`, a paste, an undo or a new result of a formula can change the cell of an open editor. An editor of the grid now keeps its
+input and its text. Before, the change removed the input: a text editor saved its old text over the new value, and the
+other editors stayed open without an input.
+
+- When the user changed the text, a save writes it over the new value. When the user changed nothing, or the editor closes
+  without a save, the cell keeps the new value. This also applies to a formula whose references an insert, a delete or a
+  move changed. In the calendar of an empty cell, Enter and Tab choose the marked day, which is a change of the user.
+- The cell shows the new value when the editor closes, and `render` and `formatValue` of the cell run then. Until then, all
+  that reads the cell has the content of the editor: the cell in `onchange`, `getLabel`, the processed values of `getData`
+  and the search. The data has the new value at once.
+- The cell of a custom editor shows each change at once, as before. This can remove an input that the custom editor put in
+  the cell. Its save always writes the value that `closeEditor` returns. When the editor closes without a save, the cell now
+  shows the last value and not the one from before the edit. `updateCell` runs again for it.
+
+`setMerge` over the cell of an open editor now closes the editor without a save, as `replaceMerges` does. When a merged
+range shows with another column, for example after `hideColumn`, the editor of its cell detaches: `oneditordetach` occurs,
+and the editor saves and closes.
+
 ## A checked radio gives the change of the other cell
 
 When a radio cell gets checked, the cell of its column that was checked before gets the value `false`, as before. This

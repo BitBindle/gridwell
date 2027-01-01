@@ -58,6 +58,16 @@ function createEditor<K extends keyof HTMLElementTagNameMap>(worksheet: Workshee
     return editor;
 }
 
+/** Whether the editor of a column is the text editor, and not a picker or another control. */
+function isTextEditor(column: ColumnOptions | undefined) {
+    return !['dropdown', 'calendar', 'color', 'html', 'image'].includes(column?.type as string);
+}
+
+/** The value of a calendar up to the minute, with the time 00:00 for a date without a time. */
+function toMinute(date: unknown) {
+    return `${date}`.padEnd(11, ' ').padEnd(16, '00:00').slice(0, 16);
+}
+
 /** The left on the screen of the part of a cell that shows. */
 function shownLeft(worksheet: Worksheet, cell: HTMLElement, rect: DOMRect) {
     return rect.left + toScreen(worksheet, clippedWidth(cell));
@@ -87,6 +97,21 @@ export class Editor {
     /** The text of the editValue hook that the text editor opened with, or null. */
     text: string | null = null;
 
+    /** The options of the column that the editor opened with. The cell can use another column later, see getColumnIndex. */
+    private column: ColumnOptions | undefined;
+
+    /** For an editor of the grid, not a custom one: the value that it opened with. It is null when the user types over the cell. */
+    private opened: { value: jspreadsheet.CellValue | null } | null = null;
+
+    /** Whether the value of the cell changed while the editor is open. */
+    private changed = false;
+
+    /** The value of the cell in the data when the editor opened. An insert or a move can change the text of a formula there. */
+    private data: unknown;
+
+    /** True while the editor closes, so that the cell shows the value of the save. */
+    private closing = false;
+
     constructor(worksheet: Worksheet) {
         this.worksheet = worksheet;
     }
@@ -104,6 +129,12 @@ export class Editor {
         this.x = x;
         this.y = y;
         this.text = null;
+        const { cells, options } = this.worksheet;
+        this.column = options.columns?.[cells.getColumnIndex(x, y)];
+        this.opened = null;
+        this.changed = false;
+        this.data = options.data[y]?.[x];
+        this.closing = false;
     }
 
     /**
@@ -164,6 +195,72 @@ export class Editor {
         this.x = -1;
         this.y = -1;
         this.text = null;
+        this.column = undefined;
+        this.opened = null;
+        this.changed = false;
+        this.data = undefined;
+        this.closing = false;
+    }
+
+    /**
+     * Whether a new value of a cell must wait, because an editor of the grid is open in the cell. The cell shows the value
+     * when the editor closes, so that the editor keeps its input. A custom editor works with the cell itself, so its cell
+     * shows each value at once.
+     */
+    defers(cell: HTMLElement) {
+        if (this.cell !== cell) {
+            return false;
+        }
+        // Also when closeEditor of a custom type changes the cell itself
+        this.changed = true;
+        return !this.closing && this.opened !== null;
+    }
+
+    /**
+     * Put the content of the cell back in place of the editor. When the value of the cell changed while the editor was
+     * open, the cell shows the new value.
+     */
+    private restore(cell: HTMLTableCellElement, x: number, y: number) {
+        const { column, worksheet } = this;
+        cell.innerHTML = this.html;
+        if (this.changed) {
+            if (column && typeof column.type === 'object') {
+                column.type.updateCell?.(cell, worksheet.options.data[y][x], x, y, worksheet, column);
+            }
+            worksheet.cells.showValue(x, y);
+        }
+    }
+
+    /** Whether the editor still has the value that it opened with. */
+    private isOpened(value: jspreadsheet.CellValue, column: ColumnOptions | undefined) {
+        const opened = this.opened?.value;
+        if (column?.type === 'calendar' && opened && value) {
+            // Enter and Tab choose the marked day, and add the time to a date without one
+            return toMinute(value) === toMinute(opened);
+        }
+        return value === opened;
+    }
+
+    /** The value that an editor of the grid has now. */
+    private read(cell: HTMLTableCellElement, column: ColumnOptions | undefined): jspreadsheet.CellValue {
+        const input = cell.children[0] as EditorElement;
+        if (column?.type === 'dropdown') {
+            const { delimiter } = column;
+            return delimiter && column.multiple ? input.dropdown.getValue(true).join(delimiter) : input.dropdown.getValue();
+        }
+        if (column?.type === 'calendar') {
+            return input.calendar.getValue();
+        }
+        if (column?.type === 'color') {
+            return input.color.getValue();
+        }
+        if (column?.type === 'html') {
+            return getRichText(input.children[0] as HTMLElement);
+        }
+        if (column?.type === 'image') {
+            return (input.children[0] as ImageUploadElement).upload!.getValue();
+        }
+        return input.value;
     }
 
     /**
@@ -501,7 +598,10 @@ export class Editor {
                 // The test of typeof narrows the type, not the column
                 this.openCustom(cell, x, y, column as ColumnOptions & { type: jspreadsheet.CustomEditor }, e);
             } else {
-                // Native functions
+                // Native functions. A handler can change the cell while the editor opens.
+                if (!['hidden', 'checkbox', 'radio'].includes(column?.type as string)) {
+                    this.opened = { value: null };
+                }
                 if (column?.type === 'hidden') {
                     // A hidden column has no editor: do not keep edition open
                     worksheet.editor.end();
@@ -517,6 +617,12 @@ export class Editor {
                     this.openImage(cell, x, y, column, label);
                 } else {
                     this.openText(cell, x, y, column, label, empty);
+                }
+
+                // A handler can have closed the editor. The text that the user types over the value of the cell is always a
+                // change.
+                if (this.cell === cell && this.opened && cell.children.length && !(empty && isTextEditor(column))) {
+                    this.opened.value = this.read(cell, column);
                 }
             }
         }
@@ -538,9 +644,9 @@ export class Editor {
 
     /**
      * Close the editor when its row leaves the table body: lazy loading, a page change, a search, a filter, an insert or a
-     * move removes the row. hideRow and hideColumn also detach the editor of a cell that they hide. The application can
-     * take the edit in oneditordetach: when the handler returns true, the editor closes without a save. Else the editor
-     * saves and closes, as before.
+     * move removes the row. hideRow and hideColumn also detach the editor of a cell that they hide, or that shows with another
+     * column. The application can take the edit in oneditordetach: when the handler returns true, the editor closes
+     * without a save. Else the editor saves and closes, as before.
      */
     detach() {
         if (!this.isOpen()) {
@@ -584,12 +690,13 @@ export class Editor {
         if (!worksheet.editor.isOpen() || worksheet.editor.cell !== cell) {
             return;
         }
+        this.closing = true;
 
         const x = parseInt(cell.getAttribute('data-x'));
         const y = parseInt(cell.getAttribute('data-y'));
 
-        // Column options
-        const column = worksheet.options.columns?.[worksheet.cells.getColumnIndex(x, y)];
+        // The options of the column that the editor opened with
+        const { column } = this;
 
         let value;
 
@@ -608,32 +715,33 @@ export class Editor {
                 // Native functions
                 if (column && (column.type === 'checkbox' || column.type === 'radio' || column.type === 'hidden')) {
                     // Do nothing
-                } else if (column?.type === 'dropdown') {
-                    const dropdown = (cell.children[0] as EditorElement).dropdown;
-                    const delimiter = column.delimiter;
-                    dropdown.close(true);
-                    value = delimiter && column.multiple ? dropdown.getValue(true).join(delimiter) : dropdown.getValue();
-                } else if (column?.type === 'calendar') {
-                    value = (cell.children[0] as EditorElement).calendar.close(true);
-                } else if (column?.type === 'color') {
-                    value = (cell.children[0] as EditorElement).color.close(true);
-                } else if (column?.type === 'html') {
-                    value = getRichText(cell.children[0].children[0] as HTMLElement);
-                } else if (column?.type === 'image') {
-                    value = (cell.children[0].children[0] as ImageUploadElement).upload!.getValue();
                 } else {
-                    value = (cell.children[0] as EditorElement).value;
-                    (cell.children[0] as EditorElement).onblur = null;
+                    const input = cell.children[0] as EditorElement;
+                    if (column?.type === 'dropdown') {
+                        input.dropdown.close(true);
+                    } else if (column?.type === 'calendar') {
+                        input.calendar.close(true);
+                    } else if (column?.type === 'color') {
+                        input.color.close(true);
+                    } else {
+                        input.onblur = null;
+                    }
+                    value = this.read(cell, column);
 
-                    if (worksheet.editor.text !== null && value === worksheet.editor.text) {
+                    const changed = this.changed || worksheet.options.data[y][x] !== this.data;
+                    if (changed && this.isOpened(value, column)) {
+                        // The user changed nothing, so the cell keeps the value that it got while the editor was open
+                        value = worksheet.options.data[y][x];
+                    } else if (worksheet.editor.text !== null && value === worksheet.editor.text) {
                         // The text of the editValue hook that the user did not change keeps the value of the cell
                         value = worksheet.options.data[y][x];
-                    } else {
+                    } else if (isTextEditor(column)) {
                         // A number that is typed with the symbols of the mask, such as "$ 1,234.50", is kept as a number.
                         // A text that is not a number is kept as it is typed.
                         const mask = column ? getMask(column) : null;
                         if (mask && value !== '' && !isFormula(value)) {
-                            value = extract(value, mask);
+                            // The text editor gives a text
+                            value = extract(value as string, mask);
                         }
 
                         if (column?.type === 'numeric' && value === '') {
@@ -646,11 +754,11 @@ export class Editor {
             // Ignore changes if the value is the same
             // eslint-disable-next-line eqeqeq -- a value equals its text, for example 1 and "1"
             if (worksheet.options.data[y][x] == value) {
-                cell.innerHTML = worksheet.editor.html;
+                this.restore(cell, x, y);
             } else {
                 // A built-in editor goes first, so that a change that onbeforechange cancels leaves the cell as it was
                 if (!(column && typeof column.type === 'object')) {
-                    cell.innerHTML = worksheet.editor.html;
+                    this.restore(cell, x, y);
                 }
                 worksheet.setValue(cell, value);
             }
@@ -673,7 +781,7 @@ export class Editor {
             }
 
             // Restore value
-            cell.innerHTML = worksheet.editor.html;
+            this.restore(cell, x, y);
         }
 
         // On edition end
