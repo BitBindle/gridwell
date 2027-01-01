@@ -2268,7 +2268,7 @@ declare namespace jspreadsheet {
          *
          * The selection and an open editor stay on their cells. A selection with a cell in the removed columns is removed, and an editor in a removed column closes without a save.
          * @param columnNumber - Column index from which removal starts. A text that is a number, such as the value of data-x, works as that number. A value that is not a number does nothing, and the method returns false.
-         * @param numOfColumns - Number of columns to be removed. Default: 1. A text that is a number works as that number. A value that is not a number, or 0, removes 1 column.
+         * @param numOfColumns - Number of columns to be removed. Default: 1. One column of the table always stays. A text that is a number works as that number. A value that is not a number, or 0, removes 1 column.
          */
         deleteColumn: (columnNumber?: number | string, numOfColumns?: number | string) => false | undefined;
 
@@ -2915,7 +2915,7 @@ declare namespace jspreadsheet {
         resetFilters: () => void;
 
         /**
-         * Reset search
+         * Reset search. When a handler of the save of an open editor starts another search, this search stays.
          */
         resetSearch: () => void;
 
@@ -3142,7 +3142,7 @@ declare namespace jspreadsheet {
          * text from before the call.
          * @param at - The first new column, or the first deleted column. To insert columns after the last one, give the
          *   number of columns.
-         * @param count - The number of columns, 1 or more.
+         * @param count - The number of columns, 1 or more. One column of the table always stays.
          * @param insert - True to insert empty columns, false to delete columns.
          * @returns False when an argument is not valid, or for a worksheet in the row source mode.
          */

@@ -33,8 +33,7 @@ describe('Rows, columns, cells and pages that the table does not have (issue #35
     };
 
     const withoutColumns = () => {
-        const worksheet = load();
-        worksheet.deleteColumn(0, 2);
+        const worksheet = load({ data: [[], []] });
         expect(worksheet.headers.length).to.equal(0);
         events = [];
         return worksheet;
@@ -265,16 +264,12 @@ describe('Rows, columns, cells and pages that the table does not have (issue #35
             expect(worksheet.getData()).to.eql([[''], ['']]);
             worksheet.insertRow(['n'], 0, true);
             expect(worksheet.getData()).to.eql([['n'], [''], ['']]);
-            for (let i = 0; i < 3; i++) {
-                worksheet.undo();
-            }
-            expect(worksheet.getData()).to.eql([
-                ['a', 'b'],
-                ['c', 'd'],
-            ]);
-            for (let i = 0; i < 3; i++) {
-                worksheet.redo();
-            }
+            worksheet.undo();
+            worksheet.undo();
+            expect(worksheet.headers.length).to.equal(0);
+            expect(worksheet.rows.length).to.equal(2);
+            worksheet.redo();
+            worksheet.redo();
             expect(worksheet.getData()).to.eql([['n'], [''], ['']]);
             jspreadsheet.destroy(root as Jspreadsheet.JspreadsheetInstanceElement, true);
         }

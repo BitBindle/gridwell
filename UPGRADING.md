@@ -1165,6 +1165,29 @@ row or column of the table, it deletes nothing and returns `false`. Before, it r
 After a `setData` in the handler, `deleteRow` deletes nothing, because all rows are new, and `deleteColumn` deletes the columns of
 the call.
 
+When the `closeEditor` of a custom editor, or a handler of the blur of its input, deletes the row or column of its own cell, the
+editor now closes without a save: `oneditionend` gets `undefined` as the value and `false` for the save. Before, the save threw
+an error. The same is true after a `setData` or a merge that replaces the cell, where the save went to the new cell at this place
+before. When the cell moves, `oneditionend` gets the new position. In the row source mode, the editor also closes without a save
+when `closeEditor` scrolls its cell out of the window.
+
+The input of a custom editor now loses the focus after `closeEditor` and before the save. So a change that a handler of its blur
+makes is complete before `onbeforechange` of the save. Before, the blur came between `onbeforechange` and `onchange`, when
+`updateCell` replaced the input. When `onbeforechange` cancels the save of a custom editor, the cell shows its old value again.
+Before, it kept the input.
+
+`deleteColumn` of all columns now keeps the last one and logs a message, as `deleteRow` does without `allowDeletingAllRows`.
+Before, it deleted all columns. The last column stays also when it is hidden. `onbeforedeletecolumn` and `ondeletecolumn` get only
+the columns that the call deletes. `shiftColumns` keeps the last column too.
+
+`insertRow`, `insertColumn`, `deleteRow` and `deleteColumn` now leave out the fraction of a number. So `deleteColumn(0, 2.5)`
+deletes two columns, a number of 0.5 is the same as 0, and a position of -0.5 is 0. Before, most inserts with a fraction threw an
+error, some added one row too many, and the events of the deletes got one position too many. `search('')` now also empties the
+search box, as `resetSearch` does.
+
+When a handler of the save starts a search while `insertRow`, `deleteRow`, `moveRow` or `resetSearch` clears one, the new
+search now stays. Before, the table showed no rows.
+
 `deleteRow` and `deleteColumn` now close an editor in the deleted rows or columns before they split merged ranges. So
 `oneditionend` comes before `onunmerge`. Before, it was the other way around. The editor always closes without a save. Before,
 it saved when its cell was the first one of a merged range and stood in another row than its own, because its row was hidden or

@@ -551,7 +551,7 @@ export class Rows {
                     }
                 }
 
-                worksheet.view.results = null;
+                worksheet.view.dropFullResults();
             }
 
             // After the questions, so that a cancel keeps the ranges
@@ -694,7 +694,7 @@ export class Rows {
                 }
             }
 
-            worksheet.view.results = null;
+            worksheet.view.dropFullResults();
         }
 
         // After the questions, so that a cancel keeps the ranges
@@ -909,7 +909,7 @@ export class Rows {
                         worksheet.resetSearch();
                     }
                     if (worksheet.options.search === true) {
-                        worksheet.view.results = null;
+                        worksheet.view.dropFullResults();
                     }
 
                     // An editor in a deleted row closes without a save

@@ -8,7 +8,6 @@ import type { Worksheet } from '../types/internal';
 import { Errors } from '../utils/errors.js';
 import { askConfirm } from '../utils/dialogs.js';
 import { applyZoom, toScreen, zoomOf } from '../utils/zoom.js';
-import { getCellHtml } from '../utils/inputNames.js';
 
 /**
  * The row that a load of the lazy loading keeps in place, and its offsetTop: the last row that shows for a load at the
@@ -113,6 +112,15 @@ export class View {
                 errors.throwFirst();
                 return;
             }
+            // A handler of the save of the editor can have started another search, which stays
+            if (!query && this.results) {
+                if (this.filters.some((filter) => filter?.length)) {
+                    // A filter, and the text of the old search is gone
+                    worksheet.searchInput.value = '';
+                }
+                errors.throwFirst();
+                return;
+            }
         }
 
         // Reset selection
@@ -120,11 +128,11 @@ export class View {
 
         let results: number[] | null = null;
 
-        if (query) {
-            if (worksheet.searchInput.value !== query) {
-                worksheet.searchInput.value = query;
-            }
+        if (worksheet.searchInput.value !== (query || '')) {
+            worksheet.searchInput.value = query || '';
+        }
 
+        if (query) {
             /**
              * Search filter
              * @param item - The data of the row.
@@ -134,7 +142,7 @@ export class View {
                 for (let i = 0; i < item.length; i++) {
                     if (
                         `${item[i]}`.toLowerCase().search(query) >= 0 ||
-                        `${getCellHtml(worksheet.records[index][i].element)}`.toLowerCase().search(query) >= 0
+                        worksheet.editor.getHtml(worksheet.records[index][i].element).toLowerCase().search(query) >= 0
                     ) {
                         return true;
                     }
@@ -178,8 +186,15 @@ export class View {
         const worksheet = this.worksheet;
 
         worksheet.searchInput.value = '';
+        // A handler of the save of the editor can start another search, which stays
         worksheet.search('');
-        worksheet.view.results = null;
+    }
+
+    /** Forget the results of a search that finds all rows, before the rows change. Other results can be of a new search. */
+    dropFullResults() {
+        if (this.results?.length === this.worksheet.rows.length) {
+            this.results = null;
+        }
     }
 
     /**
@@ -213,7 +228,7 @@ export class View {
                 for (let j = 0; j < worksheet.options.data.length; j++) {
                     const k = worksheet.options.data[j][columnId];
                     // The text of the cell, which the dropdown shows as text
-                    const v = worksheet.records[j][columnId].element.textContent;
+                    const v = worksheet.editor.getText(worksheet.records[j][columnId].element);
                     if (k && v) {
                         options[k as string] = v;
                     } else {
@@ -338,7 +353,7 @@ export class View {
         function search(query: string[], x: number, y: number) {
             for (const term of query) {
                 const value = `${worksheet.options.data[y][x]}`;
-                const label = `${getCellHtml(worksheet.records[y][x].element)}`;
+                const label = worksheet.editor.getHtml(worksheet.records[y][x].element);
                 if (term === value || term === label) {
                     return true;
                 }
