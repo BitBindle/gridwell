@@ -359,4 +359,31 @@ describe('The checkbox or radio of a merged range whose first cell has no place 
             expect(shown.checked).to.equal(true);
         });
     }
+
+    it('has the name of a label that the render function makes with the HTML of the cell', () => {
+        const [worksheet] = jspreadsheet(root, {
+            worksheets: [
+                {
+                    rowSource: { count: 6000, buffer: 5, row: (y) => [`a${y}`, y === 1] },
+                    columns: [
+                        {},
+                        {
+                            type: 'checkbox',
+                            render: (cell) => {
+                                if (!cell.querySelector('label')) {
+                                    cell.innerHTML = `<label>${cell.innerHTML} Paid</label>`;
+                                }
+                            },
+                        },
+                    ],
+                    tableOverflow: true,
+                    mergeCells: { B2: [1, 5000] },
+                },
+            ],
+        });
+        worksheet.scrollToRow(4000);
+        const shown = worksheet.tbody.querySelector('input.jss_outside')!;
+        expect(shown.parentElement!.textContent!.trim()).to.equal('Paid');
+        expect(shown.hasAttribute('aria-label')).to.equal(false);
+    });
 });

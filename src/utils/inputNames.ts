@@ -52,11 +52,11 @@ export function renameInput(td: HTMLTableCellElement) {
 }
 
 /** The copy of the input that the application made with the HTML of the cell, or null. It counts as the input of the grid now. */
-function getCopiedInput(td: HTMLTableCellElement): HTMLInputElement | null {
-    if (!td.firstElementChild || !inputCells.has(td)) {
+function getCopiedInput(td: HTMLTableCellElement, movedName?: string): HTMLInputElement | null {
+    if (!td.firstElementChild || (!movedName && !inputCells.has(td))) {
         return null;
     }
-    const name = getCellName(td);
+    const name = movedName ?? getCellName(td);
     const copy = td.querySelector<HTMLInputElement>(`input[type="checkbox"][aria-label="${name}"], input[type="radio"][aria-label="${name}"]`);
     if (copy) {
         names.set(copy, name);
@@ -94,9 +94,11 @@ function hasNamedLabel(td: HTMLTableCellElement, input: HTMLInputElement) {
 /**
  * After the application rendered a cell: a title, a label in the cell or aria-labelledby names the input. aria-label would
  * hide the first two. An input that no longer has such a name gets the one of its cell again.
+ * @param td - The cell.
+ * @param movedName - The name of the first cell of a merged range, when the cell shows the input of this one.
  */
-export function keepOwnName(td: HTMLTableCellElement) {
-    const input = getInput(td) ?? getCopiedInput(td);
+export function keepOwnName(td: HTMLTableCellElement, movedName?: string) {
+    const input = getInput(td) ?? getCopiedInput(td, movedName);
     if (!input) {
         return;
     }

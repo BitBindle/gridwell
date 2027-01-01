@@ -89,7 +89,7 @@ export class MovedText {
         const column = columns?.[fromX];
         if (column && typeof column.render === 'function') {
             column.render(element, value, fromX, fromY, worksheet, column);
-            keepOwnName(element);
+            keepOwnName(element, input ? getColumnNameFromId(first) : undefined);
         }
     }
 
