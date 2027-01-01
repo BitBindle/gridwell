@@ -3,6 +3,7 @@ import { getCoordsFromRange } from '../utils/helpers.js';
 import type { CellRecord, HistoryCellChange, Worksheet } from '../types/internal';
 import { RowSource, checkMerges, forEachRecordRow, optionSpans, reportRefusedMerges } from './RowSource.js';
 import { applyQuietly } from '../utils/quiet.js';
+import { getCellHtml } from '../utils/inputNames.js';
 import type { CellValue, WorksheetInstance } from '../jspreadsheet';
 
 /**
@@ -165,6 +166,23 @@ export class Data {
             finalNumber = worksheet.options.data.length;
         }
 
+        // The checkboxes and radios have booleans before the first formula calculates, and each radio column one checked radio
+        for (const [x, { type }] of worksheet.options.columns.entries()) {
+            if (type === 'checkbox' || type === 'radio') {
+                for (const row of worksheet.options.data) {
+                    row[x] = worksheet.cells.toData(x, row[x]);
+                }
+            }
+        }
+        // A merged range that is not valid, that goes past the last row or column, or that crosses an earlier range, is left out, as
+        // in the row source mode
+        const mergeCells = worksheet.options.mergeCells;
+        const checked = mergeCells ? checkMerges(optionSpans(mergeCells), worksheet.headers.length, worksheet.options.data.length) : null;
+        for (const key of checked?.refused ?? []) {
+            delete mergeCells![key];
+        }
+        worksheet.cells.keepOneRadio([...worksheet.options.data.keys()]);
+
         // Append nodes to the HTML
         for (let j = 0; j < worksheet.options.data.length; j++) {
             // Create row
@@ -181,14 +199,8 @@ export class Data {
             worksheet.view.updatePagination();
         }
 
-        // Merge cells. A range that is not valid, that goes past the last row or column, or that crosses an earlier range, is
-        // left out, as in the row source mode.
-        if (worksheet.options.mergeCells) {
-            const mergeCells = worksheet.options.mergeCells;
-            const checked = checkMerges(optionSpans(mergeCells), worksheet.headers.length, worksheet.records.length);
-            for (const key of checked.refused) {
-                delete mergeCells[key];
-            }
+        // Merge cells
+        if (checked) {
             worksheet.merges.build(checked.merges);
             reportRefusedMerges(checked.refused);
         }
@@ -265,7 +277,7 @@ export class Data {
 
         if (x != null && y != null) {
             if (worksheet.records[y]?.[x] && processedValue) {
-                value = worksheet.records[y][x].element.innerHTML;
+                value = getCellHtml(worksheet.records[y][x].element);
             } else {
                 if (typeof worksheet.options.data[y]?.[x] !== 'undefined') {
                     value = worksheet.options.data[y][x];
@@ -289,7 +301,7 @@ export class Data {
 
         if (x != null && y != null) {
             if (worksheet.records[y]?.[x] && processedValue) {
-                value = worksheet.records[y][x].element.innerHTML;
+                value = getCellHtml(worksheet.records[y][x].element);
             } else {
                 if (typeof worksheet.options.data[y]?.[x] !== 'undefined') {
                     value = worksheet.options.data[y][x];
@@ -433,7 +445,7 @@ export class Data {
                     if (!record) {
                         dataset[py][px] = '';
                     } else if (processed) {
-                        dataset[py][px] = record.element.innerHTML;
+                        dataset[py][px] = getCellHtml(record.element);
                     } else {
                         dataset[py][px] = worksheet.options.data[j][i];
                     }
@@ -483,7 +495,7 @@ export class Data {
                 if (worksheet.rowSource && !worksheet.records[y]?.[x]) {
                     dataset[dataset.length - 1].push('');
                 } else if (processed) {
-                    dataset[dataset.length - 1].push(worksheet.records[y][x].element.innerHTML);
+                    dataset[dataset.length - 1].push(getCellHtml(worksheet.records[y][x].element));
                 } else {
                     dataset[dataset.length - 1].push(worksheet.options.data[y][x]);
                 }

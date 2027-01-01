@@ -224,3 +224,166 @@ describe('A merged range whose first row is far above the window of the row sour
         expect(worksheet.options.data[4]).to.equal(undefined);
     });
 });
+
+describe('The checkbox or radio of a merged range whose first cell has no place in the window (issue #332)', () => {
+    for (const type of ['checkbox', 'radio'] as const) {
+        for (const value of [true, false]) {
+            it(`shows a ${type} that is ${value ? '' : 'not '}checked and disabled while the first row is above the window`, () => {
+                const worksheet = build({ row: (y) => ['', y === 4 && value, '', ''] }, { columns: [{}, { type }, {}, {}] });
+                worksheet.scrollToRow(1500);
+                const input = td(worksheet, 1, 1480).querySelector('input')!;
+                expect([input.type, input.checked, input.disabled, input.getAttribute('aria-label')]).to.eql([type, value, true, 'B5']);
+
+                // Space changes no cell, and not the covered one
+                worksheet.updateSelectionFromCoords(1, 1480, 1, 1480);
+                worksheet.editor.setCheckRadioValue();
+                expect(worksheet.getValueFromCoords(1, 1480)).to.equal(false);
+                expect(td(worksheet, 1, 1480).querySelector('input')!.checked).to.equal(value);
+            });
+        }
+
+        it(`shows a ${type} that is disabled while the first column is outside the column window`, () => {
+            const columns = Array.from({ length: 200 }, () => ({ type, width: 100 }));
+            const worksheet = build(
+                { row: (y) => Array.from({ length: 200 }, (_, x) => x === 1 && y === 4), columnWindow: true },
+                { columns, mergeCells: { B5: [180, 1] } }
+            );
+            const shown = () => worksheet.rows[4].element.querySelector<HTMLInputElement>('td[data-merged] input')!;
+            expect([shown().checked, shown().disabled]).to.eql([true, false]);
+            worksheet.scrollToColumn(150);
+            expect(worksheet.records[4][1]).to.equal(undefined);
+            expect([shown().checked, shown().disabled, shown().getAttribute('aria-label')]).to.eql([true, true, 'B5']);
+        });
+
+        it(`gives the covered ${type} cells their own inputs again after the range goes`, () => {
+            const worksheet = build({ row: () => ['', false, '', ''] }, { columns: [{}, { type }, {}, {}] });
+            worksheet.scrollToRow(1500);
+            worksheet.removeMerge('B5');
+            td(worksheet, 1, 1480).querySelector('input')!.click();
+            expect(worksheet.getValueFromCoords(1, 1480)).to.equal(true);
+        });
+    }
+
+    it('is checked when a cell that the range covers is checked too', () => {
+        const worksheet = build({ row: (y) => ['', y === 2 || y === 3, '', ''] }, { columns: [{}, { type: 'radio' }, {}, {}], mergeCells: { B3: [1, 3] } });
+        expect(worksheet.getValue('B3')).to.equal(true);
+        expect(td(worksheet, 1, 2).querySelector('input')!.checked).to.equal(true);
+    });
+
+    it('stays checked when the covered rows come in the window in several steps', async () => {
+        const columns: Jspreadsheet.Column[] = [{ type: 'radio' }, {}, {}, {}];
+        const first = build({ row: (y) => [y < 500, '', '', ''] }, { columns, mergeCells: { A1: [1, 500] } });
+        for (const y of [0, 30, 150, 0]) {
+            first.scrollToRow(y);
+            await new Promise((resolve) => setTimeout(resolve));
+            expect(first.getValue('A1')).to.equal(true);
+            expect(td(first, 0, 0).querySelector('input')!.checked).to.equal(true);
+            expect(Object.values(first.options.data!).filter((row) => (row as unknown[])[0] === true).length).to.equal(1);
+        }
+        root.innerHTML = '';
+        const second = build({ row: (y) => [y === 0 || y === 505, '', '', ''] }, { columns, freezeRows: 2, mergeCells: { A500: [1, 20] } });
+        for (const y of [0, 500, 1400, 0]) {
+            second.scrollToRow(y);
+            expect(second.getValue('A1')).to.equal(true);
+            expect(td(second, 0, 0).querySelector('input')!.checked).to.equal(true);
+        }
+    });
+
+    it('is checked above the window when the covered rows of the window are checked too', () => {
+        for (const isChecked of [(y: number) => y < 5000, (y: number) => y === 0 || y === 2050]) {
+            const worksheet = build(
+                { count: 6000, row: (y) => [isChecked(y), '', '', ''] },
+                { columns: [{ type: 'radio' }, {}, {}, {}], mergeCells: { A1: [1, 5000] } }
+            );
+            for (const y of [2000, 3000, 2000]) {
+                worksheet.scrollToRow(y);
+                expect(worksheet.tbody.querySelector<HTMLInputElement>('input.jss_outside')!.checked).to.equal(true);
+            }
+            root.innerHTML = '';
+        }
+    });
+
+    it('is unchecked when a row with a checked radio comes into the window', () => {
+        const worksheet = build(
+            { row: (y) => ['', y === 4 || y === 1480, '', ''] },
+            { columns: [{}, { type: 'radio' }, {}, {}], mergeCells: { B5: [1, 1470] } }
+        );
+        worksheet.scrollToRow(1400);
+        const moved = () => worksheet.tbody.querySelector<HTMLInputElement>('input.jss_outside')!;
+        expect(moved().checked).to.equal(true);
+        worksheet.scrollToRow(1470);
+        expect(td(worksheet, 1, 1480).querySelector('input')!.checked).to.equal(true);
+        expect(moved()?.checked ?? false).to.equal(false);
+    });
+
+    it('scrolls a radio column whose cells show a text in place of the input', () => {
+        const render = (cell: HTMLTableCellElement, value: unknown) => {
+            cell.textContent = value === true ? 'yes' : 'no';
+        };
+        const worksheet = build({ row: (y) => ['', y === 8 || y === 22, '', ''] }, { columns: [{}, { type: 'radio', render }, {}, {}] });
+        for (const y of [10, 20, 30]) {
+            worksheet.scrollToRow(y);
+            expect(td(worksheet, 1, y).textContent).to.equal('no');
+        }
+    });
+
+    it('is unchecked when another radio of the column is checked', () => {
+        const worksheet = build({ row: (y) => ['', y === 4, '', ''] }, { columns: [{}, { type: 'radio' }, {}, {}], mergeCells: { B5: [1, 1480] } });
+        worksheet.scrollToRow(1480);
+        const moved = () => worksheet.tbody.querySelector<HTMLInputElement>('input.jss_outside')!;
+        expect(moved().checked).to.equal(true);
+        worksheet.setValue('B1490', true);
+        expect(moved().checked).to.equal(false);
+        expect(td(worksheet, 1, 1489).querySelector('input')!.checked).to.equal(true);
+    });
+
+    for (const type of ['checkbox', 'radio'] as const) {
+        it(`keeps the state of a ${type} when a handler refuses a click`, () => {
+            const worksheet = build(
+                { row: (y) => ['', y === 4, '', ''] },
+                { columns: [{}, { type }, {}, {}], mergeCells: { B5: [1, 1480] } },
+                { onbeforechange: () => false }
+            );
+            worksheet.scrollToRow(1480);
+            const other = td(worksheet, 1, 1489).querySelector('input')!;
+            other.click();
+            expect(other.checked).to.equal(false);
+            expect(worksheet.tbody.querySelector<HTMLInputElement>('input.jss_outside')!.checked).to.equal(true);
+
+            // The cell of a range whose first row is only hidden
+            worksheet.scrollToRow(0);
+            worksheet.hideRow(4);
+            const shown = worksheet.tbody.querySelector<HTMLInputElement>('td[data-merged] input')!;
+            expect([shown.checked, shown.disabled]).to.eql([true, false]);
+            shown.click();
+            expect(shown.checked).to.equal(true);
+        });
+    }
+
+    it('has the name of a label that the render function makes with the HTML of the cell', () => {
+        const [worksheet] = jspreadsheet(root, {
+            worksheets: [
+                {
+                    rowSource: { count: 6000, buffer: 5, row: (y) => [`a${y}`, y === 1] },
+                    columns: [
+                        {},
+                        {
+                            type: 'checkbox',
+                            render: (cell) => {
+                                if (!cell.querySelector('label')) {
+                                    cell.innerHTML = `<label>${cell.innerHTML} Paid</label>`;
+                                }
+                            },
+                        },
+                    ],
+                    tableOverflow: true,
+                    mergeCells: { B2: [1, 5000] },
+                },
+            ],
+        });
+        worksheet.scrollToRow(4000);
+        const shown = worksheet.tbody.querySelector('input.jss_outside')!;
+        expect(shown.parentElement!.textContent!.trim()).to.equal('Paid');
+        expect(shown.hasAttribute('aria-label')).to.equal(false);
+    });
+});

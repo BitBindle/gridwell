@@ -10,6 +10,7 @@ import { toGrid, toScreen } from '../utils/zoom.js';
 import { forEachRecordRow } from './RowSource.js';
 import { askConfirm } from '../utils/dialogs.js';
 import { applyQuietly } from '../utils/quiet.js';
+import { getCellHtml, keepOwnName } from '../utils/inputNames.js';
 
 /** Check if a merged range starts in the frozen columns and ends in the others. */
 function hasCrossing(ranges: Worksheet['options']['mergeCells'], freezeColumns: number) {
@@ -307,6 +308,12 @@ export class Columns {
 
         const historyRecords: { element: HTMLTableCellElement; x: number; y: number }[][] = [];
         const historyData: jspreadsheet.CellValue[][] = [];
+        const values = Array.from({ length: numOfColumns }, (_, i) =>
+            worksheet.cells.toColumnData(
+                columnIndex + i,
+                Array.from(worksheet.options.data, (_, row) => data[row] || '')
+            )
+        );
 
         for (let row = 0; row < worksheet.options.data.length; row++) {
             // Keep the current data
@@ -319,7 +326,7 @@ export class Columns {
 
             for (let col = columnIndex; col < numOfColumns + columnIndex; col++) {
                 // New value
-                const value = data[row] ? data[row] : '';
+                const value = values[col - columnIndex][row];
                 worksheet.options.data[row][col] = value;
                 // New cell
                 const td = worksheet.cells.create(col, row, worksheet.options.data[row][col]);
@@ -343,6 +350,7 @@ export class Columns {
                         worksheet,
                         worksheet.options.columns[col]
                     );
+                    keepOwnName(td);
                 }
 
                 // Record History
@@ -1076,7 +1084,7 @@ export class Columns {
             if (!worksheet.records[j][columnNumber]) {
                 dataset.push('');
             } else if (processed) {
-                dataset.push(worksheet.records[j][columnNumber].element.innerHTML);
+                dataset.push(getCellHtml(worksheet.records[j][columnNumber].element));
             } else {
                 dataset.push(worksheet.options.data[j][columnNumber]);
             }

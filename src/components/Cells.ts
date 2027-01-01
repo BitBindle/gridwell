@@ -4,6 +4,7 @@ import { getMask, isFormula } from '../utils/values.js';
 import { formatDate, parseDate } from '../utils/dates.js';
 import { markClippedLines } from '../utils/position.js';
 import { render } from '../utils/mask.js';
+import { getCellHtml, getShownInput, keepOwnName, nameInput } from '../utils/inputNames.js';
 import type { CellRecord, HistoryCellChange, Worksheet } from '../types/internal';
 import { forEachRecordRow } from './RowSource.js';
 import type jspreadsheet from '../jspreadsheet';
@@ -204,7 +205,7 @@ export class Cells {
         }
 
         // y is set with the coordinates, and from the name
-        return worksheet.records[y!][x].element.innerHTML;
+        return getCellHtml(worksheet.records[y!][x].element);
     }
 
     /**
@@ -297,8 +298,17 @@ export class Cells {
             // Native functions
             if (column && (column.type === 'checkbox' || column.type === 'radio')) {
                 const checked = isChecked(value);
+
+                // Update data and cell
+                const input = getShownInput(worksheet.records[y][x].element);
+                // The application can show a text in place of the input
+                if (input) {
+                    input.checked = checked;
+                }
+
                 // A checked radio unchecks the other cells of its column
                 if (column.type === 'radio' && write && checked) {
+                    const others: number[] = [];
                     // The row source mode has values only for the rows of the window
                     forEachRecordRow(worksheet, (row) => {
                         const oldValue = worksheet.options.data[row][c];
@@ -309,20 +319,20 @@ export class Cells {
                         worksheet.options.data[row][c] = false;
                         const cell = worksheet.records[row][c];
                         if (row !== Number(y) && isChecked(oldValue) && cell) {
-                            // A cell outside the table, for example on another page, is not in the group of the radio
-                            const input = (worksheet.merges.ownElement(c, row) ?? cell.element).children[0] as HTMLInputElement | undefined;
-                            if (input) {
-                                input.checked = false;
-                            }
+                            others.push(row);
                             this.unchecked.push({ cell, change: { x: c, y: row, col: c, row, value: false, oldValue, unchecked: true } });
                         }
                     });
+                    worksheet.rowSource?.texts.uncheck(c);
+                    // A render function can throw an error, so the data comes first
+                    worksheet.options.data[y][x] = checked;
+                    for (const row of others) {
+                        // Also a cell outside the table, for example on another page, which is not in the group of the radio
+                        this.showValue(c, row);
+                    }
                 }
-
-                // Update data and cell
-                (worksheet.records[y][x].element.children[0] as HTMLInputElement).checked = checked;
                 if (write) {
-                    worksheet.options.data[y][x] = (worksheet.records[y][x].element.children[0] as HTMLInputElement).checked;
+                    worksheet.options.data[y][x] = checked;
                 }
             } else if (column?.type === 'dropdown') {
                 // Update data and cell
@@ -391,7 +401,9 @@ export class Cells {
         // Overflow
         // The column window can leave out the column on the left
         if (x > 0 && worksheet.records[y][x - 1]) {
-            worksheet.records[y][x - 1].element.style.overflow = value ? 'hidden' : '';
+            // A checkbox or a radio shows for each value
+            const isShown = value || column?.type === 'checkbox' || column?.type === 'radio';
+            worksheet.records[y][x - 1].element.style.overflow = isShown ? 'hidden' : '';
         }
 
         if (column && typeof column.render === 'function') {
@@ -413,6 +425,7 @@ export class Cells {
 
         const shown = worksheet.records[y]?.[x]?.element;
         if (shown) {
+            keepOwnName(shown);
             markClippedLines([shown]);
         }
 
@@ -439,9 +452,109 @@ export class Cells {
     }
 
     /**
+     * The input of a checkbox or radio cell.
+     * @param td - The cell. A click on the input changes it.
+     * @param c - The column whose options the cell uses.
+     */
+    createInput(td: HTMLTableCellElement, c: number, value: jspreadsheet.CellValue) {
+        const worksheet = this.worksheet;
+        const column = worksheet.options.columns[c];
+        const element = document.createElement('input');
+        element.type = column.type as string;
+        const name = column.type === 'radio' ? this.getRadioName(c) : `c${c}`;
+        element.name = name;
+        element.checked = isChecked(value);
+        element.onclick = () => {
+            try {
+                worksheet.setValue(td, element.checked);
+            } finally {
+                this.syncInput(td, element, name);
+            }
+        };
+
+        if (column.readOnly === true || worksheet.options.editable === false) {
+            element.setAttribute('disabled', 'disabled');
+        }
+
+        nameInput(element, td);
+        return element;
+    }
+
+    /**
+     * Keep one checked radio in each radio column, as the browser does: the last one of the new rows. The data of the other rows
+     * gets false, and their cells show it. A cell that a merged range covers shows no radio, so it stays checked only when no
+     * other one is.
+     * @param rows - The new rows, in their order.
+     * @param columns - The columns to look at. All columns by default.
+     * @param unchecked - Gets the cells that had the value true before, before they show the new value.
+     */
+    keepOneRadio(rows: number[], columns: Iterable<number> = this.worksheet.options.columns.keys(), unchecked: CellRecord[] = []) {
+        const worksheet = this.worksheet;
+        const { options, records } = worksheet;
+        for (const x of columns) {
+            if (options.columns[x]?.type !== 'radio') {
+                continue;
+            }
+            const isCovered = worksheet.merges.coveredRows(x);
+            const checked = rows.filter((y) => isChecked(options.data[y]?.[x]));
+            if (!checked.length) {
+                continue;
+            }
+            let last = checked.filter((y) => !isCovered(y)).at(-1);
+            if (last === undefined) {
+                forEachRecordRow(worksheet, (y) => {
+                    if (isChecked(options.data[y]?.[x]) && !isCovered(y)) {
+                        last = y;
+                    }
+                });
+            }
+            const shown = last !== undefined;
+            last ??= checked.at(-1)!;
+            function uncheck(y: number) {
+                if (y !== last && isChecked(options.data[y]?.[x])) {
+                    options.data[y][x] = false;
+                    const cell = records[y]?.[x];
+                    if (cell) {
+                        unchecked.push(cell);
+                    }
+                }
+            }
+            rows.forEach(uncheck);
+            forEachRecordRow(worksheet, uncheck);
+            // The application can give the same array for several rows
+            options.data[last][x] = true;
+            if (shown) {
+                worksheet.rowSource?.texts.uncheck(x, last);
+            }
+        }
+        this.showRadios(unchecked, false);
+    }
+
+    /**
+     * Check or uncheck radio cells without an event, and show the formulas that name them. A cell that left the table stays as
+     * it is.
+     */
+    showRadios(radios: CellRecord[], checked: boolean) {
+        const worksheet = this.worksheet;
+        const shown = radios.filter(({ x, y }, i) => worksheet.records[y]?.[x] === radios[i]);
+        // A render function can throw an error, so the data comes first
+        for (const { x, y } of shown) {
+            worksheet.formulas.forget(x, y);
+            worksheet.options.data[y][x] = checked;
+        }
+        for (const { x, y } of shown) {
+            this.showValue(x, y);
+        }
+        if (shown.length) {
+            worksheet.formulas.showDependents(shown.map(({ x, y }) => getColumnNameFromId([x, y])));
+        }
+    }
+
+    /**
      * After a click on a checkbox or a radio. The browser changes the input before the cell, and the cell can keep its value or
      * get another one, for example from onbeforechange. Then the input shows the value of the cell. For a radio, so do the
      * others of its column, because the browser unchecked one of them.
+     * @param td - The cell that createInput got. An input in another cell of a merged range has the first cell of the range.
      * @param name - The name that the input of a radio got. The application can change it.
      */
     private syncInput(td: HTMLTableCellElement, element: HTMLInputElement, name: string) {
@@ -452,17 +565,20 @@ export class Cells {
             // A handler can have moved the column, or deleted the cell
             const x = worksheet.headers.findIndex((header) => this.radioNames.get(header) === name);
             forEachRecordRow(worksheet, (y) => {
+                // Another radio of the group does not uncheck the input of a merged range that starts outside the window
+                if (worksheet.rowSource?.texts.isMoved(x, y)) {
+                    return;
+                }
                 const cell = records[y]?.[x] && (worksheet.merges.ownElement(x, y) ?? records[y][x].element);
-                const input = cell?.children[0] as HTMLInputElement | undefined;
+                const input = cell && getShownInput(cell);
                 if (input) {
                     input.checked = isChecked(data[y][x]);
                 }
             });
-            return;
         }
         const x = parseInt(td.getAttribute('data-x'));
         const y = parseInt(td.getAttribute('data-y'));
-        if (records[y]?.[x]?.element === td && data[y]) {
+        if (records[y]?.[x] && (records[y][x].element === td || worksheet.rowSource) && data[y]) {
             element.checked = isChecked(data[y][x]);
         }
     }
@@ -526,6 +642,7 @@ export class Cells {
 
         // The cell has new content, which the handler can change as for a new cell
         worksheet.dispatch('oncreatecell', worksheet, element, x, y, worksheet.options.data[y][x]);
+        keepOwnName(element);
     }
 
     /**
@@ -624,23 +741,7 @@ export class Cells {
                 td.style.display = worksheet.headers[i]?.style.display ?? 'none';
                 td.textContent = this.parseValue(i, j, value, td) as string;
             } else if (column && (column.type === 'checkbox' || column.type === 'radio')) {
-                // Create input
-                const element = document.createElement('input');
-                element.type = column.type;
-                const name = column.type === 'radio' ? this.getRadioName(c) : `c${c}`;
-                element.name = name;
-                element.checked = isChecked(value);
-                element.onclick = () => {
-                    try {
-                        worksheet.setValue(td, element.checked);
-                    } finally {
-                        this.syncInput(td, element, name);
-                    }
-                };
-
-                if (column.readOnly === true || worksheet.options.editable === false) {
-                    element.setAttribute('disabled', 'disabled');
-                }
+                const element = this.createInput(td, c, value);
 
                 // Append to the table
                 td.appendChild(element);
@@ -715,6 +816,7 @@ export class Cells {
         // A cell whose content is rendered again keeps its element, so the event is not sent again
         if (!silent) {
             worksheet.dispatch('oncreatecell', worksheet, td, i, j, value);
+            keepOwnName(td);
         }
 
         return td;
@@ -931,6 +1033,13 @@ export class Cells {
             return isChecked(value);
         }
         return value ?? '';
+    }
+
+    /** The values of a new column x, as toData gives them. Of a radio column, only the last checked cell is checked. */
+    toColumnData(x: number, values: (jspreadsheet.CellValue | undefined)[]) {
+        const data = values.map((value) => this.toData(x, value));
+        const last = data.lastIndexOf(true);
+        return this.worksheet.options.columns?.[x]?.type === 'radio' ? data.map((_, y) => y === last) : data;
     }
 
     /**

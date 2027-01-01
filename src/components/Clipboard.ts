@@ -2,6 +2,7 @@ import { parseDate, toDateParts } from '../utils/dates.js';
 import { parseCSV } from '../utils/helpers.js';
 import { getColumnNameFromId } from '../utils/internalHelpers.js';
 import { getStyleText, setStyleText } from '../utils/position.js';
+import { getCellHtml } from '../utils/inputNames.js';
 import type jspreadsheet from '../jspreadsheet';
 import type { CellRecord, HistoryCellChange, Worksheet } from '../types/internal';
 
@@ -280,7 +281,7 @@ export class Clipboard {
                     } else {
                         // A cell that shows only text gives this text. HTML stays HTML.
                         const hasHtml = element.children.length || column?.type === 'html' || worksheet.parent.config.parseHTML;
-                        label = quote(hasHtml ? element.innerHTML : element.textContent, div);
+                        label = quote(hasHtml ? getCellHtml(element) : element.textContent, div);
                     }
                     colLabel.push(label);
 

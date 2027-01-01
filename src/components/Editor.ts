@@ -7,6 +7,7 @@ import { Calendar, type CalendarOptions } from '../utils/calendar.js';
 import { createRichText, getRichText } from '../utils/richText.js';
 import { ImageUpload, type ImageUploadElement } from '../utils/imageUpload.js';
 import type { Worksheet } from '../types/internal';
+import { getShownInput } from '../utils/inputNames.js';
 import { clippedWidth, markClippedLines } from '../utils/position.js';
 import { toGrid, toScreen } from '../utils/zoom.js';
 import type jspreadsheet from '../jspreadsheet';
@@ -410,9 +411,11 @@ export class Editor {
         const worksheet = this.worksheet;
 
         // Get value
-        const value = (cell.children[0] as HTMLInputElement).checked ? false : true;
+        const data = worksheet.options.data[parseInt(cell.getAttribute('data-y'))];
+        // A render function can show a text in place of the input
+        const checked = getShownInput(cell)?.checked ?? data?.[parseInt(cell.getAttribute('data-x'))] === true;
         // Toogle value
-        worksheet.setValue(cell, value);
+        worksheet.setValue(cell, !checked);
         // Do not keep edition open
         worksheet.editor.end();
     }
@@ -1067,8 +1070,17 @@ export class Editor {
         const cells = [];
         // The covered cells of a merged range have the element of its first cell, which changes once
         for (const element of new Set(worksheet.selection.highlighted.map((cell) => cell.element))) {
-            const x = parseInt(element.getAttribute('data-x'));
-            const y = parseInt(element.getAttribute('data-y'));
+            let x = parseInt(element.getAttribute('data-x'));
+            let y = parseInt(element.getAttribute('data-y'));
+            // In the row source mode, the cell can show the input of the first cell of its range, which changes when it has a
+            // record
+            const first = worksheet.rowSource?.firstCellOf(x, y);
+            if (first) {
+                [x, y] = first;
+                if (!worksheet.records[y]?.[x]) {
+                    continue;
+                }
+            }
 
             const column = worksheet.options.columns[worksheet.cells.getColumnIndex(x, y)];
             if (column.type === 'checkbox' || column.type === 'radio') {

@@ -1,4 +1,5 @@
 import { getColumnNameFromId, getIdFromColumnName } from '../utils/internalHelpers.js';
+import { getInput, keepOwnName } from '../utils/inputNames.js';
 import type { Worksheet } from '../types/internal';
 
 /** The style of a cell that move changes. */
@@ -70,6 +71,10 @@ export class MovedText {
         // for another cell.
         worksheet.closeEditor(element, false);
         element.innerHTML = td.innerHTML;
+        const input = getInput(td);
+        if (input) {
+            this.moveInput(input, first, x, y);
+        }
         const own = this.ownStyle.get(name)?.own ?? styleOf(element);
         element.style.whiteSpace = td.style.whiteSpace;
         // The options of the columns that the two cells use, as Cells.render and create read them
@@ -87,6 +92,51 @@ export class MovedText {
         const column = columns?.[fromX];
         if (column && typeof column.render === 'function') {
             column.render(element, value, fromX, fromY, worksheet, column);
+            keepOwnName(element, input ? getColumnNameFromId(first) : undefined);
+        }
+    }
+
+    /**
+     * Show the checkbox or the radio of the first cell of a merged range, at first, in the cell (x, y). When the first cell has
+     * no record, a click has no cell to change, so the input is disabled.
+     */
+    private moveInput(input: HTMLInputElement, first: [number, number], x: number, y: number) {
+        const { options, records, rowSource } = this.worksheet;
+        // The group of the radios has the input of the first cell already
+        input.removeAttribute('name');
+        if (!records[first[1]]?.[first[0]]) {
+            input.disabled = true;
+            input.classList.add('jss_outside');
+            // The checked radio of a row in the window is the one of the column. The cells that a range covers show none.
+            const isCovered = this.worksheet.merges.coveredRows(first[0]);
+            const others = Array.from(rowSource!.attachedRows()).filter((row) => row !== first[1] && !isCovered(row));
+            if (input.type === 'radio' && others.some((row) => options.data[row]?.[first[0]] === true)) {
+                input.checked = false;
+            }
+        }
+        records[y][x].element.replaceChildren(input);
+    }
+
+    /** Whether the cell (x, y) shows the first cell of a merged range, and not its own value. */
+    isMoved(x: number, y: number) {
+        return !!this.moved.get(getColumnNameFromId([x, y]));
+    }
+
+    /**
+     * Before a radio of column x is checked: the radios of merged ranges whose first cell is outside the window are unchecked,
+     * as the browser does for the radios of one group.
+     * @param checked - The row of the radio that is checked. A range that starts there keeps its state.
+     */
+    uncheck(x: number, checked?: number) {
+        for (const [name, first] of this.moved) {
+            if (first && first[1] !== checked && this.worksheet.cells.getColumnIndex(first[0], first[1]) === x) {
+                const [column, row] = getIdFromColumnName(name);
+                const cell = this.worksheet.records[row]?.[column];
+                const input = cell && getInput(cell.element);
+                if (input) {
+                    input.checked = false;
+                }
+            }
         }
     }
 
@@ -185,7 +235,11 @@ export class MovedText {
     private rebuild(x: number, y: number) {
         const worksheet = this.worksheet;
         const element = worksheet.records[y][x].element;
-        element.innerHTML = worksheet.cells.create(x, y, worksheet.options.data[y][x], true).innerHTML;
+        const td = worksheet.cells.create(x, y, worksheet.options.data[y][x], true);
+        element.innerHTML = td.innerHTML;
+        if (getInput(td)) {
+            element.replaceChildren(worksheet.cells.createInput(element, x, worksheet.options.data[y][x]));
+        }
         const name = getColumnNameFromId([x, y]);
         const saved = this.ownStyle.get(name);
         if (saved) {
