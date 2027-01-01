@@ -2,6 +2,7 @@ import { getCoordsFromCellName } from '../utils/helpers.js';
 import { getIdFromColumnName, getColumnNameFromId } from '../utils/internalHelpers.js';
 import { getMask, isFormula } from '../utils/values.js';
 import { formatDate, parseDate } from '../utils/dates.js';
+import { markClippedLines } from '../utils/position.js';
 import { render } from '../utils/mask.js';
 import type { HistoryCellChange, Worksheet } from '../types/internal';
 import { forEachRecordRow } from './RowSource.js';
@@ -336,6 +337,7 @@ export class Cells {
                 } else {
                     worksheet.records[y][x].element.style.whiteSpace = '';
                 }
+                markClippedLines(worksheet.records[y][x].element);
             }
         }
 
@@ -403,6 +405,7 @@ export class Cells {
         }
         if (this.wraps(before, element) !== this.wraps(after, td)) {
             element.style.whiteSpace = td.style.whiteSpace;
+            markClippedLines(element);
         }
         if (before.type === 'color' || after.type === 'color') {
             element.style.color = td.style.color;

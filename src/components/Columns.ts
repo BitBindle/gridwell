@@ -5,7 +5,7 @@ import { setHeaderRole } from './Accessibility.js';
 import type jspreadsheet from '../jspreadsheet';
 import type { ColumnFilter, Worksheet, WorksheetHistoryRecord } from '../types/internal';
 import type { DropdownElement } from '../utils/dropdown.js';
-import { clippedWidth, isRendered } from '../utils/position.js';
+import { clippedWidth, isRendered, markClippedLines } from '../utils/position.js';
 import { toGrid, toScreen } from '../utils/zoom.js';
 import { forEachRecordRow } from './RowSource.js';
 import { askConfirm } from '../utils/dialogs.js';
@@ -1487,10 +1487,12 @@ export class Columns {
      */
     clip(cell: HTMLElement, hidden: number) {
         const before = clippedWidth(cell);
-        if (before === hidden) {
+        if (before === hidden && (hidden > 0 || !cell.classList.contains('jss_clipped'))) {
             return;
         }
         cell.classList.toggle('jss_clipped', hidden > 0);
+        cell.classList.remove('jss_clipped_lines');
+        markClippedLines(cell);
         if (hidden > 0) {
             cell.style.setProperty('--jss-clipped', `${hidden}px`);
         } else {

@@ -1146,4 +1146,12 @@ columns that are not in the range, and at the end of the scroll it moved out of 
 
 After a scroll, the first cell of such a range has the class `jss_clipped`, and `--jss-clipped` in its `style` has the
 width of the part that does not show. An application that reads the `padding` or the `clip-path` of the cells sees that of
-this class. Text that wraps keeps its lines, so its left part scrolls away with the columns.
+this class, also for a cell with a `padding-left` in its own style.
+
+Text that wraps keeps its lines, so that the height of the row does not change with the scroll. Its left part scrolls away
+with the columns, and a short text does not show when the scroll is wider than it.
+
+## The styles of a frozen cell do not contain its place
+
+After a scroll to the right, `getStyle` and `getConfig` gave the `left` of the cells of the frozen columns, and a copy took
+it to other cells. The `left` of these cells is now left out. `resetStyle` and a paste keep the place of such a cell.

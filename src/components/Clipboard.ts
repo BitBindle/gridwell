@@ -1,6 +1,7 @@
 import { parseDate, toDateParts } from '../utils/dates.js';
 import { parseCSV } from '../utils/helpers.js';
 import { getColumnNameFromId } from '../utils/internalHelpers.js';
+import { getStyleText, setStyleText } from '../utils/position.js';
 import type jspreadsheet from '../jspreadsheet';
 import type { Worksheet } from '../types/internal';
 
@@ -219,9 +220,8 @@ export class Clipboard {
                     }
                     colLabel.push(label);
 
-                    // Get style. A hook of the application can remove the style attribute of a cell
-                    const cellStyle = (worksheet.records[j][i].element.getAttribute('style') || '').replace('display: none;', '');
-                    style.push(cellStyle ? cellStyle : '');
+                    // Get style
+                    style.push(getStyleText(worksheet.records[j][i].element).replace('display: none;', ''));
                 }
             }
 
@@ -448,7 +448,10 @@ export class Clipboard {
                     if (newCellStyle || ownStyle) {
                         newStyle[columnName] = newCellStyle;
                         oldStyle[columnName] = ownStyle;
-                        worksheet.records[rowIndex]?.[colIndex]?.element.setAttribute('style', newCellStyle);
+                        const cell = worksheet.records[rowIndex]?.[colIndex]?.element;
+                        if (cell) {
+                            setStyleText(cell, newCellStyle);
+                        }
                         worksheet.rowSource?.texts.styled(columnName);
                     }
                 }

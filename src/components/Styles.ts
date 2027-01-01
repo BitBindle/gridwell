@@ -1,4 +1,5 @@
 import { getColumnNameFromId, getIdFromColumnName } from '../utils/internalHelpers.js';
+import { getStyleText, markClippedLines, setStyleText } from '../utils/position.js';
 import { forEachRecordRow } from './RowSource.js';
 import type { Worksheet } from '../types/internal';
 
@@ -81,7 +82,7 @@ export class Styles {
                         continue;
                     }
                     // Value
-                    const v = key ? (record.element.style as unknown as StyleProperties)[key] : record.element.getAttribute('style');
+                    const v = key ? (record.element.style as unknown as StyleProperties)[key] : getStyleText(record.element);
 
                     // Any meta data for this column?
                     if (v) {
@@ -97,10 +98,9 @@ export class Styles {
         } else {
             cell = getIdFromColumnName(cell as string);
 
-            // A hook of the application can remove the style attribute of a cell
             return key
                 ? (worksheet.records[cell[1]][cell[0]].element.style as unknown as StyleProperties)[key]
-                : worksheet.records[cell[1]][cell[0]].element.getAttribute('style') || '';
+                : getStyleText(worksheet.records[cell[1]][cell[0]].element);
         }
     }
 
@@ -142,6 +142,7 @@ export class Styles {
                 } else {
                     (worksheet.records[cell[1]][cell[0]].element.style as unknown as StyleProperties)[key] = value;
                 }
+                markClippedLines(worksheet.records[cell[1]][cell[0]].element);
                 worksheet.rowSource?.texts.styled(cellId, key);
 
                 // History
@@ -219,7 +220,7 @@ export class Styles {
             // Position
             const cell = getIdFromColumnName(key);
             if (worksheet.records[cell[1]]?.[cell[0]]) {
-                worksheet.records[cell[1]][cell[0]].element.setAttribute('style', '');
+                setStyleText(worksheet.records[cell[1]][cell[0]].element, '');
                 worksheet.rowSource?.texts.styled(key);
             }
         }

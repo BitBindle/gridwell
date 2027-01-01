@@ -758,6 +758,71 @@ describe('A merged range over frozen and other columns (issue #309)', () => {
         return [cell.style.left, cell.style.getPropertyValue('--jss-clipped'), cell.classList.contains('jss_clipped')];
     };
     const wait = () => new Promise((resolve) => setTimeout(resolve));
+    const copy = (worksheet: Worksheet) => {
+        // jsdom has no execCommand
+        const execCommand = document.execCommand;
+        document.execCommand = () => true;
+        try {
+            worksheet.copy(true);
+        } finally {
+            document.execCommand = execCommand;
+        }
+    };
+
+    it('keeps its place after a paste, the undo and redo of it, and resetStyle', () => {
+        const worksheet = create({ style: { E2: 'color: red' } });
+        scroll(worksheet, 121);
+        const placed = [['0px', '120px', true], 'hidden'];
+        const state = () => [place(worksheet, 'B3'), worksheet.getCell('B3').style.overflow || 'hidden'];
+        expect(state()).to.eql(placed);
+
+        worksheet.updateSelectionFromCoords(4, 1, 4, 1);
+        copy(worksheet);
+        worksheet.updateSelectionFromCoords(1, 2, 1, 2);
+        worksheet.paste(1, 2, 'E2');
+        expect([worksheet.getValue('B3'), worksheet.getStyle('B3', 'color'), ...state()]).to.eql(['E2', 'red', ...placed]);
+        worksheet.undo();
+        expect([worksheet.getValue('B3'), worksheet.getStyle('B3', 'color'), ...state()]).to.eql(['B3', '', ...placed]);
+        worksheet.redo();
+        expect(state()).to.eql(placed);
+        worksheet.resetStyle({ B3: 'color: blue' });
+        expect([worksheet.getStyle('B3'), ...state()]).to.eql(['color: blue;', ...placed]);
+
+        scroll(worksheet, 0);
+        expect(place(worksheet, 'B3')).to.eql(['', '', false]);
+    });
+
+    it('does not give its place to other cells or to the options', () => {
+        const worksheet = create({ style: { B3: 'color: red' } });
+        worksheet.setValue('B3', '');
+        scroll(worksheet, 121);
+        for (const style of [worksheet.getStyle('B3'), (worksheet.getStyle() as Record<string, string>).B3, worksheet.getConfig().style!.B3]) {
+            expect(style).to.include('color: red').and.not.include('left').and.not.include('clipped');
+        }
+        worksheet.updateSelectionFromCoords(1, 2, 1, 2);
+        copy(worksheet);
+        worksheet.paste(4, 4, worksheet.clipboard.data!);
+        expect([worksheet.getStyle('E5', 'color'), ...place(worksheet, 'E5')]).to.eql(['red', '', '', false]);
+        worksheet.paste(0, 5, worksheet.clipboard.data!);
+        expect(place(worksheet, 'A6')).to.eql(['120px', '', false]);
+    });
+
+    it('marks the text that wraps, also after a change of the value or the style', () => {
+        const worksheet = create();
+        const lines = () => worksheet.getCell('B3').classList.contains('jss_clipped_lines');
+        scroll(worksheet, 121);
+        expect(lines()).to.equal(false);
+        worksheet.setStyle('B3', 'white-space', 'pre-wrap');
+        expect(lines()).to.equal(true);
+        worksheet.resetStyle({ B3: '' });
+        expect(lines()).to.equal(false);
+        worksheet.setValue('B3', 'a\n'.repeat(200));
+        expect(lines())
+            .to.equal(worksheet.getCell('B3').style.whiteSpace === 'pre-wrap')
+            .and.equal(true);
+        scroll(worksheet, 0);
+        expect(lines()).to.equal(false);
+    });
 
     it('keeps the right edge of the range at its last column', () => {
         const worksheet = create();

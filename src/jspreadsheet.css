@@ -1306,8 +1306,9 @@
     clip-path: inset(-10px -10px -10px var(--jss-clipped));
 }
 
-.jss_worksheet > tbody > tr > td.jss_clipped:not([style*='pre-wrap']) {
-    padding-left: calc(var(--jss-clipped) + 4px);
+/* Also over a padding in the style of the cell, which would leave the text in the part that does not show */
+.jss_worksheet > tbody > tr > td.jss_clipped:not(.jss_clipped_lines) {
+    padding-left: calc(var(--jss-clipped) + 4px) !important;
 }
 
 /* The left border of the part that shows */
@@ -1334,7 +1335,7 @@
    columns is transparent, and a press on it is a press on the frozen columns. */
 .jss_worksheet > tbody > tr > td.jss_clipped.editor {
     clip-path: none;
-    padding-left: var(--jss-clipped);
+    padding-left: var(--jss-clipped) !important;
     border-color: transparent;
     background: none !important;
     box-shadow: none !important;

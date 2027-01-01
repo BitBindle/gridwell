@@ -53,5 +53,41 @@ export function isRendered(element: HTMLElement) {
 
 /** The width of the left part of a cell that Columns.clip hides, in grid pixels, or 0 when the whole cell shows. */
 export function clippedWidth(cell: HTMLElement) {
-    return parseFloat(cell.style.getPropertyValue('--jss-clipped')) || 0;
+    // The application can copy the style of a clipped cell to another cell
+    return cell.classList.contains('jss_clipped') ? parseFloat(cell.style.getPropertyValue('--jss-clipped')) || 0 : 0;
+}
+
+/** Mark a clipped cell whose text wraps, after a change of its white-space. Its text keeps its lines. */
+export function markClippedLines(cell: HTMLElement) {
+    if (cell.classList.contains('jss_clipped')) {
+        cell.classList.toggle('jss_clipped_lines', cell.style.whiteSpace === 'pre-wrap');
+    }
+}
+
+/** The style text of a cell, without the place of a frozen cell after a scroll, which belongs to the grid. */
+export function getStyleText(cell: HTMLElement) {
+    // A hook of the application can remove the style attribute of a cell
+    const text = cell.getAttribute('style') || '';
+    if (!text || !cell.classList.contains('jss_freezed')) {
+        return text;
+    }
+    const own = document.createElement('td');
+    own.setAttribute('style', text);
+    own.style.left = '';
+    own.style.removeProperty('--jss-clipped');
+    return own.getAttribute('style') || '';
+}
+
+/** Replace the style text of a cell. A frozen cell keeps its place. */
+export function setStyleText(cell: HTMLElement, text: string) {
+    const { left } = cell.style;
+    const clipped = cell.style.getPropertyValue('--jss-clipped');
+    cell.setAttribute('style', text);
+    if (cell.classList.contains('jss_freezed')) {
+        cell.style.left = left;
+        if (clipped) {
+            cell.style.setProperty('--jss-clipped', clipped);
+            markClippedLines(cell);
+        }
+    }
 }
