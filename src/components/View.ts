@@ -436,7 +436,9 @@ export class View {
 
         // Per page
         const quantityPerPage = parseInt(worksheet.options.pagination);
-        const total = this.countResults();
+        if (!(quantityPerPage > 0) || Number.isNaN(Number(pageNumber ?? -1))) {
+            return;
+        }
 
         const last = pageNumber == null || pageNumber === -1;
 
@@ -444,9 +446,9 @@ export class View {
         this.showRows(() => {
             // A handler of its save can delete the rows of the page, or show another page
             if (last) {
-                pageNumber = this.countPages() - 1;
-            } else if (this.countResults() < total) {
-                pageNumber = Math.min(pageNumber, Math.max(0, this.countPages() - 1));
+                pageNumber = Math.max(0, this.countPages() - 1);
+            } else {
+                pageNumber = Math.max(0, Math.min(pageNumber, this.countPages() - 1));
             }
             worksheet.view.pageNumber = pageNumber;
             return this.getShownRows(pageNumber * quantityPerPage, pageNumber * quantityPerPage + quantityPerPage);
@@ -455,9 +457,7 @@ export class View {
         // The tab stop of the grid can be in a row of the old page
         worksheet.selection.updateTabStop();
 
-        if (worksheet.options.pagination! > 0) {
-            this.updatePagination();
-        }
+        this.updatePagination();
 
         // Update corner position
         worksheet.selection.updateCorner();
@@ -691,7 +691,7 @@ export class View {
         const worksheet = this.worksheet;
 
         // The application sorts the rows of the row source mode
-        if (worksheet.rowSource) {
+        if (worksheet.rowSource || !worksheet.headers[column]) {
             return false;
         }
 

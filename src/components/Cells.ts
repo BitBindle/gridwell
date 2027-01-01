@@ -156,7 +156,7 @@ export class Cells {
             [x, y] = coords as [number, number];
         }
 
-        return worksheet.records[y!][x as number].element.classList.contains('readonly');
+        return !!worksheet.records[y!]?.[x as number]?.element.classList.contains('readonly');
     }
 
     /**
@@ -166,18 +166,15 @@ export class Cells {
      */
     // A cell name, or the coordinates of the cell
     get(x: number | string, y?: number) {
-        const worksheet = this.worksheet;
-
         if (typeof x === 'string') {
             // Convert in case name is excel liked ex. A10, BB92
             const cell = getIdFromColumnName(x);
 
-            x = cell[0];
-            y = cell[1];
+            return this.find(cell[0], cell[1], x);
         }
 
-        // y is set with the coordinates, and from the name
-        return worksheet.records[y!][x].element;
+        // y is set with the coordinates
+        return this.find(x, y!);
     }
 
     /**
@@ -186,9 +183,16 @@ export class Cells {
      * @param y - The row.
      */
     getFromCoords(x: number, y: number) {
-        const worksheet = this.worksheet;
+        return this.find(x, y);
+    }
 
-        return worksheet.records[y][x].element;
+    /** Get the td of a cell, or throw an error that names the cell when the table does not have it. */
+    private find(x: number, y: number, name = `${x},${y}`) {
+        const record = this.worksheet.records[y]?.[x];
+        if (!record) {
+            throw new Error(`Jspreadsheet: The table has no cell ${name}`);
+        }
+        return record.element;
     }
 
     /**
@@ -209,7 +213,8 @@ export class Cells {
         }
 
         // y is set with the coordinates, and from the name
-        return getCellHtml(worksheet.records[y!][x].element);
+        const record = worksheet.records[y!]?.[x];
+        return record ? getCellHtml(record.element) : '';
     }
 
     /**

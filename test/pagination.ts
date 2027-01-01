@@ -392,10 +392,12 @@ describe('An editor whose save adds a spare row when its row leaves the page', (
         expect(worksheet.rows[0].element.style.display).to.equal('none');
     });
 
-    it('shows no rows for a page before the first one', () => {
+    it('shows the first page for a page before the first one', () => {
         const worksheet = create({ minSpareRows: 4 });
+        worksheet.page(1);
         worksheet.page(-2);
-        expect(shown(worksheet)).to.eql([]);
+        expect(shown(worksheet)).to.eql([0, 1]);
+        expect(worksheet.view.pageNumber).to.equal(0);
     });
 
     it('shows the last rows of the lazy loading when a handler of the save inserts a row', () => {

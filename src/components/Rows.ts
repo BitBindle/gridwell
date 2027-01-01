@@ -1036,7 +1036,7 @@ export class Rows {
                 return heights;
             }
             const y = typeof row === 'object' ? parseInt(row.getAttribute('data-y')!) : parseInt(row as string);
-            return `${layout.shownHeight(y)}px`;
+            return this.has(y) ? `${layout.shownHeight(y)}px` : '';
         }
 
         if (typeof row === 'undefined') {
@@ -1055,7 +1055,7 @@ export class Rows {
             }
 
             // data-y is the row number as text, which works as an index
-            data = worksheet.rows[row as number].element.style.height;
+            data = worksheet.rows[row as number]?.element.style.height ?? '';
         }
 
         return data;
@@ -1071,6 +1071,10 @@ export class Rows {
     // oldHeight is the height attribute as text, or the measured height
     setHeight(row: number, height: number, oldHeight?: number) {
         const worksheet = this.worksheet;
+
+        if (!this.has(row)) {
+            return;
+        }
 
         // The row source mode sets the height in its layout
         if (height > 0 && worksheet.rowSource) {
@@ -1129,15 +1133,19 @@ export class Rows {
         }
     }
 
+    /** Whether the worksheet has a row. In the row source mode, the row can be outside the window. */
+    private has(row: number) {
+        const { rowSource, rows } = this.worksheet;
+        return rowSource ? row >= 0 && row < rowSource.layout.count : !!rows[row];
+    }
+
     /**
      * Show row
      */
     show(rowNumber: number | number[]) {
         const worksheet = this.worksheet;
 
-        if (!Array.isArray(rowNumber)) {
-            rowNumber = [rowNumber];
-        }
+        rowNumber = [rowNumber].flat().filter((rowIndex) => this.has(rowIndex));
 
         // The row source mode keeps the hidden rows in its layout
         if (worksheet.rowSource) {
@@ -1171,8 +1179,9 @@ export class Rows {
     hide(rowNumber: number | number[]) {
         const worksheet = this.worksheet;
 
-        if (!Array.isArray(rowNumber)) {
-            rowNumber = [rowNumber];
+        rowNumber = [rowNumber].flat().filter((rowIndex) => this.has(rowIndex));
+        if (!rowNumber.length) {
+            return;
         }
 
         if (worksheet.rowSource) {

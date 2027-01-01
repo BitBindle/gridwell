@@ -103,7 +103,10 @@ export class Styles {
         } else {
             cell = getIdFromColumnName(cell as string);
 
-            const { element } = worksheet.records[cell[1]][cell[0]];
+            const element = worksheet.records[cell[1]]?.[cell[0]]?.element;
+            if (!element) {
+                return '';
+            }
             return key ? getProperty(element, key) : getStyleText(element);
         }
     }

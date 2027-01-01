@@ -562,6 +562,11 @@ export class Selection {
             return this.updateInRowSource(x1, y1, x2, y2, origin);
         }
 
+        // Without cells, there is nothing to select
+        if (!worksheet.rows.length || !worksheet.headers.length) {
+            return;
+        }
+
         // select column
         if (y1 == null) {
             y1 = 0;
@@ -591,18 +596,10 @@ export class Selection {
         y2 = parseInt(y2);
 
         // Selection must be within the existing data
-        if (x1 >= worksheet.headers.length) {
-            x1 = worksheet.headers.length - 1;
-        }
-        if (y1 >= worksheet.rows.length) {
-            y1 = worksheet.rows.length - 1;
-        }
-        if (x2 >= worksheet.headers.length) {
-            x2 = worksheet.headers.length - 1;
-        }
-        if (y2 >= worksheet.rows.length) {
-            y2 = worksheet.rows.length - 1;
-        }
+        x1 = Math.max(0, Math.min(x1, worksheet.headers.length - 1));
+        y1 = Math.max(0, Math.min(y1, worksheet.rows.length - 1));
+        x2 = Math.max(0, Math.min(x2, worksheet.headers.length - 1));
+        y2 = Math.max(0, Math.min(y2, worksheet.rows.length - 1));
 
         const { area, bounds } = this.areaOf(x1, y1, x2, y2);
         const [borderLeft, borderTop, borderRight, borderBottom] = bounds;
@@ -814,6 +811,10 @@ export class Selection {
         const source = worksheet.rowSource!;
         const lastColumn = worksheet.headers.length - 1;
         const lastRow = source.count - 1;
+        // Without cells, there is nothing to select
+        if (lastColumn < 0 || lastRow < 0) {
+            return;
+        }
         if (y1 == null) {
             if (x1 == null) {
                 return;
@@ -824,10 +825,10 @@ export class Selection {
             x1 = 0;
             x2 = lastColumn;
         }
-        let a = Math.min(parseInt(x1), lastColumn);
-        let b = Math.min(parseInt(y1), lastRow);
-        let c = Math.min(parseInt(x2 ?? x1), lastColumn);
-        let d = Math.min(parseInt(y2 ?? y1), lastRow);
+        let a = Math.max(0, Math.min(parseInt(x1), lastColumn));
+        let b = Math.max(0, Math.min(parseInt(y1), lastRow));
+        let c = Math.max(0, Math.min(parseInt(x2 ?? x1), lastColumn));
+        let d = Math.max(0, Math.min(parseInt(y2 ?? y1), lastRow));
         // A selection inside one merged range, from a cell that the range hides, goes to the first cell of the range. With a
         // column window, a part of a range in the window starts with such a cell. A larger selection stays as given.
         const first = source.firstCellOf(a, b);
