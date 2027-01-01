@@ -773,7 +773,10 @@ export class View {
                 }
             } else {
                 for (let j = 0; j < worksheet.options.data.length; j++) {
-                    temp[j] = [j, worksheet.records[j][column].element.textContent.toLowerCase()];
+                    const { element } = worksheet.records[j][column];
+                    // An open editor does not change the order
+                    const text = worksheet.editor.cell === element ? worksheet.editor.getCellText() : element.textContent;
+                    temp[j] = [j, text.toLowerCase()];
                 }
             }
 

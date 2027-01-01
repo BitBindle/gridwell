@@ -578,3 +578,38 @@ describe('Undo and redo of rows with a hidden column', () => {
         expect(cells(worksheet, 4)).to.eql(['', '', 'none']);
     });
 });
+
+describe('A move to or from a place outside the table', () => {
+    it('moves nothing', () => {
+        const moves: unknown[] = [];
+        const data = () => [
+            [1, 2, 3],
+            [4, 5, 6],
+            [7, 8, 9],
+        ];
+        const [worksheet] = jspreadsheet(root, {
+            worksheets: [{ data: data() }],
+            onmoverow: (...args) => void moves.push(args),
+            onmovecolumn: (...args) => void moves.push(args),
+        });
+        for (const [from, to] of [
+            [0, 3],
+            [3, 0],
+            [-1, 1],
+            [1, -1],
+            [NaN, 1],
+            [1, NaN],
+        ]) {
+            expect(worksheet.moveRow(from, to)).to.equal(false);
+            expect(worksheet.moveColumn(from, to)).to.equal(false);
+        }
+        expect(moves).to.eql([]);
+        expect(worksheet.history.canUndo()).to.equal(false);
+        expect(worksheet.getData()).to.eql(data());
+        worksheet.setValue('B2', 'x');
+        expect(worksheet.tbody.children[1].children[2].textContent).to.equal('x');
+        worksheet.moveRow(0, 2);
+        worksheet.moveColumn(2, 0);
+        expect(worksheet.getData()[2]).to.eql([3, 1, 2]);
+    });
+});

@@ -1273,6 +1273,38 @@ the text of the search, and closes an open filter list. Before, a filter or a se
 cell does. Before, the other cell kept its input and lost its value on the screen. A second `openEditor` on the same cell
 changes nothing.
 
+## An editor without a change keeps the value of its cell
+
+When the user opens an editor and closes it without a change, the cell keeps its value, and no `onchange` occurs. Before, the
+save wrote the value as the editor gives it, for example `a &amp; b` for the HTML `a & b`, an ISO date for a date in another
+format, and `"true"` for `true`. `oneditionend` now gets the value of the cell then, for example `5` and not `"5"`, and an empty
+text and not `0` for an empty numeric cell. A calendar with the option `today` still gives an empty cell the day of today. A
+calendar without the option `time` keeps the time of a date when its day does not change. Enter and Tab in a calendar, and Enter in
+a color picker, choose the marked day or color, as before, also when the cell is empty or has another value. With the option
+`readonly: false`, a calendar whose input is empty or has another text keeps the value of the cell.
+
+`oneditionend` now occurs after the end of the edit: `editor.isOpen()` is `false` and the cell has no class `editor`. So a
+handler can open another editor. This editor does not get the key that closed the one before, such as Enter or Tab, and it stays
+open after the press on a cell that closed the one before. This press then selects no cell. An editor that the handler opens in
+another worksheet or spreadsheet closes at the press.
+
+A handler of the save, for example `onchange`, can now delete the row of the editor, call `setData` or open another editor.
+Before, this threw an error. So can a handler of `oneditionstart`, which has then no editor for a deleted cell. When a handler of
+the save or of `oneditionstart` opens another editor during an `openEditor`, the editor of the handler stays open, and
+`openEditor` opens none. After a long press, the release of the finger can close the editor of the handler.
+
+When a handler of the save throws, the edit now ends too, without `oneditionend`. When `closeEditor` of a custom editor throws,
+the editor stays open, as before. `oneditordetach` no longer occurs when a handler of the save moves or hides the cell. Escape no
+longer saves a custom editor that closes at the blur of its input.
+
+`openEditor` opens no editor in a cell that does not show, for example in a hidden row, or on another page. Before, the editor was
+outside the table. When an `oncreateeditor` handler closes the editor or opens another one, the cell keeps its value, which the
+editor does not have yet. Before, an empty value was saved, or the open threw an error. When such a handler throws, the editor
+closes without a save, with `oneditionend`. Before, it stayed open and empty.
+
+`orderBy` now sorts the row of an open editor by the text that its cell shows without the editor. Before, a text editor sorted
+it as an empty cell.
+
 ## The text of an open editor that an undo closes has its own undo step
 
 An `undo()` or a `redo()` of the application can take the row of an open editor out of the table, for example to another
@@ -1313,6 +1345,36 @@ rows, or change the same cell again. An undo then wrote to another cell, or gave
 - An `onbeforechange` handler can also move or delete the cell. The value then goes to the moved cell, and a deleted cell gets
   none. Before, the value went to the cell at the old place, or the change threw an error. The other values of a list or a paste
   go to the places that the action gave them.
+
+## A radio column has one checked radio
+
+The data could have more than one `true` in a radio column, for example in the first data or after `setData`. The browser checked
+only the last one. Now the data has one `true` too, for the radio that is checked:
+
+- Of the first data, of `setData` and of a new column, the last `true` stays, and the others get `false`.
+- `insertRow` with a `true` unchecks the other radio of the column, without an `onchange`. The undo checks it again.
+- The `render` function of the column also runs for a radio that another one unchecks.
+- A cell that a merged range covers stays checked only when no other cell of the column is.
+- In the row source mode, this applies to the rows of the window. The application keeps the values of the other rows.
+
+The checkbox and radio columns now have their booleans before the first formula calculates. A formula that names a later checkbox
+with the text `"true"` calculates with the boolean.
+
+## The checkboxes and radios in cells have a name
+
+The input of a checkbox or radio cell has the name of its cell as its `aria-label`, for example `A1`. The name follows the cell.
+A name that the `render` function of the column or an `oncreatecell` handler gives the input stays: an `aria-label`, an
+`aria-labelledby`, a `title`, or a `<label>` in the cell that names it with a text, an image or an attribute. The HTML that
+`getLabel` and the processed values of `getData` give, and that a search reads, has no `aria-label` of the grid. These names do not
+count now: a `<label for>` outside the cell, a `title` that the input gets later, and a label whose text comes only from CSS
+(`content`) or that only a CSS class hides. Then give the input an `aria-label` or an `aria-labelledby`.
+
+A cell can show the input in another element, such as a `<label>`. A change of the value, an undo and `openEditor` now change this
+input too. A cell that shows a text in place of the input can change its value. Before, this threw an error.
+
+In the row source mode, a merged range whose first cell is outside the window shows the checkbox or the radio with its state. It
+is disabled, and the space key does nothing, because the cell to change is outside the window. F2, a double click and Delete
+scroll to this cell and change it, as before. Before, it was always unchecked, and a click changed only the picture.
 
 ## The formulas of the row source mode have the right results after a load and a scroll
 
@@ -1372,32 +1434,25 @@ The paste knows the covered cells of a copy from a worksheet of the same page, a
 many rows and columns. Of another text, for example of an `onbeforepaste` handler, only the empty values have no effect on a
 covered cell.
 
-## A radio column has one checked radio
+## Calls for places outside the table change nothing
 
-The data could have more than one `true` in a radio column, for example in the first data or after `setData`. The browser checked
-only the last one. Now the data has one `true` too, for the radio that is checked:
+- `moveRow` and `moveColumn` return `false` and change nothing when the table does not have one of the two places. Before, they
+  threw an error, and `moveRow` left the rows in a wrong state.
+- `setMerge` shows the message "Invalid merged properties" and merges nothing when the range goes past the last row or column, as
+  in the row source mode. Before, it threw an error.
 
-- Of the first data, of `setData` and of a new column, the last `true` stays, and the others get `false`.
-- `insertRow` with a `true` unchecks the other radio of the column, without an `onchange`. The undo checks it again.
-- The `render` function of the column also runs for a radio that another one unchecks.
-- A cell that a merged range covers stays checked only when no other cell of the column is.
-- In the row source mode, this applies to the rows of the window. The application keeps the values of the other rows.
+## Formulas of hidden columns, and of cells that an insert adds
 
-The checkbox and radio columns now have their booleans before the first formula calculates. A formula that names a later checkbox
-with the text `"true"` calculates with the boolean.
+- A formula in a column with the type `hidden` shows its result from the build, and calculates when a cell that it names changes.
+  Before, its cell had the text of the formula until another formula named it or its value changed. `getValue`, `getData` and the
+  other methods with `processed: true` give the result now, and the mask of the column applies. So `onbeforeformula` and a
+  `formulaEngine` of the application get the formulas of hidden columns too.
+- A formula that names a cell after the last row or column calculates when `insertRow` or `insertColumn` adds this cell with a
+  value, and when an undo removes it.
+- The undo of an insert in the middle of a range, such as `A1:A3`, gives its formula the result of the old range again. Before, the
+  formula kept the result with the new cell.
 
-## The checkboxes and radios in cells have a name
+## The undo of deleteColumn keeps the state of the cells
 
-The input of a checkbox or radio cell has the name of its cell as its `aria-label`, for example `A1`. The name follows the cell.
-A name that the `render` function of the column or an `oncreatecell` handler gives the input stays: an `aria-label`, an
-`aria-labelledby`, a `title`, or a `<label>` in the cell that names it with a text, an image or an attribute. The HTML that
-`getLabel` and the processed values of `getData` give, and that a search reads, has no `aria-label` of the grid. These names do not
-count now: a `<label for>` outside the cell, a `title` that the input gets later, and a label whose text comes only from CSS
-(`content`) or that only a CSS class hides. Then give the input an `aria-label` or an `aria-labelledby`.
-
-A cell can show the input in another element, such as a `<label>`. A change of the value, an undo and `openEditor` now change this
-input too. A cell that shows a text in place of the input can change its value. Before, this threw an error.
-
-In the row source mode, a merged range whose first cell is outside the window shows the checkbox or the radio with its state. It
-is disabled, and the space key does nothing, because the cell to change is outside the window. F2, a double click and Delete
-scroll to this cell and change it, as before. Before, it was always unchecked, and a click changed only the picture.
+The cells of the column have their class names again: they are read-only when they were before, and a dropdown cell has its arrow,
+a cell with a comment its marker, and a sorted column the arrow of its header. The classes of `options.classes` come back too.

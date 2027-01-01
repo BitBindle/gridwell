@@ -1214,3 +1214,66 @@ describe('Formulas after changes of other cells', () => {
         });
     });
 });
+
+describe('A formula that names a cell outside the table', () => {
+    const texts = (worksheet: Worksheet) => worksheet.records.map((row) => row.map((cell) => cell.element.textContent));
+
+    it('calculates when a new row or column gives the cell a value, and after the undo and the redo', () => {
+        const [rows] = jspreadsheet(root, { worksheets: [{ data: [[1, '=A2*2', '=B1+1']] }] });
+        rows.insertRow([7], 0, false);
+        expect(texts(rows)[0]).to.eql(['1', '14', '15']);
+        rows.undo();
+        expect(texts(rows)).to.eql([['1', '0', '1']]);
+        rows.redo();
+        expect(texts(rows)[0]).to.eql(['1', '14', '15']);
+        root.innerHTML = '';
+        const [columns] = jspreadsheet(root, { worksheets: [{ data: [['=C1*2', 1]] }] });
+        columns.insertColumn([5], 1, false);
+        expect(texts(columns)).to.eql([['10', '1', '5']]);
+        columns.undo();
+        expect(texts(columns)).to.eql([['0', '1']]);
+    });
+});
+
+describe('A formula with a range around an inserted row or column', () => {
+    it('shows the result of the old range after the undo', () => {
+        const calls: unknown[] = [];
+        const [rows] = jspreadsheet(root, {
+            worksheets: [{ data: [[1, '=A1+A2+A3'], [2], [3]], footers: [['=A1+A3']] }],
+            onbeforeformula: (instance, text, x) => void (x != null && calls.push(text)),
+        });
+        const first = () => rows.getCell('B1')!.textContent;
+        rows.setValue('B1', '=SUMMARY(A1:A3)');
+        rows.parent.config.formulaEngine = (instance, text) => {
+            const [, from, to] = /A(\d+):A(\d+)/.exec(text) ?? [];
+            return (instance.getColumnData(0) as number[]).slice(Number(from) - 1, Number(to)).reduce((sum, value) => sum + Number(value), 0);
+        };
+        rows.insertRow([10], 0, false);
+        expect(first()).to.equal('16');
+        calls.length = 0;
+        rows.undo();
+        expect(rows.getValue('B1')).to.equal('=SUMMARY(A1:A3)');
+        expect(first()).to.equal('6');
+        rows.redo();
+        expect(first()).to.equal('16');
+        rows.undo();
+
+        // A range that goes past the last row calculates once
+        rows.setValue('B1', '=SUMMARY(A1:A9)');
+        calls.length = 0;
+        rows.insertRow([5]);
+        expect(first()).to.equal('11');
+        expect(calls.length).to.equal(1);
+    });
+});
+
+describe('A formula in a column with the type hidden', () => {
+    it('shows its result, and calculates after a change', () => {
+        const [worksheet] = jspreadsheet(root, { worksheets: [{ data: [[1, '=A1+1', 3]], columns: [{}, { type: 'hidden' }, {}] }] });
+        expect(worksheet.getValue('B1', true)).to.equal('2');
+        worksheet.setValue('A1', 5);
+        worksheet.showColumn(1);
+        expect(worksheet.getCell('B1').textContent).to.equal('6');
+        expect(worksheet.getValue('B1')).to.equal('=A1+1');
+    });
+});

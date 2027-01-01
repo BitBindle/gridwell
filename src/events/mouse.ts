@@ -1,5 +1,6 @@
 import libraryBase from '../utils/libraryBase.js';
-import { getElement, getIndex } from './helpers.js';
+import { getElement, getIndex, getPress, startsEdit, type Press } from './helpers.js';
+import { takeTouchEdit } from './touch.js';
 import type { TargetEvent } from '../types/internal';
 
 /**
@@ -57,33 +58,46 @@ export function mouseUpControls(e: TargetEvent<MouseEvent>) {
     libraryBase.jspreadsheet.isMouseAction = false;
 }
 
+/** The start of each press. */
+const presses = new WeakMap<Event, Press>();
+
+/** Keep the open editor before the press reaches it, because a dropdown, a calendar or a color picker closes first. */
+export function mouseDownStart(event: Event) {
+    const press = getPress(event);
+    presses.set(event, { ...press, edit: takeTouchEdit(event) ?? press.edit });
+}
+
 export function mouseDownControls(e: TargetEvent<MouseEvent>) {
     e = e || window.event;
 
     const mouseButton = getMouseButton(e);
 
     // Get elements
-    const jssTable = getElement(e.target);
+    const press = presses.get(e as unknown as Event);
+    const jssTable = press && !e.target.isConnected ? press.section : getElement(e.target);
 
     // A press on a worksheet makes it the active worksheet. A press outside the spreadsheets leaves no active worksheet.
     const previous = libraryBase.jspreadsheet.current;
+    const edit = press?.edit ?? null;
+    // An editor that a handler opened stays
+    function closePrevious() {
+        if (previous?.editor.isOpen() && !startsEdit(edit)) {
+            previous.editor.close(previous.editor.cell, true);
+        }
+    }
     if (jssTable[0]) {
         if (previous !== jssTable[0].jssWorksheet) {
             if (previous) {
-                if (previous.editor.isOpen()) {
-                    previous.editor.close(previous.editor.cell, true);
-                }
+                closePrevious();
                 previous.resetSelection();
             }
             libraryBase.jspreadsheet.current = jssTable[0].jssWorksheet;
         }
     } else {
         if (previous) {
-            if (previous.editor.isOpen()) {
-                previous.editor.close(previous.editor.cell, true);
-            }
+            closePrevious();
 
-            if (!e.target.closest('.jss_object')) {
+            if (!press?.isObject && !e.target.closest('.jss_object')) {
                 previous.selection.reset(true);
                 libraryBase.jspreadsheet.current = null;
             }
@@ -110,7 +124,7 @@ export function mouseDownControls(e: TargetEvent<MouseEvent>) {
             if (jssTable[1] === 2) {
                 if (e.target.classList.contains('jss_row')) {
                     current.pointer.pressRowNumber(e);
-                } else {
+                } else if (!startsEdit(edit)) {
                     current.pointer.pressCell(e);
                 }
             }
@@ -123,6 +137,10 @@ export function mouseDownControls(e: TargetEvent<MouseEvent>) {
 
         if (current.editor.isOpen()) {
             libraryBase.jspreadsheet.isMouseAction = false;
+            // The press ended an edit, and a handler opened the next editor: the focus stays in it
+            if (startsEdit(edit)) {
+                e.preventDefault();
+            }
         } else {
             libraryBase.jspreadsheet.isMouseAction = true;
         }
