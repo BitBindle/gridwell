@@ -49,9 +49,6 @@ function shiftName(name: string, shift: Shift): string | null | undefined {
     return getColumnNameFromId(cell);
 }
 
-// The cells in progress of updateChain, by cell name
-const chainLoopProtection: Record<string, boolean> = {};
-
 // Whether the console already said that no formula engine is registered
 let noEngineWarned = false;
 
@@ -94,6 +91,9 @@ export class Formulas {
     constructor(worksheet: Worksheet) {
         this.worksheet = worksheet;
     }
+
+    /** The names of the cells whose dependents updateChain calculates now. */
+    private readonly updating = new Set<string>();
 
     /** True while keepChain runs a change: add does not change the chain then. */
     private paused = false;
@@ -196,6 +196,8 @@ export class Formulas {
         // The results and the formulas in progress, by cell name
         const formulaResults: Record<string, unknown> = {};
         const formulaLoopProtection: Record<string, boolean> = {};
+        // Whether the formula names a cell that names itself, directly or through other cells
+        let circular = false;
 
         // A formula engine of the application calculates the formula in place of the formula plugin
         const formulaEngine = typeof worksheet.parent.config.formulaEngine === 'function' ? worksheet.parent.config.formulaEngine : null;
@@ -212,7 +214,10 @@ export class Formulas {
             // Code protection
             if (parentId) {
                 if (formulaLoopProtection[parentId]) {
-                    console.error('Reference loop detected');
+                    if (!circular) {
+                        console.error('Reference loop detected');
+                    }
+                    circular = true;
                     return '#ERROR';
                 }
 
@@ -254,7 +259,10 @@ export class Formulas {
 
             // Direct self-reference protection
             if (parentId && tokens?.includes(parentId)) {
-                console.error('Self Reference detected');
+                if (!circular) {
+                    console.error('Self Reference detected');
+                }
+                circular = true;
                 return '#ERROR';
             } else {
                 // Expressions to be used in the parsing
@@ -382,7 +390,9 @@ export class Formulas {
             }
         }
 
-        return execute(expression, x, y);
+        // A formula with a circular reference has no result, and neither has a formula that names one
+        const result = execute(expression, x, y);
+        return circular ? '#ERROR' : result;
     }
 
     /**
@@ -408,74 +418,106 @@ export class Formulas {
         this.showDependents(next);
     }
 
-    /** Show again the result of each formula that names one of the cells, directly or through other formulas. */
-    showDependents(next: string[]) {
-        const worksheet = this.worksheet;
-        const cells = new Set<string>();
-        while (next.length) {
-            for (const dependent of this.chain[next.pop()!] || []) {
-                if (!cells.has(dependent)) {
-                    cells.add(dependent);
-                    next.push(dependent);
+    /**
+     * The formula cells that name one of the cells, directly or through other formulas, in the order of their calculation:
+     * each cell comes once, after the cells that it names. In a circle there is no such order, so the walk does not enter a
+     * cell twice.
+     * @param names - The names of the cells. One that names itself or another one is in the result too.
+     * @param isFormulaCell - Whether a dependent of a cell is still a formula. Others end the walk.
+     */
+    private getDependents(names: string[], isFormulaCell: (dependent: string, cell: string) => boolean) {
+        const order: string[] = [];
+        const entered = new Set<string>();
+        // The cells in progress, each with its dependents that the walk did not enter yet. The last cell to end comes first,
+        // and the walk starts at the last dependent, so the dependents of a cell keep their order.
+        const open: { name: string | null; next: string[] }[] = [{ name: null, next: [] }];
+        const dependentsOf = (name: string) => (this.chain[name] || []).filter((dependent) => isFormulaCell(dependent, name));
+        for (const name of names) {
+            open[0].next.push(...dependentsOf(name));
+        }
+        while (open.length) {
+            const { name, next } = open[open.length - 1];
+            const dependent = next.pop();
+            if (dependent === undefined) {
+                open.pop();
+                if (name) {
+                    order.push(name);
                 }
+            } else if (!entered.has(dependent)) {
+                entered.add(dependent);
+                open.push({ name: dependent, next: dependentsOf(dependent) });
             }
         }
+        return order.reverse();
+    }
 
-        for (const name of cells) {
+    /** Show again the result of each formula that names one of the cells, directly or through other formulas. */
+    showDependents(names: string[]) {
+        const { options, cells } = this.worksheet;
+        function isFormulaCell(name: string) {
             const [x, y] = getIdFromColumnName(name);
             // A cell that has no formula any more stays in the chain until the next change, also when its row is deleted
-            if (isFormula(worksheet.options.data[y]?.[x])) {
-                worksheet.cells.showValue(x, y);
-            }
+            return isFormula(options.data[y]?.[x]);
+        }
+        for (const name of this.getDependents(names, isFormulaCell)) {
+            const [x, y] = getIdFromColumnName(name);
+            cells.showValue(x, y);
         }
     }
 
     /**
-     * Update all related cells in the chain
+     * Calculate the formulas that name a cell again after a change of it, directly or through other formulas. Each of them
+     * calculates once, with its events.
+     * @param records - Gets the change of each formula cell, for the history and for onafterchanges.
      */
     updateChain(x: number, y: number, records: HistoryCellChange[]) {
         const worksheet = this.worksheet;
+        const cellName = getColumnNameFromId([x, y]);
 
-        const cellId = getColumnNameFromId([x, y]);
-        if (worksheet.formulas.chain[cellId] && worksheet.formulas.chain[cellId].length > 0) {
-            if (chainLoopProtection[cellId]) {
-                worksheet.records[y][x].element.innerHTML = '#ERROR';
-                // The chain ends here
-                worksheet.formulas.chain[cellId] = [];
-            } else {
-                // Protection
-                chainLoopProtection[cellId] = true;
-                try {
-                    for (let i = 0; i < worksheet.formulas.chain[cellId].length; i++) {
-                        const cell = getIdFromColumnName(worksheet.formulas.chain[cellId][i]);
-                        // A cell outside the window of the row source mode has no record, and calculates when it shows. The first
-                        // cell of a merged range can show its text in another cell.
-                        if (worksheet.rowSource && !worksheet.records[cell[1]]?.[cell[0]]) {
-                            worksheet.rowSource.texts.refresh(cell[0], cell[1]);
-                            continue;
-                        }
-                        // Update cell
-                        // A cell that lost its formula can be deleted since
-                        const value = `${worksheet.options.data[cell[1]]?.[cell[0]]}`;
-                        if (value.substr(0, 1) === '=') {
-                            const record = worksheet.cells.update(cell[0], cell[1], value, true);
-                            if (record) {
-                                records.push(record);
-                            }
-                        } else {
-                            // No longer a formula: remove it from the chain, and read the next cell at the same index. Its value
-                            // does not change, so the formulas that name it stay as they are.
-                            worksheet.formulas.chain[cellId].splice(i, 1);
-                            i--;
-                            continue;
-                        }
-                        this.updateChain(cell[0], cell[1], records);
+        // An onchange handler of one of the formulas changed the cell again. The formulas show their new results, but without
+        // events, because the handler would change the cell without end.
+        if (this.updating.has(cellName)) {
+            this.showDependents([cellName]);
+            return;
+        }
+
+        // A cell outside the window of the row source mode has no record, and calculates when it shows. The first cell of a
+        // merged range can show its text in another cell.
+        function isOutside(column: number, row: number) {
+            return !!worksheet.rowSource && !worksheet.records[row]?.[column];
+        }
+
+        const dependents = this.getDependents([cellName], (dependent, cell) => {
+            const [column, row] = getIdFromColumnName(dependent);
+            if (isOutside(column, row)) {
+                worksheet.rowSource!.texts.refresh(column, row);
+                return false;
+            }
+            if (!isFormula(worksheet.options.data[row]?.[column])) {
+                // No longer a formula: it leaves the chain. Its value does not change, so the formulas that name it stay as
+                // they are.
+                this.chain[cell] = this.chain[cell].filter((name) => name !== dependent);
+                return false;
+            }
+            return true;
+        });
+
+        this.updating.add(cellName);
+        try {
+            for (const dependent of dependents) {
+                // The cell of the change has its result already, also when it names itself through other cells
+                const [column, row] = getIdFromColumnName(dependent);
+                const value = worksheet.options.data[row]?.[column];
+                // A handler can have changed the cell or deleted its row since
+                if (dependent !== cellName && !isOutside(column, row) && isFormula(value)) {
+                    const record = worksheet.cells.update(column, row, value, true);
+                    if (record) {
+                        records.push(record);
                     }
-                } finally {
-                    // Only a cell that the chain reaches through itself is a loop
-                    delete chainLoopProtection[cellId];
                 }
             }
+        } finally {
+            this.updating.delete(cellName);
         }
     }
 
@@ -747,12 +789,10 @@ export class Formulas {
     restoreTexts(texts: FormulaText[]) {
         const worksheet = this.worksheet;
         const names: string[] = [];
-        let footers = false;
         for (const { x, y, text, footer } of texts) {
             if (footer) {
                 if (worksheet.options.footers?.[y] && x < worksheet.options.footers[y].length) {
                     worksheet.options.footers[y][x] = text;
-                    footers = true;
                 }
             } else if (worksheet.options.data[y] && worksheet.records[y]?.[x]) {
                 worksheet.options.data[y][x] = text;
@@ -761,7 +801,50 @@ export class Formulas {
             }
         }
         this.showDependents(names);
-        if (footers) {
+        // A footer can also name one of the cells
+        if (texts.length) {
+            this.setFooter();
+        }
+    }
+
+    /**
+     * Show the results of the formulas with a range that has other cells after an insert, a move or a sort, and of the
+     * formulas that name them. The cells of the range that are new to the formula get their place in the chain.
+     * @param firstColumn - The first column of the cells that moved.
+     * @param firstRow - The first row of the cells that moved.
+     * @param inserted - The new rows or columns of an insert. The other ranges keep their cells then.
+     */
+    private showRanges(firstColumn: number, firstRow: number, inserted?: { axis: 0 | 1; index: number; count: number }) {
+        const { options, records, cells } = this.worksheet;
+
+        function hasOtherCells(formula: string) {
+            for (const [, from, to] of formula.replace(/"(?:[^"]|"")*"|\$/g, '').matchAll(/([A-Z]+[0-9]+):([A-Z]+[0-9]+)/g)) {
+                const start = getIdFromColumnName(from);
+                const end = getIdFromColumnName(to);
+                if (inserted) {
+                    const { axis, index, count } = inserted;
+                    if (Math.min(start[axis], end[axis]) < index + count && Math.max(start[axis], end[axis]) >= index) {
+                        return true;
+                    }
+                } else if (Math.max(start[0], end[0]) >= firstColumn && Math.max(start[1], end[1]) >= firstRow) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        const names: string[] = [];
+        for (const [y, row] of options.data.entries()) {
+            // The row source mode has rows without values
+            for (const [x, value] of (row || []).entries()) {
+                if (isFormula(value) && `${value}`.includes(':') && records[y]?.[x] && hasOtherCells(`${value}`)) {
+                    cells.showValue(x, y);
+                    names.push(getColumnNameFromId([x, y]));
+                }
+            }
+        }
+        this.showDependents(names);
+        if (!inserted && options.footers) {
             this.setFooter();
         }
     }
@@ -1010,6 +1093,11 @@ export class Formulas {
                         }
                     }
                 }
+            }
+
+            // A delete shows the results that it changed already
+            if (!from.removed && !this.keepsTexts()) {
+                this.showRanges(firstColumn, firstRow, inserted);
             }
 
             // Update meta data

@@ -1570,13 +1570,17 @@ describe('The filters and the columns', () => {
 
         it('all show after setData while the list of the filter is open, and a press then sets no filter', () => {
             const worksheet = create();
-            filterBy(worksheet, 0, ['a1']);
-            worksheet.openFilter(0);
-            worksheet.setData(letters(3, 2));
-            document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
-            const cell = worksheet.filter!.children[1] as HTMLElement;
-            expect([shown(worksheet), worksheet.view.filters.some(Boolean)]).to.eql([[0, 1, 2], false]);
-            expect([cell.textContent!.trim(), cell.style.overflow, cell.classList.contains('jss_filter_open')]).to.eql(['', '', false]);
+            for (const filtered of [false, true]) {
+                if (filtered) {
+                    filterBy(worksheet, 0, ['a1']);
+                }
+                worksheet.openFilter(0);
+                worksheet.setData(letters(3, 2));
+                const cell = worksheet.filter!.children[1] as HTMLElement;
+                expect([cell.textContent!.trim(), cell.style.overflow, cell.classList.contains('jss_filter_open')]).to.eql(['', '', false]);
+                document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+                expect([shown(worksheet), worksheet.view.filters.some(Boolean)]).to.eql([[0, 1, 2], false]);
+            }
         });
 
         it('stay hidden in a sort after a delete of all of them, and the undo shows them', () => {

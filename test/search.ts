@@ -167,4 +167,11 @@ describe('The view of a worksheet', () => {
         worksheet.search('a4');
         expect(worksheet.view.results).to.eql([2, 3, 4]);
     });
+
+    it('shows all rows after setData, without the text of the search', () => {
+        const worksheet = jspreadsheet(root, { worksheets: [{ data: [['a'], ['b']], search: true }] })[0];
+        worksheet.search('a');
+        worksheet.setData([['c'], ['a'], ['d']]);
+        expect([worksheet.tbody.children.length, worksheet.searchInput.value, worksheet.view.results]).to.eql([3, '', null]);
+    });
 });

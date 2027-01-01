@@ -984,6 +984,13 @@ describe('Keyboard focus', () => {
         const worksheet = jspreadsheet(root, { worksheets: [{ data, pagination: 3 }] })[0];
         worksheet.updateSelectionFromCoords(0, 4, 0, 4);
         expect(worksheet.tbody.querySelectorAll('td[tabindex="0"]').length).to.equal(1);
+
+        // The cell with the focus stays the tab stop
+        worksheet.updateSelectionFromCoords(0, 2, 0, 2);
+        worksheet.getCell('A3').focus();
+        worksheet.updateSelectionFromCoords(0, 4, 0, 4);
+        expect([...worksheet.tbody.querySelectorAll('td[tabindex="0"]')]).to.eql([worksheet.getCell('A3')]);
+        expect(document.activeElement).to.equal(worksheet.getCell('A3'));
     });
 });
 

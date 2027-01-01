@@ -818,7 +818,8 @@ export class Merges {
                     const value = data?.[index];
                     if (value != null && value !== '') {
                         this.changed.push(getColumnNameFromId([cell[0] + i, cell[1] + j]));
-                        worksheet.cells.update(cell[0] + i, cell[1] + j, value);
+                        // Also in a read-only cell, which the merge emptied too
+                        worksheet.cells.update(cell[0] + i, cell[1] + j, value, true);
                     }
                     index++;
                 }

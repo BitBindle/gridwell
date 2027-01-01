@@ -109,9 +109,12 @@ export class Data {
         // Reset containers
         worksheet.rows = [];
         worksheet.view.results = null;
-        // All the new rows show
-        if (worksheet.view.filters.some((filter) => filter?.length)) {
+        // All the new rows show, without the filters and the search. The build of the worksheet has neither yet.
+        if (worksheet.filter) {
             worksheet.view.clearFilters();
+        }
+        if (worksheet.searchInput) {
+            worksheet.searchInput.value = '';
         }
         worksheet.records = [];
         // The new cells add their formulas again

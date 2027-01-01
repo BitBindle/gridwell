@@ -801,8 +801,106 @@ describe('Formulas after changes of other cells', () => {
 
     it('ends the calculation of a circular reference that other formulas name', () => {
         const worksheet = jspreadsheet(root, { worksheets: [{ data: [['1', '5', '=B1+1', '=B1+1', '=C1+1']] }] })[0];
-        worksheet.setValue('B1', '=C1+1');
-        expect(text(worksheet, 'B1')).to.equal('#ERROR');
+        const texts = () => ['A1', 'B1', 'C1', 'D1', 'E1'].map((name) => text(worksheet, name));
+        for (const change of [() => worksheet.undo(), () => worksheet.setValue('B1', '5')]) {
+            worksheet.setValue('B1', '=C1+1');
+            expect(texts()).to.eql(['1', '#ERROR', '#ERROR', '#ERROR', '#ERROR']);
+            change();
+            expect(texts()).to.eql(['1', '5', '6', '6', '7']);
+            worksheet.setValue('B1', '7');
+            expect(texts()).to.eql(['1', '7', '8', '8', '9']);
+            worksheet.setValue('B1', '5');
+        }
+    });
+
+    /** An engine with SUM, which the formula plugin does not find in jsdom. */
+    const useSum = () =>
+        jspreadsheet.setFormulaEngine((expression, variables, x, y, worksheet) =>
+            expression.startsWith('SUM(')
+                ? Object.values(variables).reduce((sum: number, value) => sum + (Number(value) || 0), 0)
+                : formula(expression, variables, x, y, worksheet)
+        );
+    afterEach(() => jspreadsheet.setFormulaEngine(formula));
+
+    it('ends the calculation of two columns whose formulas name the whole other column', () => {
+        useSum();
+        const n = 10;
+        const data = Array.from({ length: n }, () => ['1', `=SUM(C1:C${n},A1)`, `=SUM(B1:B${n})`]);
+        const worksheet = jspreadsheet(root, { worksheets: [{ data }] })[0];
+        worksheet.setValue('A1', '2');
+        expect(['B1', 'C10'].map((name) => text(worksheet, name))).to.eql(['#ERROR', '#ERROR']);
+        worksheet.setValue(
+            data.map((_, y) => ({ x: 1, y })),
+            '1'
+        );
+        expect(text(worksheet, 'C10')).to.equal('10');
+    });
+
+    it('calculates a formula that depends on a cell in several ways once, after the formulas that it names', () => {
+        const changes: string[] = [];
+        // Each row names the two rows before it, so the number of ways grows with each row
+        const data = Array.from({ length: 40 }, (_, y) => [y < 2 ? '1' : `=A${y}+A${y - 1}`]);
+        const worksheet = jspreadsheet(root, {
+            worksheets: [{ data }],
+            onchange: (instance, _cell, _x, y) => changes.push(`${y}:${text(instance as Worksheet, `A${Number(y) + 1}`)}`),
+        })[0];
+        worksheet.setValue('A1', '2');
+        expect(changes.length).to.equal(39);
+        expect(changes.slice(0, 4)).to.eql(['0:2', '2:3', '3:4', '4:7']);
+        expect(text(worksheet, 'A40')).to.equal('141422324');
+    });
+
+    it('shows the results when an onchange handler of a formula changes the cell that it names', () => {
+        const worksheet = jspreadsheet(root, {
+            worksheets: [{ data: [['1', '=A1*2', '=B1+1']] }],
+            onchange: (instance, _cell, x) => {
+                if (Number(x) === 1) {
+                    (instance as Worksheet).setValue('A1', '3');
+                }
+            },
+        })[0];
+        worksheet.setValue('A1', '9');
+        expect(['A1', 'B1', 'C1'].map((name) => text(worksheet, name))).to.eql(['3', '6', '7']);
+    });
+
+    it('calculates a formula with a range again after a sort, its undo and its redo', () => {
+        useSum();
+        const data = ['5', '1', '3', '2', '4', '6', '7'].map((a) => [a, '']);
+        data[5][1] = '=SUM(A1:A3)';
+        data[6][1] = '=B6*10';
+        const worksheet = jspreadsheet(root, { worksheets: [{ data }] })[0];
+        const results = () => ['B6', 'B7'].map((name) => text(worksheet, name));
+        expect(results()).to.eql(['9', '90']);
+        worksheet.orderBy(0, 0);
+        // The ends of the range follow their cells
+        expect(worksheet.getValue('B6')).to.equal('=SUM(A5:A3)');
+        expect(results()).to.eql(['12', '120']);
+        worksheet.undo();
+        expect(results()).to.eql(['9', '90']);
+        worksheet.redo();
+        expect(results()).to.eql(['12', '120']);
+        worksheet.setValue('A4', '14');
+        expect(results()).to.eql(['22', '220']);
+    });
+
+    it('calculates a formula with a range again after a move and an insert that change its cells', () => {
+        useSum();
+        const data = ['5', '4', '3', '2', '1', '', ''].map((a) => [a, '']);
+        data[5][1] = '=SUM(A1:A2)';
+        data[6][1] = '=B6*10';
+        const worksheet = jspreadsheet(root, { worksheets: [{ data, footers: [['=SUM(A1:A2)']] }] })[0];
+        const results = () => [text(worksheet, 'B6'), text(worksheet, 'B7'), worksheet.tfoot!.textContent];
+        expect(results()).to.eql(['9', '90', '9']);
+        worksheet.moveRow(1, 4);
+        expect(worksheet.getValue('B6')).to.equal('=SUM(A1:A5)');
+        expect(results()).to.eql(['15', '150', '8']);
+        worksheet.undo();
+        expect(results()).to.eql(['9', '90', '9']);
+
+        // A cell of the new row is in the range
+        worksheet.insertRow(1, 1, true);
+        worksheet.setValue('A2', '100');
+        expect([text(worksheet, 'B7'), text(worksheet, 'B8'), worksheet.tfoot!.textContent]).to.eql(['109', '1090', '109']);
     });
 
     it('gives a covered 0 back in the undo of a merge', () => {
@@ -810,6 +908,22 @@ describe('Formulas after changes of other cells', () => {
         worksheet.setMerge('A1', 2, 1);
         worksheet.undo();
         expect(worksheet.getData()).to.eql([['1', 0]]);
+    });
+
+    it('shows the result of a footer again in the undo of a delete that gave a cell of it #REF!', () => {
+        const worksheet = jspreadsheet(root, { worksheets: [{ data: [['=A3+1'], ['2'], ['3']], footers: [['=A1+A2']] }] })[0];
+        worksheet.deleteRow(2, 1);
+        worksheet.undo();
+        expect(worksheet.tfoot!.textContent).to.equal('6');
+    });
+
+    it('gives the value of a covered read-only cell back in the undo of a merge', () => {
+        const worksheet = jspreadsheet(root, { worksheets: [{ data: [['1', '2', '=B1']], columns: [{}, { readOnly: true }] }] })[0];
+        worksheet.setMerge('A1', 2, 1);
+        expect(worksheet.getData()).to.eql([['1', '', '=B1']]);
+        worksheet.undo();
+        expect(worksheet.getData()).to.eql([['1', '2', '=B1']]);
+        expect(text(worksheet, 'C1')).to.equal('2');
     });
 
     it('merges a cell whose former formula cell is deleted', () => {
