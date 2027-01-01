@@ -67,6 +67,10 @@ export class MovedText {
         const element = worksheet.records[y][x].element;
         const td = worksheet.cells.create(fromX, fromY, value, true);
         element.innerHTML = td.innerHTML;
+        const input = worksheet.cells.getInput(td);
+        if (input) {
+            this.moveInput(input, first, x, y);
+        }
         const own = this.ownStyle.get(name)?.own ?? styleOf(element);
         element.style.whiteSpace = td.style.whiteSpace;
         // The options of the columns that the two cells use, as Cells.render and create read them
@@ -85,6 +89,20 @@ export class MovedText {
         if (column && typeof column.render === 'function') {
             column.render(element, value, fromX, fromY, worksheet, column);
         }
+    }
+
+    /**
+     * Show the checkbox or the radio of the first cell of a merged range, at first, in the cell (x, y). When the first cell has
+     * no record, a click has no cell to change, so the input is disabled.
+     */
+    private moveInput(input: HTMLInputElement, first: [number, number], x: number, y: number) {
+        const { records } = this.worksheet;
+        // The group of the radios has the input of the first cell already
+        input.removeAttribute('name');
+        if (!records[first[1]]?.[first[0]]) {
+            input.disabled = true;
+        }
+        records[y][x].element.replaceChildren(input);
     }
 
     /**
@@ -179,7 +197,11 @@ export class MovedText {
     private rebuild(x: number, y: number) {
         const worksheet = this.worksheet;
         const element = worksheet.records[y][x].element;
-        element.innerHTML = worksheet.cells.create(x, y, worksheet.options.data[y][x], true).innerHTML;
+        const td = worksheet.cells.create(x, y, worksheet.options.data[y][x], true);
+        element.innerHTML = td.innerHTML;
+        if (worksheet.cells.getInput(td)) {
+            element.replaceChildren(worksheet.cells.createInput(element, x, worksheet.options.data[y][x]));
+        }
         const name = getColumnNameFromId([x, y]);
         const saved = this.ownStyle.get(name);
         if (saved) {

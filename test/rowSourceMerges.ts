@@ -224,3 +224,43 @@ describe('A merged range whose first row is far above the window of the row sour
         expect(worksheet.options.data[4]).to.equal(undefined);
     });
 });
+
+describe('The checkbox or radio of a merged range whose first cell has no place in the window (issue #332)', () => {
+    for (const type of ['checkbox', 'radio'] as const) {
+        for (const value of [true, false]) {
+            it(`shows a ${type} that is ${value ? '' : 'not '}checked and disabled while the first row is above the window`, () => {
+                const worksheet = build({ row: (y) => ['', y === 4 && value, '', ''] }, { columns: [{}, { type }, {}, {}] });
+                worksheet.scrollToRow(1500);
+                const input = td(worksheet, 1, 1480).querySelector('input')!;
+                expect([input.type, input.checked, input.disabled, input.getAttribute('aria-label')]).to.eql([type, value, true, 'B5']);
+
+                // Space changes no cell, and not the covered one
+                worksheet.updateSelectionFromCoords(1, 1480, 1, 1480);
+                worksheet.editor.setCheckRadioValue();
+                expect(worksheet.getValueFromCoords(1, 1480)).to.equal(false);
+                expect(td(worksheet, 1, 1480).querySelector('input')!.checked).to.equal(value);
+            });
+        }
+
+        it(`shows a ${type} that is disabled while the first column is outside the column window`, () => {
+            const columns = Array.from({ length: 200 }, () => ({ type, width: 100 }));
+            const worksheet = build(
+                { row: (y) => Array.from({ length: 200 }, (_, x) => x === 1 && y === 4), columnWindow: true },
+                { columns, mergeCells: { B5: [180, 1] } }
+            );
+            const shown = () => worksheet.rows[4].element.querySelector<HTMLInputElement>('td[data-merged] input')!;
+            expect([shown().checked, shown().disabled]).to.eql([true, false]);
+            worksheet.scrollToColumn(150);
+            expect(worksheet.records[4][1]).to.equal(undefined);
+            expect([shown().checked, shown().disabled, shown().getAttribute('aria-label')]).to.eql([true, true, 'B5']);
+        });
+
+        it(`gives the covered ${type} cells their own inputs again after the range goes`, () => {
+            const worksheet = build({ row: () => ['', false, '', ''] }, { columns: [{}, { type }, {}, {}] });
+            worksheet.scrollToRow(1500);
+            worksheet.removeMerge('B5');
+            td(worksheet, 1, 1480).querySelector('input')!.click();
+            expect(worksheet.getValueFromCoords(1, 1480)).to.equal(true);
+        });
+    }
+});

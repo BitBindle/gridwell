@@ -459,6 +459,7 @@ export class ColumnSource {
                     data[x] = worksheet.cells.toData(x, given?.[x]);
                 }
             }
+            worksheet.cells.keepOneRadio(rows, added);
         }
         let selected = false;
         worksheet.formulas.attach(0, added, () => {

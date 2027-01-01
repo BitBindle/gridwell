@@ -486,3 +486,130 @@ describe('The undo of a change of a read-only cell', () => {
         });
     }
 });
+
+describe('One checked radio in each radio column (issue #331)', () => {
+    const columns: Jspreadsheet.Column[] = [{ type: 'radio' }, {}];
+    const inputs = (worksheet: Worksheet) => worksheet.records.map((row) => (row[0].element.children[0] as HTMLInputElement).checked);
+    const create = (options: Jspreadsheet.WorksheetOptions) => jspreadsheet(root, { worksheets: [{ columns, ...options }] })[0];
+    const values = (worksheet: Worksheet) => worksheet.getColumnData(0);
+
+    for (const options of [{}, { pagination: 1 }, { lazyLoading: true, tableOverflow: true }]) {
+        it(`keeps the last one of the data, with ${Object.keys(options)[0] ?? 'all rows'}`, () => {
+            const worksheet = create({ data: [[true], ['true'], [false]], ...options });
+            expect(values(worksheet)).to.eql([false, true, false]);
+            expect(inputs(worksheet)).to.eql([false, true, false]);
+
+            worksheet.setData([[1], [0], ['1']]);
+            expect(values(worksheet)).to.eql([false, false, true]);
+            expect(inputs(worksheet)).to.eql([false, false, true]);
+        });
+    }
+
+    it('keeps the one of a new row, and checks the old one in the undo', () => {
+        const worksheet = create({
+            data: [
+                [false, '=IF(A3,"yes","no")'],
+                [false, ''],
+                [true, ''],
+            ],
+        });
+        worksheet.insertRow([true], 0, true);
+        for (const _ of [1, 2]) {
+            expect(values(worksheet)).to.eql([true, false, false, false]);
+            expect(inputs(worksheet)).to.eql([true, false, false, false]);
+            worksheet.undo();
+            expect(values(worksheet)).to.eql([false, false, true]);
+            expect(inputs(worksheet)).to.eql([false, false, true]);
+            worksheet.redo();
+        }
+    });
+
+    it('calculates the formulas that name the old radio after an insert, an undo and a redo', () => {
+        const worksheet = create({ data: [[false, '=A2+10'], [true]] });
+        const result = () => worksheet.records.map((row) => row[1].element.textContent).join('');
+        expect(result()).to.equal('11');
+        worksheet.insertRow([true]);
+        expect(result()).to.equal('10');
+        worksheet.undo();
+        expect(result()).to.equal('11');
+        worksheet.redo();
+        expect(result()).to.equal('10');
+    });
+
+    it('checks the old radio at its new place in the undo', () => {
+        const worksheet = create({ data: [[true], [false], [false]] });
+        worksheet.insertRow([true]);
+        worksheet.moveRow(0, 2);
+        worksheet.undo();
+        worksheet.undo();
+        expect(values(worksheet)).to.eql([true, false, false]);
+    });
+
+    it('keeps the last one of a new column', () => {
+        const worksheet = create({ data: [[false], [false], [false]] });
+        worksheet.insertColumn([true, true], 0, true, [{ type: 'radio' }]);
+        for (const _ of [1, 2]) {
+            expect(values(worksheet)).to.eql([false, true, false]);
+            expect(inputs(worksheet)).to.eql([false, true, false]);
+            worksheet.undo();
+            worksheet.redo();
+        }
+    });
+
+    it('keeps the one of the rows that come in the window of the row source mode', () => {
+        const worksheet = create({ tableOverflow: true, rowSource: { count: 100, buffer: 10, row: (y) => [y === 0 || y === 25, ''] } });
+        expect(worksheet.getValue('A1')).to.equal(true);
+        worksheet.scrollToRow(5);
+        worksheet.scrollToRow(20);
+        const checked = Array.from(worksheet.tbody.querySelectorAll('input')).filter((input) => input.checked);
+        expect(checked.map((input) => input.getAttribute('aria-label'))).to.eql(['A26']);
+    });
+
+    it('calculates with the booleans of the checkboxes in later cells', () => {
+        const [worksheet] = jspreadsheet(root, {
+            worksheets: [
+                {
+                    data: [
+                        ['=B1+B2', 'true'],
+                        ['', 'true'],
+                    ],
+                    columns: [{}, { type: 'checkbox' }],
+                },
+            ],
+        });
+        expect(worksheet.records[0][0].element.textContent).to.equal('2');
+    });
+});
+
+describe('The accessible names of checkboxes and radios (issue #333)', () => {
+    const labels = (worksheet: Worksheet) => Array.from(worksheet.tbody.querySelectorAll('input')).map((input) => input.getAttribute('aria-label'));
+
+    for (const type of ['checkbox', 'radio'] as const) {
+        it(`follow the cells of a ${type} column`, () => {
+            const [worksheet] = jspreadsheet(root, { worksheets: [{ data: [[false], [true], [false]], columns: [{ type }] }] });
+            expect(labels(worksheet)).to.eql(['A1', 'A2', 'A3']);
+            worksheet.insertRow(1, 0, true);
+            expect(labels(worksheet)).to.eql(['A1', 'A2', 'A3', 'A4']);
+            worksheet.insertColumn(1, 0, true);
+            expect(labels(worksheet)).to.eql(['B1', 'B2', 'B3', 'B4']);
+            worksheet.undo();
+            worksheet.undo();
+            expect(labels(worksheet)).to.eql(['A1', 'A2', 'A3']);
+            worksheet.moveRow(0, 2);
+            expect(labels(worksheet)).to.eql(['A1', 'A2', 'A3']);
+            worksheet.orderBy(0, 1);
+            expect(labels(worksheet)).to.eql(['A1', 'A2', 'A3']);
+            worksheet.setMerge('A1', 1, 2);
+            worksheet.insertRow(1, 0, true);
+            worksheet.removeMerge('A2');
+            expect(labels(worksheet)).to.eql(['A1', 'A2', 'A3', 'A4']);
+        });
+    }
+
+    it('keep the name that the render function of the column gives', () => {
+        const render = (td: HTMLTableCellElement) => td.children[0]?.setAttribute('aria-label', 'Paid');
+        const [worksheet] = jspreadsheet(root, { worksheets: [{ data: [[false]], columns: [{ type: 'checkbox', render }] }] });
+        worksheet.insertRow(1, 0, true);
+        expect(labels(worksheet)).to.eql(['Paid', 'Paid']);
+    });
+});

@@ -304,6 +304,8 @@ export type WorksheetHistoryRecord =
           rowRecords: Worksheet['records'];
           rowData: jspreadsheet.CellValue[][];
           rowNode: Worksheet['rows'];
+          /** The radios that the new rows unchecked. Undo checks them again. */
+          unchecked?: CellRecord[];
           /** The merged ranges that the action removed: the spans by first cell before the action. Undo merges them again. */
           merges?: Record<string, [number, number]>;
           /** The formula cells whose texts a delete changed, at their positions before the delete. Undo gives the texts back. */

@@ -161,6 +161,16 @@ export class Data {
             finalNumber = worksheet.options.data.length;
         }
 
+        // The checkboxes and radios have booleans before the first formula calculates, and each radio column one checked radio
+        for (const [x, { type }] of worksheet.options.columns.entries()) {
+            if (type === 'checkbox' || type === 'radio') {
+                for (const row of worksheet.options.data) {
+                    row[x] = worksheet.cells.toData(x, row[x]);
+                }
+            }
+        }
+        worksheet.cells.keepOneRadio([...worksheet.options.data.keys()]);
+
         // Append nodes to the HTML
         for (let j = 0; j < worksheet.options.data.length; j++) {
             // Create row

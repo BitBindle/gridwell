@@ -572,6 +572,9 @@ export class History {
                 ? { removed: { axis: 1, index: rowIndex, count: historyRecord.numOfRows, refErrors: deletes } }
                 : { inserted: { axis: 1, index: rowIndex, count: historyRecord.numOfRows, keepTexts: deletes } }
         );
+        if (historyRecord.unchecked) {
+            worksheet.cells.showRadios(historyRecord.unchecked, type === 1);
+        }
         if (type === 0 && historyRecord.formulas) {
             worksheet.formulas.restoreTexts(historyRecord.formulas);
         }

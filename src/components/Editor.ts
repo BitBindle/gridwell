@@ -858,8 +858,17 @@ export class Editor {
         const cells = [];
         // The covered cells of a merged range have the element of its first cell, which changes once
         for (const element of new Set(worksheet.selection.highlighted.map((cell) => cell.element))) {
-            const x = parseInt(element.getAttribute('data-x'));
-            const y = parseInt(element.getAttribute('data-y'));
+            let x = parseInt(element.getAttribute('data-x'));
+            let y = parseInt(element.getAttribute('data-y'));
+            // In the row source mode, the cell can show the input of the first cell of its range, which changes when it has a
+            // record
+            const first = worksheet.rowSource?.firstCellOf(x, y);
+            if (first) {
+                [x, y] = first;
+                if (!worksheet.records[y]?.[x]) {
+                    continue;
+                }
+            }
 
             const column = worksheet.options.columns[worksheet.cells.getColumnIndex(x, y)];
             if (column.type === 'checkbox' || column.type === 'radio') {

@@ -1371,3 +1371,28 @@ own value. Now:
 The paste knows the covered cells of a copy from a worksheet of the same page, also when an `oncopy` handler gives a text with as
 many rows and columns. Of another text, for example of an `onbeforepaste` handler, only the empty values have no effect on a
 covered cell.
+
+call has no effect. With other arguments each time, it stops after a few times.
+
+- When such a handler throws an error, the rows that are not in the table have no values. The next window creates them.
+
+## A radio column has one checked radio
+
+The data could have more than one `true` in a radio column, for example in the first data or after `setData`. The browser checked
+only the last one. Now the data has one `true` too, for the radio that is checked:
+
+- Of the first data, of `setData` and of a new column, the last `true` stays, and the others get `false`.
+- `insertRow` with a `true` unchecks the other radio of the column, without an `onchange`. The undo checks it again.
+- In the row source mode, this applies to the rows of the window. The application keeps the values of the other rows.
+
+The checkbox and radio columns now have their booleans before the first formula calculates. A formula that names a later checkbox
+with the text `"true"` calculates with the boolean.
+
+## The checkboxes and radios in cells have a name
+
+The input of a checkbox or radio cell has the name of its cell as its `aria-label`, for example `A1`. The name follows the cell. A
+name that the `render` function of the column gives the input stays.
+
+In the row source mode, a merged range whose first cell is outside the window shows the checkbox or the radio with its state. It
+is disabled, because the cell to change is outside the window. Before, it was always unchecked, and a click changed only the
+picture.

@@ -427,7 +427,7 @@ export class Rows {
             // Push data to the data container
             worksheet.options.data[row] = [];
             for (let col = 0; col < worksheet.options.columns.length; col++) {
-                worksheet.options.data[row][col] = data[col] ? data[col] : '';
+                worksheet.options.data[row][col] = worksheet.cells.toData(col, data[col] ? data[col] : '');
             }
             // Create row
             const newRow = this.create(row, worksheet.options.data[row]);
@@ -567,7 +567,7 @@ export class Rows {
             }
 
             // Keep history
-            worksheet.history.add({
+            const historyRecord: Extract<WorksheetHistoryRecord, { action: 'insertRow' | 'deleteRow' }> = {
                 action: 'insertRow',
                 rowNumber,
                 numOfRows,
@@ -576,7 +576,8 @@ export class Rows {
                 rowData,
                 rowNode,
                 ...(merges && { merges }),
-            });
+            };
+            worksheet.history.add(historyRecord);
 
             // The selection and the editor stay on their cells
             worksheet.editor.shift(1, rowIndex, numOfRows);
@@ -584,6 +585,10 @@ export class Rows {
 
             // Remove table references
             worksheet.formulas.updateTableReferences({ row: Number(rowNumber), inserted: { axis: 1, index: rowIndex, count: numOfRows } });
+
+            // A checked radio of the new rows unchecks the other one of its column. After the references, for the formulas that
+            // name it.
+            historyRecord.unchecked = worksheet.cells.keepOneRadio(Array.from({ length: numOfRows }, (_, j) => rowIndex + j));
 
             // Respect pagination. The positions of the cells are up to date, for the editor of a row that leaves the page.
             if (worksheet.options.pagination! > 0) {

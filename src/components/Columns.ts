@@ -307,6 +307,12 @@ export class Columns {
 
         const historyRecords: { element: HTMLTableCellElement; x: number; y: number }[][] = [];
         const historyData: jspreadsheet.CellValue[][] = [];
+        const values = Array.from({ length: numOfColumns }, (_, i) =>
+            worksheet.cells.toColumnData(
+                columnIndex + i,
+                Array.from(worksheet.options.data, (_, row) => data[row] || '')
+            )
+        );
 
         for (let row = 0; row < worksheet.options.data.length; row++) {
             // Keep the current data
@@ -319,7 +325,7 @@ export class Columns {
 
             for (let col = columnIndex; col < numOfColumns + columnIndex; col++) {
                 // New value
-                const value = data[row] ? data[row] : '';
+                const value = values[col - columnIndex][row];
                 worksheet.options.data[row][col] = value;
                 // New cell
                 const td = worksheet.cells.create(col, row, worksheet.options.data[row][col]);

@@ -581,6 +581,7 @@ export class RowSource {
             }
             worksheet.options.data[y] = data;
         }
+        worksheet.cells.keepOneRadio(rows, list);
     }
 
     /** Make the records of the frozen rows. */
