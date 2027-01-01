@@ -1364,10 +1364,54 @@ describe('Cell names in lower case (issue #344)', () => {
             [' =a1'],
             ['=-a1%+(b2)', '=-A1%+(B2)'],
             ['=aB1+Zz10:$aa$2', '=AB1+ZZ10:$AA$2'],
+            ['=a01', '=A01'],
+            // A letter with a separate accent
+            ['=te\u0301a1'],
         ] as [string, string?][]) {
             worksheet.setValue('A1', text);
             expect(worksheet.getValue('A1')).to.equal(expected);
         }
+    });
+
+    it('reads a very long name in a short time', () => {
+        const [worksheet] = jspreadsheet(root, { worksheets: [{ data: [['']] }], formulaEngine: () => 'x' });
+        const text = `=${'x'.repeat(200000)}`;
+        worksheet.setValue('A1', text);
+        expect(worksheet.getValue('A1')).to.equal(text);
+    });
+
+    it('does not count the same formula in lower case as a change', () => {
+        let changes = 0;
+        const [worksheet] = jspreadsheet(root, { worksheets: [{ data: [['2', '=A1+1']] }], onchange: () => void changes++ });
+        const cell = worksheet.getCell('B1')!;
+        worksheet.openEditor(cell);
+        (cell.children[0] as HTMLInputElement).value = '=a1+1';
+        worksheet.closeEditor(cell, true);
+        expect(changes).to.equal(0);
+        expect(cell.textContent).to.equal('3');
+    });
+
+    it('shows a footer that the application froze', () => {
+        const footers = Object.freeze([Object.freeze(['a', '=A1'])]) as unknown as string[][];
+        const [worksheet] = jspreadsheet(root, { worksheets: [{ data: [['2', '']], footers }] });
+        expect(worksheet.tfoot!.textContent).to.equal('a2');
+    });
+
+    it('calculates the formula of a merged range that starts far above the window', async () => {
+        const [worksheet] = jspreadsheet(root, {
+            worksheets: [
+                {
+                    rowSource: { count: 5000, row: (y) => [y === 0 ? '=5+b2001' : '', `${y}`] },
+                    columns: [{}, {}],
+                    mergeCells: { A1: [1, 3000] },
+                    tableOverflow: true,
+                },
+            ],
+        });
+        await new Promise((resolve) => setTimeout(resolve));
+        worksheet.scrollToRow(2000);
+        const texts = worksheet.records.filter(Boolean).map((row) => row[0].element.textContent);
+        expect([...new Set(texts.filter(Boolean))]).to.eql(['2005']);
     });
 
     it('keeps the text when the formulas are off', () => {

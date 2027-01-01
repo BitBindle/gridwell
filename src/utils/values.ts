@@ -18,7 +18,7 @@ export function isFormula(value: unknown) {
  */
 export function upperCaseNames(formula: string) {
     return formula.replace(
-        /("(?:[^"]|"")*(?:"|$)|(?:'(?:[^']|'')*'|[\p{L}\p{N}_.]+)!(?:\$?[a-z]+\$?[0-9]+(?::\$?[a-z]+\$?[0-9]+)?)?|'(?:[^']|'')*')|(?<![\p{L}\p{N}_.!$])\$?[a-z]{1,3}\$?[1-9][0-9]*(?![\p{L}\p{N}_.!$]|\s*\()/giu,
+        /("(?:[^"]|"")*(?:"|$)|(?:'(?:[^']|'')*'|(?<![\p{L}\p{M}\p{N}_.])[\p{L}\p{M}\p{N}_.]+)!(?:\$?[a-z]+\$?[0-9]+(?::\$?[a-z]+\$?[0-9]+)?)?|'(?:[^']|'')*')|(?<![\p{L}\p{M}\p{N}_.!$])\$?[a-z]{1,3}\$?0*[1-9][0-9]*(?![\p{L}\p{M}\p{N}_.!$]|\s*\()/giu,
         (match, kept?: string) => kept ?? match.toUpperCase()
     );
 }

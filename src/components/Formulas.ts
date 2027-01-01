@@ -1526,7 +1526,10 @@ export class Formulas {
                         td.style.textAlign = colAlign;
                     }
                     // A footer is in no cell, so its formula runs without coordinates. The DOM converts the result to text.
-                    const value = (worksheet.options.footers[j][i] = this.toText(worksheet.options.footers[j][i]));
+                    const value = this.toText(worksheet.options.footers[j][i]);
+                    if (value !== worksheet.options.footers[j][i]) {
+                        worksheet.options.footers[j][i] = value;
+                    }
                     td.textContent = (
                         `${value}`.substr(0, 1) === '=' && worksheet.parent.config.parseFormulas !== false ? worksheet.formulas.execute(value as string) : value
                     ) as string;

@@ -1529,5 +1529,6 @@ and `executeFormula`.
 - Texts in quotes, the names of functions, and the names of other worksheets with their cells stay as they are. `secureFormulas`
   still shows the whole formula in upper case, and now `getValue` gives the cell names in upper case with it too.
 - A name of one to three letters and a number, such as `tax1`, is a cell. A longer name, such as `rate1`, stays.
-- The `formulaEngine` of the application gets the formula with the new names too.
-- With `parseFormulas: false`, no text changes.
+- `onbeforeformula` and the `formulaEngine` of the application get the formula with the new names too.
+- With `parseFormulas: false`, the cells and the footers keep their texts.
+- This applies to each column type, so the `source` of a dropdown column needs the names of a formula in upper case too.
