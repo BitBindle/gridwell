@@ -877,7 +877,7 @@ export class Rows {
                     }
 
                     // The merged ranges that have a cell in the deleted rows are removed. The other ranges stay and move with their cells.
-                    let crossed = worksheet.merges.inRows(rowNumber, rowNumber + numOfRows - 1);
+                    const crossed = worksheet.merges.inRows(rowNumber, rowNumber + numOfRows - 1);
                     if (
                         crossed.length &&
                         !worksheet.quiet &&
@@ -914,7 +914,6 @@ export class Rows {
                                         return false;
                                     }
                                 }
-                                crossed = worksheet.merges.inRows(rowNumber, rowNumber + numOfRows - 1);
                             } else {
                                 return false;
                             }
@@ -923,16 +922,16 @@ export class Rows {
                         worksheet.view.results = null;
                     }
 
-                    // After the questions, so that a cancel keeps the ranges
-                    const merges = worksheet.merges.removeCrossed(crossed);
-
                     // After the questions, so that a cancel logs nothing
                     if (keepsLastRow) {
                         console.error('Jspreadsheet: It is not possible to delete the last row');
                     }
 
-                    // An editor in a deleted row closes without a save
+                    // An editor in a deleted row closes without a save. A handler of this can change the ranges.
                     worksheet.editor.closeIn(1, rowNumber, rowNumber + numOfRows - 1);
+
+                    // After the questions, so that a cancel keeps the ranges
+                    const merges = worksheet.merges.removeCrossed(worksheet.merges.inRows(rowNumber, rowNumber + numOfRows - 1));
 
                     // A row that the filter hides shows when an undo gives it back
                     worksheet.view.releaseRows(rowNumber, numOfRows);

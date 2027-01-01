@@ -1150,8 +1150,20 @@ back the change of the handler, and the next one the save. Before, it was the ot
 A change of the rows or columns by such a handler during `shiftRows` or `shiftColumns` is now a normal change: it moves the
 references in the formulas, asks its questions and respects options such as `allowInsertRow`.
 
+An undo gives the merged ranges back that the action removed before such a handler runs. So they move with the rows of the
+handler, and a move that splits one asks its question. A range that has the edited cell comes back after the handler. When the
+handler moves or sorts rows so that this range splits, there is no question, and the undo of this step gives the range back.
+When it inserts or deletes a row or a column in the range, the range does not come back. `setMerge` and `removeMerge` in such a
+handler get no history entry.
+
+`deleteRow` and `deleteColumn` now close an editor in the deleted rows or columns before they split merged ranges. So
+`oneditionend` comes before `onunmerge`. Before, it was the other way around. The editor always closes without a save. Before,
+it saved when its cell was the first one of a merged range and stood in another row than its own, because its row was hidden or
+on another page.
+
 An undo that clears a search first saves the open editor. When a handler of this save moves or sorts rows, this undo takes back
-both the change of the handler and the last entry. A redo of rows then does nothing, because a new change removes the steps to redo.
+both the change of the handler and the last entry. A redo of rows then does nothing, because a new change removes the steps to
+redo.
 
 ## A merged range over frozen and other columns scrolls with its columns
 

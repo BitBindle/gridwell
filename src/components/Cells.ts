@@ -226,6 +226,17 @@ export class Cells {
         this.display(x, y, value, false, c, worksheet.options.columns?.[c]);
     }
 
+    /** Show the value of a cell again after its data changed without the cell, also in a custom column. No event. */
+    refreshValue(x: number, y: number) {
+        const worksheet = this.worksheet;
+        const column = worksheet.options.columns?.[this.getColumnIndex(x, y)];
+        const editor = column && typeof column.type === 'object' ? (column.type as jspreadsheet.CustomEditor) : null;
+        if (column && typeof editor?.updateCell === 'function') {
+            this.inOwnElement(x, y, () => editor.updateCell!(worksheet.records[y][x].element, worksheet.options.data[y][x], x, y, worksheet, column));
+        }
+        this.showValue(x, y);
+    }
+
     /**
      * Show a value in a cell, as show does. A cell that a merged range covers shows the value in its own element, so the
      * range keeps the value of its first cell.

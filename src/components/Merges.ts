@@ -335,12 +335,35 @@ export class Merges {
      * row of the range shows, count is 0, and the cell gets all rows of the range.
      */
     private placeCell(cell: HTMLTableCellElement, merge: MergeInfo, offset: number, count: number) {
-        const worksheet = this.worksheet;
-        if (offset !== (this.displaced.get(cell)?.offset ?? 0)) {
-            // The editor would lose the focus with its cell, so it closes as when its row leaves the table
-            if (worksheet.editor.isOpen() && worksheet.editor.cell === cell) {
-                worksheet.editor.detach();
+        const { editor } = this.worksheet;
+        // The editor would lose the focus with its cell, so it closes as when its row leaves the table
+        if (offset !== (this.displaced.get(cell)?.offset ?? 0) && editor.isOpen() && editor.cell === cell) {
+            try {
+                editor.detach();
+            } finally {
+                // A handler of the save can change the rows and the ranges, or throw an error, which can keep the editor open
+                this.placeAgain(cell);
             }
+            return;
+        }
+        this.putCell(cell, merge, offset, count);
+    }
+
+    /** Place the ranges as they are now, first the one of a cell, whose editor then does not have to close. */
+    private placeAgain(cell: HTMLTableCellElement) {
+        const { options, records } = this.worksheet;
+        const [x, y] = [Number(cell.getAttribute('data-x')), Number(cell.getAttribute('data-y'))];
+        const merge = options.mergeCells?.[getColumnNameFromId([x, y])] as MergeInfo | undefined;
+        if (merge?.[2] && merge[1] > 1 && records[y]?.[x]?.element === cell) {
+            const { offset, count } = this.shownRows(y, merge[1]);
+            this.putCell(cell, merge, offset, count);
+        }
+        this.place();
+    }
+
+    /** As placeCell, when no editor has to close. */
+    private putCell(cell: HTMLTableCellElement, merge: MergeInfo, offset: number, count: number) {
+        if (offset !== (this.displaced.get(cell)?.offset ?? 0)) {
             this.toFirstRow(cell);
             if (offset > 0) {
                 this.toRow(cell, merge, offset);
@@ -939,9 +962,13 @@ export class Merges {
      */
     restoreCrossed(removed: Record<string, [number, number]>) {
         // replaceMerges has no history entry, so a range that it made can have the place of one of these ranges now
-        const free = Object.fromEntries(Object.entries(removed).filter(([cellName, [colspan, rowspan]]) => !this.check(cellName, colspan, rowspan)));
-        for (const [cellName, [colspan, rowspan]] of Object.entries(free)) {
-            this.merge(cellName, colspan, rowspan);
+        const free: Record<string, [number, number]> = {};
+        for (const [cellName, [colspan, rowspan]] of Object.entries(removed)) {
+            // One after the other, because a handler can have merged a part of a range that waited for the end of the undo
+            if (!this.check(cellName, colspan, rowspan)) {
+                this.merge(cellName, colspan, rowspan);
+                free[cellName] = [colspan, rowspan];
+            }
         }
         this.place(Object.keys(free));
         this.settleSelection(free, {});

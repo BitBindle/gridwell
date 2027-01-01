@@ -1,12 +1,15 @@
 import { askConfirm } from '../utils/dialogs.js';
 import { translate } from '../utils/dictionary.js';
 import { freeRadios, shiftRecords, type Shift } from '../utils/historyShift.js';
-import { getIdFromColumnName, injectArray } from '../utils/internalHelpers.js';
+import { getColumnNameFromId, getIdFromColumnName, injectArray } from '../utils/internalHelpers.js';
 import { isFormula } from '../utils/values.js';
 import type { CellRecord, HistoryCellChange, WorksheetHistoryRecord, Worksheet } from '../types/internal';
 
 /** 1 removes the rows or columns of the record, 0 inserts them again. */
 type HistoryProcess = 0 | 1;
+
+/** A merged range by its first and its last cell, which can still move. */
+type CrossedRange = { colspan: number; rowspan: number; first: CellRecord; last: CellRecord };
 
 /** A changed cell, which can still move, and the time of its change: later changes have a higher number. */
 type Place = { cell: CellRecord; time: number };
@@ -160,6 +163,9 @@ export class History {
     /** While true, add keeps no records. Undo and redo set it while they apply a record. */
     ignore = false;
 
+    /** The cells of undone inserts that show another value than the redo gives them. */
+    private readonly stale = new WeakSet<CellRecord>();
+
     /** The saves of the open editor during run, which get their records after it. Null while run keeps none. */
     private kept: KeptSave[] | null = null;
 
@@ -171,6 +177,12 @@ export class History {
 
     /** Whether an undo or a redo runs. */
     private applying = false;
+
+    /** The merged ranges that the running undo of an action puts back, from when the rows and the columns have their places. */
+    private crossed: CrossedRange[] = [];
+
+    /** These ranges by their positions, until then. */
+    private waiting: Record<string, [number, number]> | null = null;
 
     /** During note, the changes of the rows and columns that carry has still to apply, in their order. Else null. */
     private changes: TableChange[] | null = null;
@@ -196,6 +208,13 @@ export class History {
      * can no longer be redone.
      */
     add(record: WorksheetHistoryRecord) {
+        if (record.action === 'moveRow' || record.action === 'moveColumn' || record.action === 'orderBy') {
+            this.splitWaiting(record);
+        }
+        // The move of an undo puts the row or the column in its place before it adds its record. It splits none of its ranges.
+        if (record.action === 'moveRow' || record.action === 'moveColumn') {
+            this.readyMerges();
+        }
         if (this.changes) {
             addChange(this.changes, record, this.kept !== null && !this.ignore);
         }
@@ -594,6 +613,89 @@ export class History {
         }
     }
 
+    /** Note the merged ranges of the undone action by their cells, when the rows and the columns have their places again. */
+    readyMerges() {
+        const { records } = this.worksheet;
+        const ranges = Object.entries(this.waiting ?? {});
+        this.waiting = null;
+        this.crossed.push(
+            ...ranges.map(([name, [colspan, rowspan]]) => {
+                const [x, y] = getIdFromColumnName(name);
+                return { colspan, rowspan, first: records[y]?.[x], last: records[y + rowspan - 1]?.[x + colspan - 1] };
+            })
+        );
+    }
+
+    /**
+     * Put the merged ranges of the running undo back. The open editor does it before it saves, because a handler of the save
+     * can move the rows, and the step of the handler then has the ranges that the move splits.
+     * @param saves - True while the editor can be open. A range that has its cell waits until the end of the undo, because the
+     * merge of a covered cell closes its editor without a save, and the first cell of a range can go to another row, which
+     * saves the editor.
+     */
+    restoreMerges(saves = false) {
+        const { editor, merges, records } = this.worksheet;
+        const ranges: Record<string, [number, number]> = {};
+        const waiting: CrossedRange[] = [];
+        const edited = saves && editor.isOpen() ? editor.cell : null;
+        for (const range of this.crossed) {
+            const { colspan, rowspan, first, last } = range;
+            // A handler of the save can have moved or removed the cells of ranges that waited
+            const isWhole = last?.x - first?.x === colspan - 1 && last.y - first.y === rowspan - 1;
+            if (!isWhole || records[first.y]?.[first.x] !== first || records[last.y]?.[last.x] !== last) {
+                continue;
+            }
+            const rows = edited ? records.slice(first.y, last.y + 1) : [];
+            if (rows.some((row) => row.slice(first.x, last.x + 1).some(({ element }) => element === edited))) {
+                waiting.push(range);
+                continue;
+            }
+            ranges[getColumnNameFromId([first.x, first.y])] = [colspan, rowspan];
+        }
+        this.crossed = waiting;
+        if (Object.keys(ranges).length) {
+            merges.restoreCrossed(ranges);
+        }
+    }
+
+    /**
+     * Give the step of a handler the ranges that still wait and that its move or sort splits, so that its undo gives them back.
+     * @param record - The step. A move has its row or column in the new place already, and a sort not yet.
+     */
+    private splitWaiting(record: Extract<WorksheetHistoryRecord, { action: 'moveRow' | 'moveColumn' | 'orderBy' }>) {
+        const axis = record.action === 'moveColumn' ? 'x' : 'y';
+        const [from, to] = record.action === 'orderBy' ? [-1, -1] : [Number(record.oldValue), Number(record.newValue)];
+        /** The place of a cell before the move. */
+        function before(cell: CellRecord) {
+            const place = { x: cell.x, y: cell.y };
+            if (place[axis] === to) {
+                place[axis] = from;
+            } else if (place[axis] >= from && place[axis] < to) {
+                place[axis]++;
+            } else if (place[axis] <= from && place[axis] > to) {
+                place[axis]--;
+            }
+            return place;
+        }
+        this.crossed = this.crossed.filter(({ colspan, rowspan, first, last }) => {
+            const [start, end] = [before(first), before(last)];
+            // A handler can have put a row or a column between the cells
+            if (end.x - start.x !== colspan - 1 || end.y - start.y !== rowspan - 1) {
+                return true;
+            }
+            // As a move does: the ranges that have the row or the column, or that it goes into
+            const [low, high] = [start[axis], end[axis]];
+            const splits = (from >= low && from <= high) || (from > to ? to > low && to <= high : to >= low && to < high);
+            if (record.action !== 'orderBy' && !splits) {
+                return true;
+            }
+            const name = getColumnNameFromId([start.x, start.y]);
+            // A handler can have merged a range with the same first cell
+            record.merges = { ...record.merges, [name]: record.merges?.[name] ?? [colspan, rowspan] };
+            return false;
+        });
+    }
+
     /** Run the move of an undo or a redo, which note does not see as a change of a handler. */
     private moveBack(move: () => false | undefined) {
         const { changes } = this;
@@ -704,6 +806,40 @@ export class History {
     }
 
     /**
+     * Note the cells of an undone insert whose values changed since the insert, maybe without a record. The redo gives them
+     * the values of the insert, and showStale shows these.
+     * @param cells - The cells.
+     * @param data - Their values.
+     * @param inserted - Their values at the insert.
+     */
+    private noteStale(cells: CellRecord[][], data: HistoryCellChange['oldValue'][][], inserted: HistoryCellChange['oldValue'][][]) {
+        for (const [y, row] of cells.entries()) {
+            for (const [x, cell] of row.entries()) {
+                // A column that shiftColumns inserted since has no cell yet
+                if (cell && data[y]?.[x] !== inserted[y]?.[x]) {
+                    this.stale.add(cell);
+                }
+            }
+        }
+    }
+
+    /** Show the values of the cells that a redo of an insert gave back. The cells keep their elements, with all that is set on them. */
+    private showStale(cells: CellRecord[][]) {
+        const { formulas, records } = this.worksheet;
+        // A handler of a save can have removed a cell again
+        const shown = cells.flat().filter((cell) => cell && this.stale.has(cell) && records[cell.y]?.[cell.x] === cell);
+        for (const { x, y } of shown) {
+            formulas.forget(x, y);
+        }
+        for (const { x, y } of shown) {
+            this.worksheet.cells.refreshValue(x, y);
+        }
+        for (const cell of shown) {
+            this.stale.delete(cell);
+        }
+    }
+
+    /**
      * Process row
      */
     private processRow(type: HistoryProcess, historyRecord: Extract<WorksheetHistoryRecord, { action: 'insertRow' | 'deleteRow' }>) {
@@ -746,6 +882,8 @@ export class History {
             const rowData = worksheet.options.data.splice(rowIndex, numOfRows);
             if (historyRecord.action === 'deleteRow') {
                 historyRecord.rowData = rowData;
+            } else {
+                this.noteStale(historyRecord.rowRecords, rowData, historyRecord.rowData);
             }
             historyRecord.rowNode = worksheet.rows.splice(rowIndex, numOfRows);
             // The rows that a filter shows keep their place in the results
@@ -827,6 +965,8 @@ export class History {
             worksheet.formulas.restoreTexts(historyRecord.formulas);
         }
 
+        this.readyMerges();
+
         // Respect pagination. An undo of an insert can remove the current page. The positions of the cells are up to date,
         // for the editor of a row that leaves the page.
         if (worksheet.options.pagination! > 0) {
@@ -834,6 +974,11 @@ export class History {
         } else if (removedAttached && worksheet.options.lazyLoading === true) {
             // Lazy loading keeps a page of rows in the table body, so a redo or an undo that removes rows in it fills it again
             worksheet.view.fillAfterDelete(rowIndex);
+        }
+
+        // At the end, because a render function can throw an error
+        if (type === 0) {
+            this.showStale(historyRecord.rowRecords);
         }
     }
 
@@ -876,6 +1021,8 @@ export class History {
             }
             if (deletes) {
                 historyRecord.data = data;
+            } else {
+                this.noteStale(historyRecord.records, data, historyRecord.data);
             }
             // Process footers
             if (worksheet.options.footers) {
@@ -956,9 +1103,15 @@ export class History {
             worksheet.formulas.restoreTexts(historyRecord.formulas);
         }
 
+        this.readyMerges();
+
         // The frozen columns can be other columns now
         worksheet.columns.updateFrozenColumns();
         worksheet.columns.refreshFiltered(columnIndex, removed, restored);
+
+        if (type === 0) {
+            this.showStale(historyRecord.records);
+        }
     }
 
     /**
@@ -973,14 +1126,25 @@ export class History {
     private apply<T>(change: () => T): T {
         const spreadsheet = this.worksheet.parent;
         const { ignoreEvents } = spreadsheet;
-        const { applying } = this;
+        const { applying, crossed, waiting } = this;
+        this.crossed = [];
+        this.waiting = null;
         spreadsheet.ignoreEvents = true;
         this.applying = true;
         try {
             return this.run(change);
         } finally {
-            spreadsheet.ignoreEvents = !!ignoreEvents;
-            this.applying = applying;
+            try {
+                // A handler that throws can stop the undo after the rows and the columns have their places. When it stops the
+                // save too, the editor stays open, and a range that has its cell does not come back.
+                this.restoreMerges(true);
+            } finally {
+                spreadsheet.ignoreEvents = !!ignoreEvents;
+                this.applying = applying;
+                // A handler can call an undo in another one
+                this.crossed = crossed;
+                this.waiting = waiting;
+            }
         }
     }
 
@@ -1039,6 +1203,7 @@ export class History {
         const historyRecord = worksheet.history.back();
         // A move can be cancelled at the search question
         let refused = false;
+        this.waiting = (historyRecord && 'merges' in historyRecord && historyRecord.merges) || null;
 
         if (historyRecord) {
             if (historyRecord.action === 'insertRow') {
@@ -1111,9 +1276,10 @@ export class History {
         // and the record stays the next one to undo.
         if (refused) {
             this.index++;
-        } else if (historyRecord && 'merges' in historyRecord && historyRecord.merges) {
-            worksheet.merges.restoreCrossed(historyRecord.merges);
+            this.waiting = null;
         }
+        this.readyMerges();
+        this.restoreMerges();
         return historyRecord;
     }
 

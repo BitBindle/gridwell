@@ -864,6 +864,9 @@ export class Editor {
         const x = parseInt(cell.getAttribute('data-x'));
         const y = parseInt(cell.getAttribute('data-y'));
 
+        // Before the events are on again, because this can move the selection
+        worksheet.history.restoreMerges(true);
+
         // The edit is a change of the user, also during a change without events, for example an undo or shiftRows. So
         // the handler, oneditionend and the events of the save occur, and ignoreEvents is set again after them. A change by
         // a handler is not a part of shiftRows, so it moves the references in the formulas, as its undo does.
