@@ -1003,6 +1003,16 @@ export class Selection {
         }
     }
 
+    /** After setData, remove a selection with a cell that the new data does not have, as after a delete of its rows. */
+    dropMissing() {
+        const { range, worksheet } = this;
+        if (range && !(worksheet.records[range[1]]?.[range[0]] && worksheet.records[range[3]]?.[range[2]])) {
+            worksheet.resetSelection();
+            this.column = null;
+            this.row = null;
+        }
+    }
+
     /**
      * After a move of one row or column, the ends of the selection, and its first row number or header, stay on their
      * cells. A move inside the selection changes nothing. Call it before updateTableReferences, which shows the moved selection with refresh.

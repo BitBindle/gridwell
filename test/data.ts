@@ -428,3 +428,31 @@ describe('setData with more columns than the worksheet has', () => {
         expect(worksheet.getData()).to.eql(data('abc', 3));
     });
 });
+
+describe('setData with fewer rows', () => {
+    it('removes a selection that the new data does not have, so that the keys work', async () => {
+        const [worksheet] = jspreadsheet(root, { worksheets: [{ data: [['a'], ['b'], ['c']] }] });
+        await new Promise((resolve) => setTimeout(resolve));
+        const press = () => worksheet.element.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', keyCode: 13, which: 13, bubbles: true }));
+        worksheet.updateSelectionFromCoords(0, 1, 0, 1);
+        worksheet.setData([['x'], ['y']]);
+        expect(worksheet.getSelection()).to.eql([0, 1, 0, 1]);
+        worksheet.setData([['x']]);
+        expect(worksheet.getSelection()).to.equal(null);
+        press();
+        expect(worksheet.getData()).to.eql([['x']]);
+        expect(worksheet.getCell('A1').tabIndex).to.equal(0);
+    });
+
+    it('shows the last page when the page does not exist any more', () => {
+        const [worksheet] = jspreadsheet(root, {
+            worksheets: [{ data: ['a', 'b', 'c', 'd', 'e'].map((value) => [value]), pagination: 2 }],
+        });
+        worksheet.page(2);
+        worksheet.setData([['x'], ['y'], ['z']]);
+        expect(worksheet.tbody.textContent).to.equal('3z');
+        worksheet.setData([]);
+        worksheet.setData([['x']]);
+        expect(worksheet.tbody.textContent).to.equal('1x');
+    });
+});

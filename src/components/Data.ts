@@ -150,6 +150,9 @@ export class Data {
             if (!worksheet.view.pageNumber) {
                 worksheet.view.pageNumber = 0;
             }
+            // The new data can have fewer pages
+            const lastPage = Math.max(0, Math.ceil(worksheet.options.data.length / worksheet.options.pagination) - 1);
+            worksheet.view.pageNumber = Math.min(worksheet.view.pageNumber, lastPage);
             startNumber = worksheet.options.pagination * worksheet.view.pageNumber;
             finalNumber = worksheet.options.pagination * worksheet.view.pageNumber + worksheet.options.pagination;
 
@@ -198,6 +201,7 @@ export class Data {
         worksheet.accessibility.updateGridSize();
 
         // The rows are new, so the tab stop of the grid is new
+        worksheet.selection.dropMissing();
         worksheet.selection.updateTabStop();
 
         // The frozen rows are new, and the last frozen column shows the line of the frozen pane, also before a scroll

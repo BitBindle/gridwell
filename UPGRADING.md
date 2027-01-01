@@ -1371,3 +1371,19 @@ own value. Now:
 The paste knows the covered cells of a copy from a worksheet of the same page, also when an `oncopy` handler gives a text with as
 many rows and columns. Of another text, for example of an `onbeforepaste` handler, only the empty values have no effect on a
 covered cell.
+
+## setMerge has its history record before the events of its cells
+
+`setMerge` and `replaceMerges` empty the other cells of a range. The `onbeforechange` and `onchange` events of these cells now
+occur when the range is merged, and after the history record of the merge. So a handler can change the worksheet, for example
+insert or delete rows, and an undo gives all values back. Before, the merge threw an error or lost values.
+
+- The `cell` of these events is the first cell of the range, which shows. `x` and `y` are still the place of the emptied cell.
+- A cell of the range that the handler gives another value keeps it. When the handler undoes the merge, the cells keep their values.
+- `onmerge` has the place of the range after the changes of the handlers. It does not occur when they removed the range.
+- `setRowData` and `setColumnData` leave out the values for a row or a column that a handler deletes. Before, they threw an error.
+
+## setData removes a selection that the new data does not have
+
+After `setData` with fewer rows, a selection with a deleted cell is removed, as after `deleteRow`. Before, the next key threw an
+error. A worksheet with pagination shows the last page when the new data does not have the page. Before, it showed an empty page.

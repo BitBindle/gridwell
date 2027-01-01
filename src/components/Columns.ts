@@ -1090,11 +1090,13 @@ export class Columns {
     setData(colNumber: number, data: (jspreadsheet.CellValue | null)[], force?: boolean) {
         const worksheet = this.worksheet;
 
+        // A handler of an earlier change can delete the cells
+        const isThere = !!worksheet.headers[colNumber];
         for (let j = 0; j < worksheet.rows.length; j++) {
             // Update cell
             const columnName = getColumnNameFromId([colNumber, j]);
             // Set value
-            if (data[j] != null) {
+            if (data[j] != null && !(isThere && !worksheet.headers[colNumber])) {
                 worksheet.setValue(columnName, data[j]!, force);
             }
         }

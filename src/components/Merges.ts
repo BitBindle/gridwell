@@ -1,9 +1,12 @@
 import { translate } from '../utils/dictionary.js';
 import { getColumnNameFromId, getIdFromColumnName } from '../utils/internalHelpers.js';
 import type jspreadsheet from '../jspreadsheet';
-import type { MergeInfo, Worksheet } from '../types/internal';
+import type { CellRecord, MergeInfo, Worksheet } from '../types/internal';
 import { mergeProblem } from './RowSource.js';
 import { showAlert } from '../utils/dialogs.js';
+
+/** A cell that a merged range covers, with the value that it had before. */
+type CoveredCell = { cell: CellRecord; value: jspreadsheet.CellValue };
 
 /**
  * The merged cells of a worksheet. The ranges are in options.mergeCells: the colspan, the rowspan and the td elements
@@ -25,7 +28,7 @@ export class Merges {
     private partial = false;
 
     /** The covered cells whose values changed since the last call of updateDependents. */
-    private readonly changed: string[] = [];
+    private readonly changed: CellRecord[] = [];
 
     constructor(worksheet: Worksheet) {
         this.worksheet = worksheet;
@@ -191,9 +194,11 @@ export class Merges {
      * because each formula can read the cells of many ranges. No event occurs for these formulas.
      */
     updateDependents() {
-        const { formulas, options } = this.worksheet;
+        const { formulas, options, records } = this.worksheet;
         if (this.changed.length) {
-            formulas.showDependents(this.changed.splice(0));
+            // A handler can have moved or deleted the cells
+            const cells = this.changed.splice(0).filter((cell) => records[cell.y]?.[cell.x] === cell);
+            formulas.showDependents(cells.map(({ x, y }) => getColumnNameFromId([x, y])));
             if (options.footers) {
                 formulas.setFooter();
             }
@@ -432,30 +437,44 @@ export class Merges {
         if (test) {
             showAlert(worksheet.parent.config, translate(test));
         } else {
-            const cell = getIdFromColumnName(cellName);
+            const [x, y] = getIdFromColumnName(cellName);
+            const first = worksheet.records[y][x];
             // A missing span becomes 1
             colspan = colspan! > 1 ? colspan! : 1;
             rowspan = rowspan! > 1 ? rowspan! : 1;
-            const data = this.merge(cellName, colspan, rowspan);
+            const covered = this.merge(cellName, colspan, rowspan);
+            if (!keepSelection) {
+                this.place([cellName]);
+            }
+
+            // The record comes before the events of the cells that lose their values, because their handlers can change the
+            // worksheet
+            const { history } = worksheet;
+            if (!ignoreHistoryAndEvents) {
+                history.add({
+                    action: 'setMerge',
+                    column: cellName,
+                    colspan,
+                    rowspan,
+                    data: covered.map(({ value }) => value),
+                });
+            }
+            const { index } = history;
+            const record = history.records[index];
+            this.clear(covered, () => history.index >= index && history.records[index] === record);
+            const merged = this.getMerged([first]);
 
             // The build of a worksheet with many merged ranges would select each range and dispatch onselection for it, and
             // calculate the formulas for each
             if (!keepSelection) {
                 this.updateDependents();
-                this.place([cellName]);
-                worksheet.selection.update(worksheet.records[cell[1]][cell[0]].element);
+                if (Object.keys(merged).length) {
+                    worksheet.selection.update(first.element);
+                }
             }
 
-            if (!ignoreHistoryAndEvents) {
-                worksheet.history.add({
-                    action: 'setMerge',
-                    column: cellName,
-                    colspan,
-                    rowspan,
-                    data,
-                });
-
-                worksheet.dispatch('onmerge', worksheet, { [cellName]: [colspan, rowspan] });
+            if (!ignoreHistoryAndEvents && Object.keys(merged).length) {
+                worksheet.dispatch('onmerge', worksheet, merged);
             }
         }
     }
@@ -592,10 +611,10 @@ export class Merges {
 
     /**
      * Merge a range that check accepted, without a history entry, an event or a change of the selection. The other cells
-     * of the range lose their values.
-     * @returns The values of the other cells of the range, for the history.
+     * of the range keep their values, which clear removes.
+     * @returns The other cells of the range with their values.
      */
-    private merge(cellName: string, colspan: number, rowspan: number, keepValues = false) {
+    private merge(cellName: string, colspan: number, rowspan: number) {
         const worksheet = this.worksheet;
 
         const cell = getIdFromColumnName(cellName);
@@ -633,20 +652,12 @@ export class Merges {
         worksheet.records[cell[1]][cell[0]].element.setAttribute('data-merged', 'true');
         // Overflow
         worksheet.records[cell[1]][cell[0]].element.style.overflow = 'hidden';
-        // History data
-        const data = [];
+        const covered: CoveredCell[] = [];
         // Adjust the nodes
         for (let y = cell[1]; y < cell[1] + rowspan; y++) {
             for (let x = cell[0]; x < cell[0] + colspan; x++) {
                 if (!(cell[0] === x && cell[1] === y)) {
-                    const value = worksheet.options.data[y][x];
-                    data.push(value);
-                    if (!keepValues) {
-                        if (value != null && value !== '') {
-                            this.changed.push(getColumnNameFromId([x, y]));
-                        }
-                        worksheet.cells.update(x, y, '', true);
-                    }
+                    covered.push({ cell: worksheet.records[y][x], value: worksheet.options.data[y][x] });
                     (worksheet.options.mergeCells[cellName] as MergeInfo)[2]!.push(worksheet.records[y][x].element);
                     worksheet.records[y][x].element.style.display = 'none';
                     worksheet.records[y][x].element = worksheet.records[cell[1]][cell[0]].element;
@@ -662,7 +673,39 @@ export class Merges {
             worksheet.columns.schedulePlace('all');
         }
 
-        return data;
+        return covered;
+    }
+
+    /**
+     * Remove the values of the cells that merge covered. A handler of their events can change the worksheet: a value that it
+     * changed stays, and so do all values after an undo of the merge.
+     * @param isMerged - Whether the merge was not undone.
+     */
+    private clear(covered: CoveredCell[], isMerged = () => true) {
+        const { worksheet } = this;
+        for (const { cell, value } of covered) {
+            const { x, y } = cell;
+            if (worksheet.records[y]?.[x] === cell && worksheet.options.data[y][x] === value && isMerged()) {
+                if (value != null && value !== '') {
+                    this.changed.push(cell);
+                }
+                worksheet.cells.update(x, y, '', true);
+            }
+        }
+    }
+
+    /** The merged ranges that have one of the cells as their first cell, for the events. */
+    private getMerged(cells: CellRecord[]) {
+        const merged: Record<string, [number, number]> = {};
+        for (const cell of cells) {
+            const { x, y } = cell;
+            const name = getColumnNameFromId([x, y]);
+            const range = this.worksheet.records[y]?.[x] === cell && this.worksheet.options.mergeCells?.[name];
+            if (range) {
+                merged[name] = [range[0], range[1]];
+            }
+        }
+        return merged;
     }
 
     /**
@@ -680,7 +723,7 @@ export class Merges {
                 }
             }
         }
-        this.merge(cellName, colspan, rowspan, true);
+        this.merge(cellName, colspan, rowspan);
         return true;
     }
 
@@ -785,7 +828,7 @@ export class Merges {
         // replaceMerges has no history entry, so a range that it made can have the place of one of these ranges now
         const free = Object.fromEntries(Object.entries(removed).filter(([cellName, [colspan, rowspan]]) => !this.check(cellName, colspan, rowspan)));
         for (const [cellName, [colspan, rowspan]] of Object.entries(free)) {
-            this.merge(cellName, colspan, rowspan, true);
+            this.merge(cellName, colspan, rowspan);
         }
         this.place(Object.keys(free));
         this.settleSelection(free, {});
@@ -832,7 +875,7 @@ export class Merges {
                     // Recover data
                     const value = data?.[index];
                     if (value != null && value !== '') {
-                        this.changed.push(getColumnNameFromId([cell[0] + i, cell[1] + j]));
+                        this.changed.push(worksheet.records[cell[1] + j][cell[0] + i]);
                         // Also in a read-only cell, which the merge emptied too
                         worksheet.cells.update(cell[0] + i, cell[1] + j, value, true);
                     }
@@ -969,7 +1012,8 @@ export class Merges {
             this.forget(cellName);
         }
 
-        const added: Record<string, [number, number]> = {};
+        const firsts: CellRecord[] = [];
+        const covered: CoveredCell[] = [];
         for (const [cellName, colspan, rowspan] of wanted) {
             if (Object.hasOwn(current, cellName)) {
                 continue;
@@ -980,11 +1024,13 @@ export class Merges {
                 continue;
             }
 
-            this.merge(cellName, colspan, rowspan);
-            added[cellName] = [colspan, rowspan];
+            covered.push(...this.merge(cellName, colspan, rowspan));
+            firsts.push(worksheet.records[cell[1]][cell[0]]);
         }
+        this.place(Object.keys(this.getMerged(firsts)));
+        this.clear(covered);
         this.updateDependents();
-        this.place(Object.keys(added));
+        const added = this.getMerged(firsts);
 
         // The selection starts in its first selected cell, also when the user selected from the bottom right
         const range = worksheet.selection.range;
