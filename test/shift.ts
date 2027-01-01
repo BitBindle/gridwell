@@ -561,4 +561,170 @@ describe('The undo history after shiftRows and shiftColumns (issue #308)', () =>
         worksheet.undo();
         expect(worksheet.getData()).to.eql([['a']]);
     });
+
+    describe('with spare rows and columns', () => {
+        it('gives the rows and columns of a step their place before the spare ones, also when the shift deletes a spare one', () => {
+            const steps = (sheet: Worksheet, shift: () => void) => {
+                all(sheet, 'undo');
+                all(sheet, 'redo');
+                shift();
+                const states = [sheet.getData()];
+                all(sheet, 'undo');
+                states.push(sheet.getData());
+                all(sheet, 'redo');
+                expect(sheet.getData()).to.eql(states[0]);
+                jspreadsheet.destroy(root as Jspreadsheet.JspreadsheetInstanceElement, true);
+                return states.map((data) => data.map((row) => row.join()).join('|'));
+            };
+            const getData = () => [['a'], ['b'], ['c']];
+
+            const rows = load({ data: getData(), minSpareRows: 1 }).worksheet;
+            rows.deleteRow(2, 1);
+            expect(steps(rows, () => rows.shiftRows(2, 1, false))).to.eql(['a|b|', 'a|b|c|']);
+
+            const both = load({ data: getData(), minSpareRows: 1 }).worksheet;
+            both.deleteRow(2, 1);
+            expect(steps(both, () => both.shiftRows(1, 2, false))).to.eql(['a|', 'a|c|']);
+
+            const columns = load({ data: [['a', 'b', 'c']], minSpareCols: 1 }).worksheet;
+            columns.deleteColumn(2, 1);
+            expect(steps(columns, () => columns.shiftColumns(2, 1, false))).to.eql(['a,b,', 'a,b,c,']);
+
+            const value = load({ data: [['a']], minSpareRows: 2 }).worksheet;
+            value.setValue('A3', 'x');
+            value.deleteRow(4, 1);
+            expect(steps(value, () => value.shiftRows(4, 1, false))).to.eql(['a||x||', 'a||']);
+
+            const added = load({ data: getData() }).worksheet;
+            added.deleteRow(2, 1);
+            added.options.minSpareRows = 1;
+            expect(steps(added, () => added.shiftRows(0, 1, true))).to.eql(['|a|b|', '|a|b|c|']);
+        });
+
+        it('gives no value of a deleted row or column back in a new spare one', () => {
+            for (const spare of [1, 2, 3]) {
+                for (const remove of [(sheet: Worksheet) => sheet.shiftRows(2, 1, false), (sheet: Worksheet) => sheet.shiftColumns(2, 1, false)]) {
+                    const { worksheet } = load({
+                        data: grid(3, 3),
+                        minSpareRows: spare,
+                        minSpareCols: spare,
+                        allowInsertRow: false,
+                        allowInsertColumn: false,
+                    });
+                    expect([worksheet.rows.length, worksheet.headers.length]).to.eql([3, 3]);
+                    worksheet.setValue('C3', 'x');
+                    remove(worksheet);
+                    const shifted = worksheet.getData();
+                    expect(shifted.length + shifted[0].length).to.equal(5 + 2 * spare);
+                    all(worksheet, 'undo');
+                    expect(worksheet.getData()).to.eql(shifted);
+                    all(worksheet, 'redo');
+                    expect(worksheet.getData()).to.eql(shifted);
+                    jspreadsheet.destroy(root as Jspreadsheet.JspreadsheetInstanceElement, true);
+                }
+            }
+        });
+
+        it('puts the redo of an insert at the end before the new spare row', () => {
+            const { worksheet } = load({ data: [['a']], minSpareRows: 1 });
+            worksheet.insertRow(['n'], 0);
+            worksheet.undo();
+            worksheet.shiftRows(1, 1, false);
+            worksheet.redo();
+            expect(worksheet.getData()).to.eql([['a'], ['n'], ['']]);
+        });
+
+        it('keeps the cells of the steps when the open editor saves during the shift', () => {
+            for (const onafterchanges of [undefined, (sheet: Jspreadsheet.WorksheetInstance) => void sheet.insertRow(1, 0, true)]) {
+                const { worksheet } = load({ data: [['a'], ['b'], ['c']], minSpareRows: 1, pagination: 2 }, { onafterchanges });
+                const before = onafterchanges ? [[''], ['']] : [['']];
+                worksheet.setValue('A2', 'x');
+                worksheet.page(worksheet.view.countPages() - 1);
+                worksheet.openEditor(worksheet.records.at(-1)![0].element);
+                (worksheet.editor.cell!.children[0] as HTMLInputElement).value = 'y';
+                worksheet.shiftRows(0, 1, true);
+                const shifted = worksheet.getData();
+                expect(shifted.slice(0, before.length)).to.eql(before);
+                all(worksheet, 'undo');
+                expect(worksheet.getData().flat().join()).to.contain('a,b,c,');
+                all(worksheet, 'redo');
+                expect(worksheet.getData()).to.eql(shifted);
+                jspreadsheet.destroy(root as Jspreadsheet.JspreadsheetInstanceElement, true);
+            }
+        });
+
+        it('keeps the steps when the shift deletes the other rows or columns and a spare one', () => {
+            const rows = load({ data: [['a']], minSpareRows: 1 }).worksheet;
+            rows.insertRow(['n'], 0, true);
+            rows.shiftRows(1, 2, false);
+            expect(rows.getData()).to.eql([['n'], ['']]);
+            rows.undo();
+            expect(rows.getData()).to.eql([['']]);
+            rows.redo();
+            expect(rows.getData()).to.eql([['n'], ['']]);
+            jspreadsheet.destroy(root as Jspreadsheet.JspreadsheetInstanceElement, true);
+
+            const columns = load({ data: [['a', 'b']], minSpareCols: 1 }).worksheet;
+            columns.insertColumn(1, 0, true);
+            columns.setValue('A1', 'n');
+            columns.shiftColumns(1, 3, false);
+            expect(columns.getData()).to.eql([['n', '']]);
+            all(columns, 'undo');
+            expect(columns.getData()).to.eql([['']]);
+            all(columns, 'redo');
+            expect(columns.getData()).to.eql([['n', '']]);
+        });
+
+        it('keeps the cells of the steps when a handler of the save shifts rows too', () => {
+            let shifted = false;
+            const { worksheet } = load(
+                {
+                    data: [
+                        ['a', '1'],
+                        ['b', '2'],
+                        ['c', '3'],
+                    ],
+                    pagination: 3,
+                },
+                {
+                    onafterchanges(instance) {
+                        if (worksheet?.editor.isOpen() && !shifted) {
+                            shifted = true;
+                            instance.shiftRows(3, 1, true);
+                        }
+                    },
+                }
+            );
+            worksheet.setValue('B3', 'y');
+            worksheet.openEditor(worksheet.records[2][0].element);
+            (worksheet.editor.cell!.children[0] as HTMLInputElement).value = 'E';
+            worksheet.shiftRows(0, 1, true);
+            expect(worksheet.getColumnData(1)).to.eql(['', '1', '2', '', 'y']);
+            all(worksheet, 'undo');
+            expect(worksheet.getColumnData(1)).to.eql(['', '1', '2', '', '3']);
+        });
+
+        it('stays on the page of a spare row that the shift deletes', () => {
+            const { worksheet } = load({ data: grid(4, 1), minSpareRows: 1, pagination: 2 });
+            worksheet.page(2);
+            worksheet.shiftRows(4, 1, false);
+            expect(worksheet.view.pageNumber).to.equal(2);
+        });
+
+        it('keeps the cells of the steps when the shift adds more spare rows or columns than it shifts', () => {
+            const { worksheet } = load({ data: grid(2, 2), minSpareRows: 1, minSpareCols: 1 });
+            worksheet.setValue('B2', 'x');
+            worksheet.options.minSpareRows = 3;
+            worksheet.options.minSpareCols = 3;
+            worksheet.shiftRows(0, 1, true);
+            worksheet.shiftColumns(0, 1, true);
+            const filled = worksheet.getData();
+            expect([filled.length, filled[0].length]).to.eql([6, 6]);
+            expect(filled[2].slice(0, 3)).to.eql(['', 'A2', 'x']);
+            all(worksheet, 'undo');
+            expect(worksheet.getValue('C3')).to.equal('B2');
+            all(worksheet, 'redo');
+            expect(worksheet.getData()).to.eql(filled);
+        });
+    });
 });

@@ -434,46 +434,23 @@ export class View {
 
         const oldPage = worksheet.view.pageNumber;
 
-        // Search: the indexes of the rows found, or the rows
-        let results: number[] | Worksheet['rows'];
-
-        if ((worksheet.options.search === true || worksheet.options.filters === true) && worksheet.view.results) {
-            results = worksheet.view.results;
-        } else {
-            results = worksheet.rows;
-        }
-
         // Per page
         const quantityPerPage = parseInt(worksheet.options.pagination);
+        const total = this.countResults();
 
-        // pageNumber
-        if (pageNumber == null || pageNumber === -1) {
-            // Last page
-            pageNumber = Math.ceil(results.length / quantityPerPage) - 1;
-        }
-
-        // Page number
-        worksheet.view.pageNumber = pageNumber;
-
-        let startRow = pageNumber * quantityPerPage;
-        let finalRow = pageNumber * quantityPerPage + quantityPerPage;
-        if (finalRow > results.length) {
-            finalRow = results.length;
-        }
-        if (startRow < 0) {
-            startRow = 0;
-        }
+        const last = pageNumber == null || pageNumber === -1;
 
         // The rows of the page. An open editor in a row that leaves the page detaches.
-        const wanted: HTMLTableRowElement[] = [];
-        for (let j = startRow; j < finalRow; j++) {
-            if ((worksheet.options.search === true || worksheet.options.filters === true) && worksheet.view.results) {
-                wanted.push(worksheet.rows[results[j] as number].element);
-            } else {
-                wanted.push(worksheet.rows[j].element);
+        this.showRows(() => {
+            // A handler of its save can delete the rows of the page, or show another page
+            if (last) {
+                pageNumber = this.countPages() - 1;
+            } else if (this.countResults() < total) {
+                pageNumber = Math.min(pageNumber, Math.max(0, this.countPages() - 1));
             }
-        }
-        this.showRows(wanted);
+            worksheet.view.pageNumber = pageNumber;
+            return this.getShownRows(pageNumber * quantityPerPage, pageNumber * quantityPerPage + quantityPerPage);
+        });
 
         // The tab stop of the grid can be in a row of the old page
         worksheet.selection.updateTabStop();
@@ -563,54 +540,43 @@ export class View {
     }
 
     countPages() {
-        const worksheet = this.worksheet;
+        return Math.ceil(this.countResults() / this.worksheet.options.pagination!);
+    }
 
-        let results: number;
-        if ((worksheet.options.search === true || worksheet.options.filters === true) && worksheet.view.results) {
-            results = worksheet.view.results.length;
-        } else {
-            results = worksheet.rows.length;
-        }
-
-        return Math.ceil(results / worksheet.options.pagination!);
+    /** The number of rows in the results of the search or the filter, or of all rows. */
+    private countResults() {
+        const { options, rows, view } = this.worksheet;
+        return (options.search === true || options.filters === true) && view.results ? view.results.length : rows.length;
     }
 
     updateResult() {
         const worksheet = this.worksheet;
         const before = worksheet.options.lazyLoading === true ? this.attachedRows() : null;
 
-        let total;
-        let index = 0;
-
-        // The table gets the first page of the results
-        this.pageNumber = 0;
-        if (worksheet.options.lazyLoading === true) {
-            total = 100;
-        } else if (worksheet.options.pagination! > 0) {
-            total = worksheet.options.pagination!;
-        } else {
-            if (worksheet.view.results) {
-                total = worksheet.view.results.length;
-            } else {
-                total = worksheet.rows.length;
-            }
-        }
-
-        // The first rows of the results go in the table. An open editor in a row that leaves detaches.
-        const shown = worksheet.view.results ? new Set(worksheet.view.results) : null;
-        const wanted: HTMLTableRowElement[] = [];
-        for (let j = 0; j < worksheet.rows.length; j++) {
-            if (!shown || shown.has(j)) {
-                if (index < total) {
-                    wanted.push(worksheet.rows[j].element);
-                    index++;
+        let total = 0;
+        // The rows that got their display, so that the second run keeps a display that a handler of the save sets
+        const displays = new Map<HTMLElement, string>();
+        // The first page of the results goes in the table. An open editor in a row that leaves detaches.
+        this.showRows(() => {
+            this.pageNumber = 0;
+            const { lazyLoading, pagination } = worksheet.options;
+            total = lazyLoading === true ? 100 : pagination! > 0 ? pagination! : (worksheet.view.results ?? worksheet.rows).length;
+            const shown = worksheet.view.results ? new Set(worksheet.view.results) : null;
+            const wanted: HTMLTableRowElement[] = [];
+            for (let j = 0; j < worksheet.rows.length; j++) {
+                const { element } = worksheet.rows[j];
+                const shows = !shown || shown.has(j);
+                if (shows && wanted.length < total) {
+                    wanted.push(element);
                 }
-                worksheet.rows[j].element.style.display = '';
-            } else {
-                worksheet.rows[j].element.style.display = 'none';
+                const display = shows ? '' : 'none';
+                if (displays.get(element) !== display) {
+                    displays.set(element, display);
+                    element.style.display = display;
+                }
             }
-        }
-        this.showRows(wanted);
+            return wanted;
+        });
 
         // The tab stop of the grid can be in a row that is not in the results
         worksheet.selection.updateTabStop();
@@ -919,11 +885,38 @@ export class View {
     }
 
     /**
-     * Put these rows in the table body, in this order, and remove the other rows. The rows that stay are not removed
-     * first, so an open editor in such a row stays open. An editor in a row that leaves detaches.
+     * The row elements at some positions of the results of the search or the filter, or of all rows.
      */
-    private showRows(wanted: HTMLTableRowElement[]) {
-        const tbody = this.worksheet.tbody;
+    private getShownRows(start: number, end: number) {
+        const { options, rows, view } = this.worksheet;
+        const results = (options.search === true || options.filters === true) && view.results;
+        // A slice counts a negative number from the end
+        const range = [Math.max(start, 0), Math.max(end, 0)] as const;
+        return (results ? results.slice(...range).map((j) => rows[j]) : rows.slice(...range)).map(({ element }) => element);
+    }
+
+    /**
+     * Put rows in the table body, in their order, and remove the other rows. The rows that stay are not removed first, so an
+     * open editor in such a row stays open. An editor in a row that leaves detaches.
+     * @param getWanted - Gives the rows. It runs again after the save of the editor, which can add and remove rows.
+     */
+    private showRows(getWanted: () => HTMLTableRowElement[]) {
+        const { editor, tbody } = this.worksheet;
+        let wanted = getWanted();
+        // A handler of the save can open another editor. The limit is for a handler that always opens one.
+        for (let k = 0; k < 10 && editor.isOpen(); k++) {
+            const row = editor.cell.parentNode as HTMLTableRowElement | null;
+            if (row?.parentNode !== tbody || wanted.includes(row)) {
+                break;
+            }
+            const { cell } = editor;
+            editor.detach();
+            wanted = getWanted();
+            // The editor closes already, and its save called this
+            if (editor.cell === cell) {
+                break;
+            }
+        }
         const keep = new Set<Element>(wanted);
         for (const row of Array.from(tbody.children)) {
             if (!keep.has(row)) {
@@ -955,7 +948,10 @@ export class View {
             worksheet.editor.detach();
         }
 
-        worksheet.tbody.removeChild(row);
+        // The save can show the page again, without the row
+        if (row.parentNode === worksheet.tbody) {
+            worksheet.tbody.removeChild(row);
+        }
     }
 
     /**
@@ -1040,28 +1036,22 @@ export class View {
         const before = this.attachedRows();
 
         const quantityPerPage = 100;
-        const results = (worksheet.options.search === true || worksheet.options.filters === true) && worksheet.view.results ? worksheet.view.results : null;
-        const total = results ? results.length : worksheet.rows.length;
-        const frozen = this.frozenRows();
-        let position = Math.floor(y);
-        if (results) {
-            position = results.findIndex((row) => row >= position);
-            if (position < 0) {
-                position = total;
+        this.showRows(() => {
+            const results = (worksheet.options.search === true || worksheet.options.filters === true) && worksheet.view.results ? worksheet.view.results : null;
+            const total = results ? results.length : worksheet.rows.length;
+            const frozen = this.frozenRows();
+            let position = Math.floor(y);
+            if (results) {
+                position = results.findIndex((row) => row >= position);
+                if (position < 0) {
+                    position = total;
+                }
             }
-        }
-        const start = Math.max(frozen, Math.min(position - above, total - (quantityPerPage - frozen)));
-        const end = Math.min(total, start + quantityPerPage - frozen);
+            const start = Math.max(frozen, Math.min(position - above, total - (quantityPerPage - frozen)));
+            const end = Math.min(total, start + quantityPerPage - frozen);
 
-        const wanted: HTMLTableRowElement[] = [];
-        for (let j = 0; j < frozen; j++) {
-            wanted.push(worksheet.rows[j].element);
-        }
-        for (let j = start; j < end; j++) {
-            wanted.push(worksheet.rows[results ? results[j] : j].element);
-        }
-
-        this.showRows(wanted);
+            return [...worksheet.rows.slice(0, frozen).map(({ element }) => element), ...this.getShownRows(start, end)];
+        });
 
         // The tab stop of the grid can be in a removed row, and the selection corner can be in another place
         worksheet.selection.updateTabStop();
@@ -1109,49 +1099,22 @@ export class View {
         const worksheet = this.worksheet;
         const before = this.attachedRows();
 
-        // Search: the indexes of the rows found, or the rows
-        let results: number[] | Worksheet['rows'];
-
-        if ((worksheet.options.search === true || worksheet.options.filters === true) && worksheet.view.results) {
-            results = worksheet.view.results;
-        } else {
-            results = worksheet.rows;
-        }
-
         // Per page
         const quantityPerPage = 100;
 
-        // pageNumber
-        if (pageNumber == null || pageNumber === -1) {
-            // Last page
-            pageNumber = Math.ceil(results.length / quantityPerPage) - 1;
-        }
-
-        let finalRow = pageNumber * quantityPerPage + quantityPerPage;
-        if (finalRow > results.length) {
-            finalRow = results.length;
-        }
-        let startRow = finalRow - 100;
-        if (startRow < 0) {
-            startRow = 0;
-        }
-
         // The frozen rows stay first. Only the rows outside the new page leave, so an editor in a row of the new page
         // stays open. More than one page can be attached before, for example after an insert next to the attached rows.
-        const frozen = this.frozenRows();
-        const wanted: HTMLTableRowElement[] = [];
-        for (let j = 0; j < frozen; j++) {
-            wanted.push(worksheet.rows[j].element);
-        }
-        // A page has 100 rows with the frozen rows
-        for (let j = Math.max(startRow, frozen, finalRow - (quantityPerPage - frozen)); j < finalRow; j++) {
-            if ((worksheet.options.search === true || worksheet.options.filters === true) && worksheet.view.results) {
-                wanted.push(worksheet.rows[results[j] as number].element);
-            } else {
-                wanted.push(worksheet.rows[j].element);
-            }
-        }
-        this.showRows(wanted);
+        this.showRows(() => {
+            const total = this.countResults();
+            const page = pageNumber == null || pageNumber === -1 ? Math.ceil(total / quantityPerPage) - 1 : pageNumber;
+            const finalRow = Math.min(page * quantityPerPage + quantityPerPage, total);
+            const frozen = this.frozenRows();
+            return [
+                ...worksheet.rows.slice(0, frozen).map(({ element }) => element),
+                // A page has 100 rows with the frozen rows
+                ...this.getShownRows(Math.max(finalRow - quantityPerPage, frozen, finalRow - (quantityPerPage - frozen)), finalRow),
+            ];
+        });
 
         // The tab stop of the grid can be in a removed row
         worksheet.selection.updateTabStop();

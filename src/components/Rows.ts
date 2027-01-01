@@ -7,6 +7,11 @@ import { askConfirm } from '../utils/dialogs.js';
 import { applyQuietly } from '../utils/quiet.js';
 import { getCellHtml, keepOwnName } from '../utils/inputNames.js';
 
+/** The positions of rows next to each other. */
+function getPositions(start: number, count: number) {
+    return Array.from({ length: count }, (_, i) => start + i);
+}
+
 /**
  * The rows of a worksheet: it creates, inserts, moves, deletes, hides and shows them, gets and sets their heights and
  * data, and hides or shows the index column.
@@ -504,7 +509,7 @@ export class Rows {
                 insertBefore = true;
             }
 
-            const onbeforeinsertrowRecords = this.getInserted(numOfRows, rowNumber, insertBefore, data);
+            let onbeforeinsertrowRecords = this.getInserted(numOfRows, rowNumber, insertBefore, data);
 
             // Onbeforeinsertrow
             if (worksheet.dispatch('onbeforeinsertrow', worksheet, onbeforeinsertrowRecords) === false) {
@@ -512,7 +517,7 @@ export class Rows {
             }
 
             // The merged ranges that the new rows split are removed. The other ranges stay and move with their cells.
-            const crossed = worksheet.merges.isRowMerged(rowNumber, insertBefore);
+            let crossed = worksheet.merges.isRowMerged(rowNumber, insertBefore);
             if (
                 crossed.length &&
                 !worksheet.quiet &&
@@ -525,7 +530,19 @@ export class Rows {
             if (worksheet.options.search === true) {
                 if (worksheet.view.results && worksheet.view.results.length !== worksheet.rows.length) {
                     if (worksheet.quiet || askConfirm(worksheet.parent.config, translate('This action will clear your search results. Are you sure?'))) {
-                        worksheet.resetSearch();
+                        const [place] = this.clearSearch([rowNumber]);
+                        if (place !== rowNumber) {
+                            if (place === null) {
+                                // Without the row, the new rows go to the place that it had, or to the end
+                                const { length } = worksheet.rows;
+                                insertBefore = rowNumber < length || !length;
+                                rowNumber = Math.max(0, Math.min(rowNumber, length - 1));
+                            } else {
+                                rowNumber = place;
+                            }
+                            onbeforeinsertrowRecords = this.getInserted(numOfRows, rowNumber, insertBefore, data);
+                        }
+                        crossed = worksheet.merges.isRowMerged(rowNumber, insertBefore);
                     } else {
                         return false;
                     }
@@ -610,6 +627,27 @@ export class Rows {
     }
 
     /**
+     * Clear the search. The open editor then can save, and a handler of the save can insert, delete and move rows.
+     * @param places - Positions of rows.
+     * @returns Where these rows are now, or null for a deleted row.
+     */
+    private clearSearch(places: number[]): (number | null)[] {
+        const worksheet = this.worksheet;
+        const rows = places.map((place) => worksheet.rows[place]);
+        worksheet.resetSearch();
+        return rows.map((row, k) => {
+            const place = worksheet.rows[places[k]] === row ? places[k] : worksheet.rows.indexOf(row);
+            return place < 0 ? null : place;
+        });
+    }
+
+    /** The merged ranges that have a moved row, or that the row goes into. */
+    private getMoveCrossed(o: number, d: number) {
+        const { merges } = this.worksheet;
+        return [...new Set([...merges.isRowMerged(o), ...merges.isRowMerged(d, Number(o) > Number(d) ? 1 : 0)])];
+    }
+
+    /**
      * Move a row.
      * @param o - The row to move.
      * @param d - The position it goes to.
@@ -630,7 +668,7 @@ export class Rows {
 
         // The merged ranges that have the row, or that the row goes into, are removed. The other ranges stay and move with
         // their cells.
-        const crossed = [...new Set([...worksheet.merges.isRowMerged(o), ...worksheet.merges.isRowMerged(d, Number(o) > Number(d) ? 1 : 0)])];
+        let crossed = this.getMoveCrossed(o, d);
         if (crossed.length && !askConfirm(worksheet.parent.config, translate('This action will destroy any existing merged cells. Are you sure?'))) {
             return false;
         }
@@ -638,7 +676,14 @@ export class Rows {
         if (worksheet.options.search === true) {
             if (worksheet.view.results && worksheet.view.results.length !== worksheet.rows.length) {
                 if (askConfirm(worksheet.parent.config, translate('This action will clear your search results. Are you sure?'))) {
-                    worksheet.resetSearch();
+                    const places = this.clearSearch([Number(o), Number(d)]);
+                    if (places.includes(null)) {
+                        return false;
+                    }
+                    if (places[0] !== Number(o) || places[1] !== Number(d)) {
+                        [o, d] = places as number[];
+                    }
+                    crossed = this.getMoveCrossed(o, d);
                 } else {
                     return false;
                 }
@@ -759,16 +804,9 @@ export class Rows {
             return false;
         }
 
-        return applyQuietly(worksheet, () => {
-            // After the last row, the rows go after it
-            const result = !insert ? this.delete(at, count) : at < length ? this.insert(count, at, true) : this.insert(count, length - 1, false);
-            // The last row can stay after a delete, so the difference is the real change
-            const changed = Math.abs(worksheet.options.data.length - length);
-            if (result !== false && changed) {
-                worksheet.history.shift({ axis: 1, at, count: changed, insert });
-            }
-            return result;
-        });
+        // After the last row, the rows go after it
+        const change = () => (!insert ? this.delete(at, count) : at < length ? this.insert(count, at, true) : this.insert(count, length - 1, false));
+        return applyQuietly(worksheet, () => worksheet.history.shiftTable(change));
     }
 
     /**
@@ -824,10 +862,7 @@ export class Rows {
                 }
 
                 // Onbeforedeleterow
-                const onbeforedeleterowRecords = [];
-                for (let i = 0; i < numOfRows; i++) {
-                    onbeforedeleterowRecords.push(i + rowNumber);
-                }
+                let onbeforedeleterowRecords = getPositions(rowNumber, numOfRows);
 
                 if (worksheet.dispatch('onbeforedeleterow', worksheet, onbeforedeleterowRecords) === false) {
                     return false;
@@ -836,13 +871,13 @@ export class Rows {
                 if (parseInt(rowNumber) > -1) {
                     // If delete all rows, and set allowDeletingAllRows false, will stay one row. The merge check below needs
                     // the rows that go.
-                    const keepsLastRow = worksheet.options.allowDeletingAllRows !== true && lastRow + 1 === numOfRows;
+                    let keepsLastRow = worksheet.options.allowDeletingAllRows !== true && lastRow + 1 === numOfRows;
                     if (keepsLastRow) {
                         numOfRows--;
                     }
 
                     // The merged ranges that have a cell in the deleted rows are removed. The other ranges stay and move with their cells.
-                    const crossed = worksheet.merges.inRows(rowNumber, rowNumber + numOfRows - 1);
+                    let crossed = worksheet.merges.inRows(rowNumber, rowNumber + numOfRows - 1);
                     if (
                         crossed.length &&
                         !worksheet.quiet &&
@@ -858,7 +893,28 @@ export class Rows {
                                 worksheet.quiet ||
                                 askConfirm(worksheet.parent.config, translate('This action will clear your search results. Are you sure?'))
                             ) {
-                                worksheet.resetSearch();
+                                const places = this.clearSearch(getPositions(rowNumber, numOfRows));
+                                const start = rowNumber;
+                                if (places.some((place, i) => place !== start + i)) {
+                                    // The rows that are left, until the first one that now has another row before it
+                                    const left = places.filter((place) => place !== null);
+                                    const count = left.findIndex((place, i) => place !== left[0] + i);
+                                    numOfRows = count < 0 ? left.length : count;
+                                    if (!numOfRows) {
+                                        return false;
+                                    }
+                                    rowNumber = left[0];
+                                    onbeforedeleterowRecords = getPositions(rowNumber, numOfRows);
+                                }
+                                if (worksheet.options.allowDeletingAllRows !== true && worksheet.rows.length === numOfRows) {
+                                    keepsLastRow = true;
+                                    numOfRows--;
+                                    if (!numOfRows) {
+                                        console.error('Jspreadsheet: It is not possible to delete the last row');
+                                        return false;
+                                    }
+                                }
+                                crossed = worksheet.merges.inRows(rowNumber, rowNumber + numOfRows - 1);
                             } else {
                                 return false;
                             }

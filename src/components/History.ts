@@ -46,6 +46,63 @@ function getLastReference(value: HistoryCellChange['value']): [number, number] {
     return last;
 }
 
+/** The place and the number of the rows or columns that a record inserts or deletes, or null for another record. */
+function getShift(record: WorksheetHistoryRecord): Shift | null {
+    switch (record.action) {
+        case 'insertRow':
+        case 'deleteRow': {
+            const insert = record.action === 'insertRow';
+            return { axis: 1, at: Number(record.rowNumber) + (insert && !record.insertBefore ? 1 : 0), count: Number(record.numOfRows), insert };
+        }
+        case 'insertColumn':
+        case 'deleteColumn': {
+            const insert = record.action === 'insertColumn';
+            return { axis: 0, at: Number(record.columnNumber) + (insert && !record.insertBefore ? 1 : 0), count: Number(record.numOfColumns), insert };
+        }
+        default:
+            return null;
+    }
+}
+
+/** The number of blank rows or columns at the end of the deleted ones. They can be spare ones. */
+function countBlank(count: number, isBlank: (index: number) => boolean) {
+    let blank = 0;
+    while (blank < count && isBlank(count - 1 - blank)) {
+        blank++;
+    }
+    return blank;
+}
+
+/** Add the insert or the delete of a record to the shifts of a call. */
+function addShift(shifts: (Shift & { blank?: number })[], record: WorksheetHistoryRecord) {
+    const shift: (Shift & { blank?: number }) | null = getShift(record);
+    if (!shift) {
+        return;
+    }
+    if (isSpare(record)) {
+        shift.spare = true;
+        // New spare rows in the place of deleted ones are the same rows for the history. Deleted rows with data are not.
+        const last = shifts.filter(({ axis }) => axis === shift.axis).at(-1);
+        if (last?.blank && last.at === shift.at) {
+            const kept = Math.min(last.blank, shift.count);
+            last.count -= kept;
+            last.blank -= kept;
+            shift.at += kept;
+            shift.count -= kept;
+        }
+    }
+    if (record.action === 'deleteRow') {
+        const data = record.rowData;
+        shift.blank = countBlank(shift.count, (i) => !data[i]?.some(Boolean));
+    } else if (record.action === 'deleteColumn') {
+        const { data } = record;
+        shift.blank = countBlank(shift.count, (i) => !data.some((row) => row?.[i]));
+    }
+    if (shift.count) {
+        shifts.push(shift);
+    }
+}
+
 /** Whether a record is an insert for minSpareRows or minSpareCols, which belongs to the record before it. */
 function isSpare(record: WorksheetHistoryRecord | undefined) {
     return !!record && 'spare' in record && record.spare === true;
@@ -86,6 +143,9 @@ export class History {
     /** Whether an undo or a redo runs. */
     private applying = false;
 
+    /** During shiftTable, the rows and columns that were inserted and deleted, or null. */
+    private shifts: Shift[] | null = null;
+
     /** The cells of the changes during a save. A handler of the change can move or remove the cell. */
     private places = new WeakMap<HistoryCellChange, CellRecord>();
 
@@ -104,6 +164,9 @@ export class History {
      * can no longer be redone.
      */
     add(record: WorksheetHistoryRecord) {
+        if (this.shifts) {
+            addShift(this.shifts, record);
+        }
         if (this.ignore !== true) {
             if (this.saving) {
                 this.keep(record);
@@ -426,13 +489,39 @@ export class History {
     }
 
     /**
-     * Move the positions in the records after shiftRows or shiftColumns, so that undo and redo change the same cells as
-     * before. The records that cannot apply any more are dropped.
+     * Run the change of shiftRows or shiftColumns, and move the positions in the records with it. Also with the spare rows and
+     * columns that the worksheet adds, and with those that a handler inserts or deletes when the open editor saves, because
+     * these get no record.
+     * @param change - Inserts or deletes the rows or columns. False when it did nothing.
      */
-    shift(shift: Shift) {
+    shiftTable(change: () => false | undefined) {
+        const outer = this.shifts;
+        const shifts: Shift[] = [];
+        this.shifts = shifts;
+        try {
+            return change();
+        } finally {
+            this.shifts = outer;
+            if (outer) {
+                // A handler called shiftRows or shiftColumns during another shift, which has its place before this one
+                outer.push(...shifts);
+            } else {
+                for (const shift of shifts.filter(({ count }) => count)) {
+                    this.shift(shift);
+                }
+            }
+        }
+    }
+
+    /**
+     * Move the positions in the records after an insert or a delete without a record, so that undo and redo change the same
+     * cells as before. The records that cannot apply any more are dropped.
+     */
+    private shift(shift: Shift) {
         // A handler of an open step can call shiftRows
         this.addOpen();
         const { headers, options, rows } = this.worksheet;
+        // After all shifts of a call, because spare rows and columns can come after a delete
         const lines = shift.axis === 1 ? rows.length : headers.length;
         const size = shift.axis === 1 && options.allowDeletingAllRows === true ? Infinity : lines;
         const undoable = shiftRecords(this.records.slice(0, this.index + 1).reverse(), shift, true, size).reverse();

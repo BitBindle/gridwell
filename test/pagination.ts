@@ -1,6 +1,6 @@
 import { expect } from 'chai';
 
-import jspreadsheet from './support/jspreadsheet';
+import jspreadsheet, { type Jspreadsheet, type Worksheet } from './support/jspreadsheet';
 
 describe('Use pagination', () => {
     it('shows the page number and the number of pages', () => {
@@ -308,5 +308,218 @@ describe('Insert and delete change the results of a filter (#234)', () => {
         worksheet.deleteRow(4, 1);
         worksheet.undo();
         expect(worksheet.rows[4].element.style.display).to.equal('none');
+    });
+});
+
+describe('An editor whose save adds a spare row when its row leaves the page', () => {
+    const create = (options: Partial<Jspreadsheet.WorksheetOptions> = {}, spreadsheet: Partial<Jspreadsheet.SpreadsheetOptions> = {}) =>
+        jspreadsheet(root, {
+            ...spreadsheet,
+            worksheets: [{ data: [['a'], ['b'], ['c']], minSpareRows: 1, pagination: 2, search: true, ...options }],
+        })[0];
+    const edit = (worksheet: Worksheet, y: number) => {
+        worksheet.openEditor(worksheet.records[y][0].element);
+        (worksheet.editor.cell!.children[0] as HTMLInputElement).value = 'x';
+    };
+    const shown = (worksheet: Worksheet) => Array.from(worksheet.tbody.children, (row) => Number(row.getAttribute('data-y')));
+
+    it('saves and shows the rows of the page after an insert and an undo', () => {
+        const worksheet = create();
+        worksheet.page(1);
+        edit(worksheet, 3);
+        worksheet.insertRow(1, 0, true);
+        expect(worksheet.getData()).to.eql([[''], ['a'], ['b'], ['c'], ['x'], ['']]);
+        expect(shown(worksheet)).to.eql([2, 3]);
+
+        worksheet.deleteRow(0, 1);
+        edit(worksheet, 3);
+        worksheet.undo();
+        expect(worksheet.getData()).to.eql([[''], ['a'], ['b'], ['c'], ['x'], ['']]);
+        expect(shown(worksheet)).to.eql([2, 3]);
+    });
+
+    it('shows the rows that are left when a handler of the save deletes one', () => {
+        const worksheet = create({}, { onafterchanges: (instance) => void instance.deleteRow(0, 1) });
+        worksheet.page(1);
+        edit(worksheet, 3);
+        worksheet.page(0);
+        expect(worksheet.getData()).to.eql([['b'], ['c'], ['x'], ['']]);
+        expect(shown(worksheet)).to.eql([0, 1]);
+    });
+
+    it('shows the first page when the insert of the spare row ends a search', () => {
+        const worksheet = create({ data: [['zq'], ['b'], ['c']] }, { confirm: () => true });
+        worksheet.page(1);
+        edit(worksheet, 3);
+        worksheet.search('zq');
+        expect(worksheet.getData()).to.eql([['zq'], ['b'], ['c'], ['x'], ['']]);
+        expect(worksheet.view.results).to.equal(null);
+        expect(shown(worksheet)).to.eql([0, 1]);
+    });
+
+    it('shows all rows of a search and a filter without pagination', () => {
+        const data = ['a0', 'a1', 'a2', 'a3'].map((value) => [value]);
+        const filtered = create({ data, pagination: undefined, search: false, filters: true });
+        edit(filtered, 4);
+        filtered.view.filters[0] = ['a2'];
+        filtered.view.closeFilter(0);
+        expect(filtered.view.results).to.eql([2, 5]);
+        expect(shown(filtered)).to.eql([2, 5]);
+        jspreadsheet.destroy(root as Jspreadsheet.JspreadsheetInstanceElement, true);
+
+        const searched = create({ data, pagination: undefined }, { confirm: () => true });
+        edit(searched, 5);
+        searched.search('zz');
+        expect(searched.view.results).to.equal(null);
+        expect(shown(searched)).to.eql([0, 1, 2, 3, 4, 5, 6]);
+    });
+
+    it('shows the last page when a handler of the save deletes the rows of the page', () => {
+        const data = ['a', 'b', 'c', 'd', 'e', 'f'].map((value) => [value]);
+        const worksheet = create({ data, minSpareRows: 0 }, { onafterchanges: (instance) => void instance.deleteRow(1, 4) });
+        edit(worksheet, 0);
+        worksheet.page(2);
+        expect(worksheet.getData()).to.eql([['x'], ['f']]);
+        expect(shown(worksheet)).to.eql([0, 1]);
+        expect(worksheet.view.pageNumber).to.equal(0);
+    });
+
+    it('keeps a row hidden that a handler of the save hides', () => {
+        const worksheet = create({ minSpareRows: 0 }, { onafterchanges: (instance) => void instance.hideRow(0) });
+        worksheet.page(1);
+        edit(worksheet, 2);
+        worksheet.resetSearch();
+        expect(worksheet.rows[0].element.style.display).to.equal('none');
+    });
+
+    it('shows no rows for a page before the first one', () => {
+        const worksheet = create({ minSpareRows: 4 });
+        worksheet.page(-2);
+        expect(shown(worksheet)).to.eql([]);
+    });
+
+    it('shows the last rows of the lazy loading when a handler of the save inserts a row', () => {
+        const data = Array.from({ length: 199 }, (_, y) => [`a${y}`]);
+        const worksheet = create(
+            { data, minSpareRows: 0, pagination: undefined, lazyLoading: true },
+            { onafterchanges: (instance) => void instance.insertRow() }
+        );
+        edit(worksheet, 0);
+        worksheet.view.loadPage(-1);
+        expect(shown(worksheet)).to.eql(Array.from({ length: 100 }, (_, k) => k + 100));
+    });
+
+    it('saves an editor that a handler of the save opens', () => {
+        let opened = false;
+        const worksheet = create(
+            {},
+            {
+                oneditionend() {
+                    if (!opened) {
+                        opened = true;
+                        edit(worksheet, 3);
+                    }
+                },
+            }
+        );
+        worksheet.page(1);
+        edit(worksheet, 2);
+        worksheet.page(0);
+        expect(worksheet.getData()).to.eql([['a'], ['b'], ['x'], ['x'], ['']]);
+        expect(shown(worksheet)).to.eql([0, 1]);
+    });
+
+    it('shows the page that the save adds when the last page shows', () => {
+        const worksheet = create();
+        edit(worksheet, 1);
+        worksheet.page(1);
+        worksheet.insertRow(1, 0, true);
+        worksheet.page(1);
+        edit(worksheet, 3);
+        worksheet.options.minSpareRows = 2;
+        worksheet.page(-1);
+        expect(shown(worksheet)).to.include(worksheet.rows.length - 1);
+        expect(worksheet.view.pageNumber).to.equal(worksheet.view.countPages() - 1);
+    });
+
+    describe('a handler of the save that deletes rows during an insert, a delete or a move with a search', () => {
+        const start = (remove: (instance: Jspreadsheet.WorksheetInstance) => void, spreadsheet: Partial<Jspreadsheet.SpreadsheetOptions> = {}) => {
+            let active = false;
+            const data = ['a', 'b', 'c', 'd', 'e', 'f'].map((value) => [value]);
+            const worksheet = create(
+                { data, minSpareRows: 0 },
+                {
+                    ...spreadsheet,
+                    confirm: () => true,
+                    onafterchanges(instance) {
+                        if (active) {
+                            active = false;
+                            remove(instance);
+                        }
+                    },
+                }
+            );
+            worksheet.search('e');
+            edit(worksheet, 4);
+            active = true;
+            return worksheet;
+        };
+        const check = (worksheet: Worksheet, values: string) => {
+            expect(worksheet.getData().map(([value]) => value)).to.eql([...values].map((value) => value.trim()));
+            expect(worksheet.records.map(([{ element }]) => element.textContent)).to.eql(worksheet.getData().map(([value]) => value));
+            expect(worksheet.rows.map(({ y }) => y)).to.eql(worksheet.records.map((_, y) => y));
+        };
+
+        it('inserts next to the same row', () => {
+            const inserted: number[] = [];
+            const worksheet = start((instance) => void instance.deleteRow(0, 1), {
+                oninsertrow: (_, rows) => void inserted.push(...rows.map(({ row }) => row)),
+            });
+            worksheet.insertRow(1, 5, false);
+            check(worksheet, 'bcdxf ');
+            expect(inserted).to.eql([5]);
+        });
+
+        it('inserts in the place of the row when the row is gone', () => {
+            const worksheet = start((instance) => void instance.deleteRow(1, 1));
+            worksheet.insertRow(1, 1, false);
+            check(worksheet, 'a cdxf');
+        });
+
+        it('inserts at the end when the row and its place are gone', () => {
+            const worksheet = start((instance) => void instance.deleteRow(1, 5));
+            worksheet.insertRow(1, 5, true);
+            check(worksheet, 'a ');
+        });
+
+        it('deletes the same rows, as far as they are left', () => {
+            const deleted: number[][] = [];
+            const worksheet = start((instance) => void instance.deleteRow(0, 2), { ondeleterow: (_, rows) => void deleted.push(rows) });
+            worksheet.deleteRow(1, 2);
+            check(worksheet, 'dxf');
+            expect(deleted).to.eql([[0, 1], [0]]);
+        });
+
+        it('deletes nothing when the rows are gone, and keeps the last row', () => {
+            const gone = start((instance) => void instance.deleteRow(0, 2));
+            expect(gone.deleteRow(0, 1)).to.equal(false);
+            check(gone, 'cdxf');
+            jspreadsheet.destroy(root as Jspreadsheet.JspreadsheetInstanceElement, true);
+
+            const last = start((instance) => void instance.deleteRow(1, 5));
+            expect(last.deleteRow(0, 1)).to.equal(false);
+            check(last, 'a');
+        });
+
+        it('moves the same row, or nothing when it is gone', () => {
+            const worksheet = start((instance) => void instance.deleteRow(0, 1));
+            worksheet.moveRow(5, 1);
+            check(worksheet, 'fbcdx');
+            jspreadsheet.destroy(root as Jspreadsheet.JspreadsheetInstanceElement, true);
+
+            const gone = start((instance) => void instance.deleteRow(0, 1));
+            expect(gone.moveRow(0, 2)).to.equal(false);
+            check(gone, 'bcdxf');
+        });
     });
 });
