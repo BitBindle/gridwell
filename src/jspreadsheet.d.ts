@@ -1794,7 +1794,8 @@ declare namespace jspreadsheet {
          * - A row outside the window has no cell: `getCell` and the other calls that read a cell need a row of the
          *   window, a change of a cell outside it does nothing, and an undo or a redo of such a change does nothing.
          *   `getData`, `getStyle`, `getComments` and a copy with `returnData` give only the rows of the window.
-         * - A formula sees only the values of the window. `style`, `comments`, `classes` and `meta`, and `setStyle` and
+         * - A formula sees only the values of the window. It calculates again when a cell that it names comes in, and keeps its
+         *   result when one leaves. `style`, `comments`, `classes` and `meta`, and `setStyle` and
          *   `setComments`, apply only while the row is in the window. A merge, an unmerge and a destroy of merged ranges
          *   write no history entry. A merge keeps the values of the hidden cells, and `destroyMerge` keeps the selection.
          *   In `onselection` of `removeMerge`, `getMerge` no longer gives the range. A value in a radio column clears only

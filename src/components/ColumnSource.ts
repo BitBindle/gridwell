@@ -1,5 +1,4 @@
 import { ColumnLayout } from '../utils/columnLayout.js';
-import { getIdFromColumnName } from '../utils/internalHelpers.js';
 import { toGrid, toScreen, zoomOf } from '../utils/zoom.js';
 import type jspreadsheet from '../jspreadsheet';
 import type { Worksheet } from '../types/internal';
@@ -292,6 +291,10 @@ export class ColumnSource {
      * the window. oncolumnwindow occurs when the window changes.
      */
     render(force?: boolean) {
+        this.worksheet.rowSource!.change(() => this.renderWindow(force), true);
+    }
+
+    private renderWindow(force?: boolean) {
         const worksheet = this.worksheet;
         if (!worksheet.content) {
             return;
@@ -357,6 +360,24 @@ export class ColumnSource {
         const worksheet = this.worksheet;
         const source = worksheet.rowSource!;
         const rows = source.attachedRows();
+        const { added, selected } = source.create(() => this.moveColumns(from, to, rows));
+        if (added.length) {
+            const ranges = runs(added.sort((a, b) => a - b));
+            for (const y of selected ? [] : rows) {
+                source.selectRow(y, added);
+            }
+            source.restoreFocus();
+            if (rows.length) {
+                worksheet.dispatch('oncolumnsattached', worksheet, ranges, runs(rows));
+            }
+        }
+        source.updateTabStop();
+    }
+
+    /** Remove and add the columns for moveWindow. Returns the new columns, and whether the merged ranges selected the cells. */
+    private moveColumns(from: number, to: number, rows: number[]) {
+        const worksheet = this.worksheet;
+        const source = worksheet.rowSource!;
         const oldFrom = this.from;
         const oldTo = this.to;
         source.clearMerges();
@@ -396,7 +417,7 @@ export class ColumnSource {
                 worksheet.cols[x].colElement.remove();
             }
             worksheet.selection.forgetRemoved();
-            this.dropChain(new Set(removed));
+            worksheet.formulas.drop(0, new Set(removed));
         }
         // The columns left of the kept columns go after the left spacer, the others before the right spacer
         const keptFrom = Math.max(from, oldFrom);
@@ -430,15 +451,23 @@ export class ColumnSource {
             (x) => worksheet.cols[x].colElement
         );
         if (added.length) {
+            // All values before the cells, so that the formulas find them
             for (const y of rows) {
-                const row = worksheet.rows[y];
                 const given = source.values(y, added);
+                const data = worksheet.options.data[y];
+                for (const x of added) {
+                    data[x] = worksheet.cells.toData(x, given?.[x]);
+                }
+            }
+        }
+        let selected = false;
+        worksheet.formulas.attach(0, added, () => {
+            for (const y of added.length ? rows : []) {
+                const row = worksheet.rows[y];
                 const data = worksheet.options.data[y];
                 const rightSpacer = row.element.lastElementChild!;
                 const anchor = kept ? worksheet.records[y][keptFrom].element : rightSpacer;
                 insertColumns(row.element, addedLeft, addedRight, anchor, rightSpacer, (x) => {
-                    const value = given?.[x];
-                    data[x] = value === undefined || value === null ? '' : value;
                     const element = worksheet.rowManager.createRecord(y, x, data[x]);
                     // A cell of a hidden column is hidden
                     if (worksheet.headers[x].style.display === 'none') {
@@ -457,30 +486,9 @@ export class ColumnSource {
                     }
                 }
             }
-        }
-        const selected = source.applyMerges();
-        if (added.length) {
-            const ranges = runs(added.sort((a, b) => a - b));
-            for (const y of selected ? [] : rows) {
-                source.selectRow(y, added);
-            }
-            source.restoreFocus();
-            if (rows.length) {
-                worksheet.dispatch('oncolumnsattached', worksheet, ranges, runs(rows));
-            }
-        }
-        source.updateTabStop();
-    }
-
-    /** Remove the formula cells of removed columns from the formula chain. Their formulas add them again when they show. */
-    private dropChain(columns: Set<number>) {
-        const chain = this.worksheet.formulas.chain;
-        for (const name of Object.keys(chain)) {
-            chain[name] = chain[name].filter((dependent) => !columns.has(getIdFromColumnName(dependent)[0]));
-            if (!chain[name].length) {
-                delete chain[name];
-            }
-        }
+            selected = source.applyMerges();
+        });
+        return { added, selected };
     }
 
     /**
@@ -488,6 +496,9 @@ export class ColumnSource {
      * and a column right of it to the right edge. A column that shows does not move.
      */
     scrollToColumn(x: number) {
+        if (this.worksheet.rowSource!.defers('scrollToColumn', [x], (column) => this.scrollToColumn(column))) {
+            return;
+        }
         const layout = this.layout;
         x = Math.max(0, Math.min(layout.count - 1, Math.floor(Number(x)) || 0));
         const g = this.geometry();
@@ -515,6 +526,9 @@ export class ColumnSource {
 
     /** Read the widths and the hidden columns again, for example after a resize, and render the window. */
     refresh() {
+        if (this.worksheet.rowSource!.defers('refreshColumns', [], () => this.refresh())) {
+            return;
+        }
         this.layout = this.makeLayout();
         this.render(true);
     }

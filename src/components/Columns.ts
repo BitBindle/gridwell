@@ -973,6 +973,11 @@ export class Columns {
     show(colNumber: number | number[]) {
         const worksheet = this.worksheet;
 
+        // A later call for other columns does not replace this one
+        if (worksheet.rowSource?.defers(`showColumn ${colNumber}`, [colNumber], (columns) => this.show(columns))) {
+            return;
+        }
+
         if (!Array.isArray(colNumber)) {
             colNumber = [colNumber];
         }
@@ -1013,6 +1018,11 @@ export class Columns {
      */
     hide(colNumber: number | number[]) {
         const worksheet = this.worksheet;
+
+        // A later call for other columns does not replace this one
+        if (worksheet.rowSource?.defers(`hideColumn ${colNumber}`, [colNumber], (columns) => this.hide(columns))) {
+            return;
+        }
 
         if (!Array.isArray(colNumber)) {
             colNumber = [colNumber];

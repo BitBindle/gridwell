@@ -16,6 +16,22 @@ export function injectArray<T>(o: T[], idx: number, arr: T[]): T[] {
  * @param id - The cell name.
  */
 export function getIdFromColumnName(id: string): number[] {
+    // The usual name without a regular expression, because the formulas of a large range read many names
+    let i = 0;
+    let column = 0;
+    let row = 0;
+    for (let c; (c = id.charCodeAt?.(i)) >= 65 && c <= 90; i++) {
+        column = column * 26 + c - 64;
+    }
+    if (column) {
+        for (let c; (c = id.charCodeAt(i)) >= 48 && c <= 57; i++) {
+            row = row * 10 + c - 48;
+        }
+        if (row && i === id.length) {
+            return [column - 1, row - 1];
+        }
+    }
+
     // Get the letters
     const t = /^[a-zA-Z]+/.exec(id);
 

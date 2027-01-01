@@ -24,6 +24,18 @@ const defaultMaxScrollHeight = 8000000;
 /** The most rows above the window that the window adds to show the first cell of a merged range. */
 const maxMergeReach = 1000;
 
+/** How many times a method runs again for the handlers of the cells that it creates, when they never stop to call it. */
+const maxDeferredRuns = 5;
+
+/** The first and the last one of some rows. */
+type RowRange = [number, number];
+
+/** A method that handlers called while cells were created. */
+interface DeferredCall {
+    args: unknown[];
+    run: () => void;
+}
+
 /** The scroll area: the frozen rows, the view and the rows after the frozen rows, in grid pixels. */
 interface Geometry {
     frozen: number;
@@ -53,6 +65,14 @@ function ranges(rows: number[]) {
         }
     }
     return result;
+}
+
+/** Add rows to a sorted list of ranges that do not touch. */
+function addRowRange(list: RowRange[], [from, to]: RowRange) {
+    const before = list.filter((range) => range[1] + 1 < from);
+    const after = list.filter((range) => range[0] - 1 > to);
+    const touched = list.slice(before.length, list.length - after.length);
+    return [...before, [Math.min(from, ...touched.map((range) => range[0])), Math.max(to, ...touched.map((range) => range[1]))] as RowRange, ...after];
 }
 
 /**
@@ -241,6 +261,13 @@ export function forEachRecordRow(worksheet: Worksheet, fn: (y: number) => void) 
     }
 }
 
+/** The new rows of reset. */
+interface RowSourceChange {
+    count?: number;
+    runs?: jspreadsheet.RowRun[];
+    merges?: Record<string, [number, number]>;
+}
+
 /**
  * The row source mode of a worksheet: the application gives the row count, the row heights and the hidden rows as runs,
  * and the values of each row when the window needs it. The arrays rows, records and options.data have one item for
@@ -297,6 +324,16 @@ export class RowSource {
     /** Whether a change of the merged ranges draws the selection again at the end of the task, not at once. */
     private later = false;
     private measured = false;
+    /** The changes of the windows that run now, one in another. */
+    private depth = 0;
+    /** True while the cells of rows or columns are created and merged. See defers. */
+    private creating = false;
+    /** The methods that handlers called while creating was true, with their arguments. */
+    private readonly deferred = new Map<string, DeferredCall>();
+    /** The deferred call that runs now. */
+    private running: { method: string; args: unknown[] } | null = null;
+    /** Whether a handler hid, showed or resized a row while creating was true, so the window must render again. */
+    private resized = false;
     private focusLost = false;
     /** The focus that the table got from a cell that left the window is not lost any more when it leaves the table. */
     private readonly onFocusOut = (e: FocusEvent) => {
@@ -322,8 +359,117 @@ export class RowSource {
         this.texts = new MovedText(worksheet);
     }
 
+    /**
+     * Run a change of the windows. Then do what event handlers wanted to change while it created cells.
+     * @param action - The change.
+     * @param keepView - Keep the row at the top of the view there when a handler gave rows another height. render and refreshRows
+     * do it by themselves.
+     */
+    change<T>(action: () => T, keepView = false): T {
+        const view = keepView && !this.depth ? this.viewRow() : null;
+        this.depth++;
+        let result;
+        try {
+            result = action();
+        } catch (error) {
+            if (this.depth === 1) {
+                this.deferred.clear();
+                this.resized = false;
+            }
+            throw error;
+        } finally {
+            this.depth--;
+        }
+        if (!this.depth && this.worksheet.rowSource === this) {
+            if (view && this.changed) {
+                this.changed = false;
+                this.keepRowAtTop(view.first, view.within, false);
+            }
+            if (this.resized) {
+                this.resized = false;
+                this.render(true);
+            }
+            this.runDeferred();
+        }
+        return result;
+    }
+
+    /** Do what the handlers wanted to change. The cells that this creates can have handlers that want a change too. */
+    private runDeferred() {
+        if (this.running) {
+            return;
+        }
+        const runs = new Map<string, number>();
+        try {
+            for (const [method, call] of this.deferred) {
+                // The loop also gives the calls that the next lines add
+                this.deferred.delete(method);
+                const count = (runs.get(method) ?? 0) + 1;
+                // A handler that always wants another change would not end
+                if (count <= maxDeferredRuns) {
+                    runs.set(method, count);
+                    this.running = { method, args: call.args };
+                    this.change(call.run);
+                    if (this.worksheet.rowSource !== this) {
+                        this.deferred.clear();
+                        return;
+                    }
+                }
+            }
+        } finally {
+            this.running = null;
+        }
+    }
+
+    /** Create the cells of rows or columns, with their merged ranges. */
+    create<T>(action: () => T): T {
+        const { creating } = this;
+        this.creating = true;
+        try {
+            return action();
+        } finally {
+            this.creating = creating;
+        }
+    }
+
+    /**
+     * While the cells of rows or columns are created, a handler of oncreatecell, onbeforeformula or a render function can call a
+     * method that changes the windows. A second change inside the first one would create the rows twice, so it comes after it. The
+     * handler runs for each cell, so all calls of a method give one call with the last arguments. A call that the deferred call
+     * of the same method makes again has no effect.
+     * @param method - The name of the method.
+     * @param args - Its arguments. Undefined keeps the argument of the call before.
+     * @param action - Calls the method with the given arguments.
+     * @param merge - Gives the arguments for two calls.
+     * @param repeats - Whether a call does nothing that the running call does not do.
+     * @returns True when the method has to return now.
+     */
+    defers<Args extends unknown[] | []>(
+        method: string,
+        args: Args,
+        action: (...args: Args) => void,
+        merge = (before: Args, next: Args) => next.map((arg, i) => arg ?? before[i]) as Args,
+        repeats = (running: Args, next: Args) => next.every((arg, i) => arg === undefined || arg === running[i])
+    ) {
+        if (!this.creating) {
+            return false;
+        }
+        if (this.running?.method !== method || !repeats(this.running.args as Args, args)) {
+            const before = this.deferred.get(method);
+            const merged = before ? merge(before.args as Args, args) : args;
+            // The last call of the handler comes last
+            this.deferred.delete(method);
+            this.deferred.set(method, { args: merged, run: () => action(...merged) });
+        }
+        return true;
+    }
+
     /** Fill the table body with the frozen rows and the spacers, and render the window. */
     start() {
+        this.change(() => this.fill());
+    }
+
+    private fill() {
         const worksheet = this.worksheet;
         worksheet.options.mergeCells = {};
         worksheet.rows = new Array(this.count);
@@ -331,11 +477,9 @@ export class RowSource {
         worksheet.options.data = new Array(this.count);
         worksheet.tbody.innerHTML = '';
         this.texts.reset();
+        worksheet.formulas.resetResults();
         this.columns?.start();
-        for (let y = 0; y < this.frozenCount(); y++) {
-            this.attachRow(y);
-            worksheet.tbody.appendChild(worksheet.rows[y].element);
-        }
+        worksheet.tbody.appendChild(this.createFrozenRows());
         worksheet.tbody.appendChild(this.top);
         worksheet.tbody.appendChild(this.bottom);
         worksheet.table.addEventListener('focusout', this.onFocusOut);
@@ -417,22 +561,50 @@ export class RowSource {
         (tr.firstChild as HTMLElement).style.height = `${height}px`;
     }
 
-    /** Make the record of row y from the values of the application. */
-    private attachRow(y: number) {
+    /**
+     * Get the values of rows from the application. All rows that come in together get their values before attachRow makes their
+     * records, so that their formulas find the values of each other.
+     */
+    private loadRows(rows: number[]) {
         const worksheet = this.worksheet;
         const columns = worksheet.headers.length;
         // With a column window, the values and the record of the row have items only for the frozen columns and the window
         const list = this.columns?.attachedColumns();
-        const given = this.values(y, list);
-        const data: jspreadsheet.CellValue[] = new Array(columns);
         // Index loops: an iterator makes a result object for each cell, and each scroll step attaches many rows
         const count = list ? list.length : columns;
-        for (let i = 0; i < count; i++) {
-            const x = list ? list[i] : i;
-            const value = given ? given[x] : undefined;
-            data[x] = value === undefined || value === null ? '' : value;
+        for (const y of rows) {
+            const given = this.values(y, list);
+            const data: jspreadsheet.CellValue[] = new Array(columns);
+            for (let i = 0; i < count; i++) {
+                const x = list ? list[i] : i;
+                data[x] = worksheet.cells.toData(x, given ? given[x] : undefined);
+            }
+            worksheet.options.data[y] = data;
         }
-        worksheet.options.data[y] = data;
+    }
+
+    /** Make the records of the frozen rows. */
+    private createFrozenRows() {
+        const fragment = document.createDocumentFragment();
+        const rows = Array.from({ length: this.frozenCount() }, (_, y) => y);
+        this.loadRows(rows);
+        this.create(() =>
+            this.worksheet.formulas.attach(1, rows, () => {
+                for (const y of rows) {
+                    this.attachRow(y);
+                    fragment.appendChild(this.worksheet.rows[y].element);
+                }
+            })
+        );
+        return fragment;
+    }
+
+    /** Make the record of row y from the values of loadRows. */
+    private attachRow(y: number) {
+        const worksheet = this.worksheet;
+        const list = this.columns?.attachedColumns();
+        const count = list ? list.length : worksheet.headers.length;
+        const data = worksheet.options.data[y];
         const row = worksheet.rowManager.create(y, data);
         // A cell of a hidden column is hidden
         const record = worksheet.records[y];
@@ -530,6 +702,12 @@ export class RowSource {
      * changes.
      */
     render(force?: boolean, scrolling?: boolean) {
+        if (!this.defers('render', [force || undefined], (again) => this.render(again))) {
+            this.change(() => this.renderWindow(force, scrolling));
+        }
+    }
+
+    private renderWindow(force?: boolean, scrolling?: boolean) {
         const worksheet = this.worksheet;
         if (!worksheet.content) {
             return;
@@ -652,6 +830,10 @@ export class RowSource {
 
     /** Scroll so that row y is at the top of the view, within pixels below its top, and render the window again. */
     private keepRowAtTop(y: number, within: number, force: boolean) {
+        if (this.creating) {
+            this.changed = true;
+            return;
+        }
         const g = this.geometry();
         const offset = this.layout.offsetOf(y) + Math.max(0, Math.min(within || 0, this.layout.heightOf(y) - 1));
         const wanted = Math.max(g.frozenHeight, Math.min(offset, g.frozenHeight + g.maxTop));
@@ -813,6 +995,17 @@ export class RowSource {
 
     /** Make the rows `from` to `to` the window: remove the other rows, and add the missing rows in order. */
     private moveWindow(from: number, to: number) {
+        const { added, selected } = this.create(() => this.moveRows(from, to));
+        if (added.length) {
+            this.decorate(ranges(added), selected);
+        }
+        // The end of the selection can be in a new row
+        this.worksheet.selection.scheduleBorders();
+        this.updateTabStop();
+    }
+
+    /** Remove and add the rows for moveWindow. Returns the new rows, and whether the merged ranges selected the cells. */
+    private moveRows(from: number, to: number) {
         const worksheet = this.worksheet;
         this.clearMerges();
         const removed = new Set<number>();
@@ -834,10 +1027,38 @@ export class RowSource {
         }
         if (removed.size) {
             worksheet.selection.forgetRemoved();
+            worksheet.formulas.drop(1, removed);
         }
-        this.dropChain(removed);
         const added = this.missingRows(from, to);
-        // Each new row goes before the next row of the window with a record, else before the bottom spacer
+        this.loadRows(added);
+        let selected = false;
+        try {
+            worksheet.formulas.attach(1, added, () => {
+                // In order, because a formula often names the row above it
+                for (const y of added) {
+                    this.attachRow(y);
+                }
+                this.insertRows(added, to);
+                this.from = from;
+                this.to = to;
+                selected = this.applyMerges();
+            });
+        } catch (error) {
+            // A handler threw an error. The rows that are not in the table get no values, so the next window creates them.
+            for (const y of added) {
+                if (worksheet.rows[y]?.element.parentNode !== worksheet.tbody) {
+                    this.detachRow(y);
+                    delete worksheet.options.data[y];
+                }
+            }
+            throw error;
+        }
+        return { added, selected };
+    }
+
+    /** Put new rows in the table, each one before the next row of the window with a record, else before the bottom spacer. */
+    private insertRows(added: number[], to: number) {
+        const { rows } = this.worksheet;
         let next: HTMLTableRowElement = this.bottom;
         let bound = to + 1;
         let fragment = document.createDocumentFragment();
@@ -847,36 +1068,12 @@ export class RowSource {
             if (after !== null) {
                 next.before(fragment);
                 fragment = document.createDocumentFragment();
-                next = worksheet.rows[after].element;
+                next = rows[after].element;
             }
             bound = y;
-            this.attachRow(y);
-            fragment.insertBefore(worksheet.rows[y].element, fragment.firstChild);
+            fragment.insertBefore(rows[y].element, fragment.firstChild);
         }
         next.before(fragment);
-        this.from = from;
-        this.to = to;
-        const selected = this.applyMerges();
-        if (added.length) {
-            this.decorate(ranges(added), selected);
-        }
-        // The end of the selection can be in a new row
-        worksheet.selection.scheduleBorders();
-        this.updateTabStop();
-    }
-
-    /** Remove the formula cells of removed rows from the formula chain. Their formulas add them again when they show. */
-    private dropChain(rows: Set<number>) {
-        if (!rows.size) {
-            return;
-        }
-        const chain = this.worksheet.formulas.chain;
-        for (const name of Object.keys(chain)) {
-            chain[name] = chain[name].filter((dependent) => !rows.has(getIdFromColumnName(dependent)[1]));
-            if (!chain[name].length) {
-                delete chain[name];
-            }
-        }
     }
 
     /** The table is the tab stop while the row of the active cell is outside the window, so the keys reach the grid. */
@@ -1199,6 +1396,16 @@ export class RowSource {
      * toBottom is true. A row that shows does not move.
      */
     scrollToRow(y: number, toBottom?: boolean) {
+        if (
+            this.defers(
+                'scrollToRow',
+                [y, toBottom],
+                (row, bottom) => this.scrollToRow(row, bottom),
+                (_, next) => next
+            )
+        ) {
+            return;
+        }
         y = Math.max(0, Math.min(this.count - 1, Math.floor(Number(y)) || 0));
         const g = this.geometry();
         if (y < g.frozen) {
@@ -1233,23 +1440,52 @@ export class RowSource {
      * them. Rows outside the window do not change.
      */
     refreshRows(from: number, to: number) {
+        const first = Math.max(0, Math.floor(from) || 0);
+        const last = Math.min(this.count - 1, Math.floor(to) || 0);
+        if (first <= last) {
+            this.refreshRanges([[first, last]]);
+        }
+    }
+
+    /** refreshRows for ranges of rows, from the first one to the last one, that do not touch. */
+    private refreshRanges(rowRanges: RowRange[]) {
+        const isDeferred = this.defers(
+            'refreshRows',
+            rowRanges,
+            (...all) => this.refreshRanges(all),
+            (before, next) => next.reduce(addRowRange, before),
+            (running, next) => next.every(([from, to]) => running.some(([first, last]) => first <= from && last >= to))
+        );
+        if (!isDeferred) {
+            this.change(() => {
+                this.renewRows(rowRanges);
+                // A frozen row can be new
+                this.worksheet.rowManager.updateFreeze();
+            });
+        }
+    }
+
+    private renewRows(rowRanges: RowRange[]) {
         const worksheet = this.worksheet;
         const frozen = this.frozenCount();
-        from = Math.max(0, Math.floor(from) || 0);
-        to = Math.min(this.count - 1, Math.floor(to) || 0);
         const rows: number[] = [];
-        for (let y = from; y <= to; y++) {
-            if (worksheet.rows[y] && (y < frozen || (y >= this.from && y <= this.to))) {
-                rows.push(y);
+        for (const [from, to] of rowRanges) {
+            const before = rows.length;
+            for (let y = from; y <= to; y++) {
+                if (worksheet.rows[y] && (y < frozen || (y >= this.from && y <= this.to))) {
+                    rows.push(y);
+                }
+            }
+            if (rows.length === before) {
+                // A row above the window can have the text of a merged range that the window shows
+                for (const range of this.mergesIn(from, to)) {
+                    if (range.y1 >= from && range.y1 <= to) {
+                        this.texts.refresh(range.x1, range.y1);
+                    }
+                }
             }
         }
         if (!rows.length) {
-            // A row above the window can have the text of a merged range that the window shows
-            for (const range of this.mergesIn(from, to)) {
-                if (range.y1 >= from && range.y1 <= to) {
-                    this.texts.refresh(range.x1, range.y1);
-                }
-            }
             return;
         }
         const view = this.viewRow();
@@ -1263,13 +1499,36 @@ export class RowSource {
             if (focused) {
                 this.focusTable();
             }
-            delete worksheet.records[y];
-            this.attachRow(y);
-            old.replaceWith(worksheet.rows[y].element);
         }
-        const tabStop = worksheet.selection.activeCell;
-        worksheet.selection.forgetRemoved();
-        this.decorate(ranges(rows), this.applyMerges());
+        // After the saves of the editor, which the application can have in its values
+        const before = rows.map((y) => worksheet.options.data[y]);
+        const columns = this.columns?.attachedColumns() ?? Array.from(worksheet.headers.keys());
+        this.loadRows(rows);
+        const changed = rows.flatMap((y, i) => {
+            const data = worksheet.options.data[y];
+            return columns.flatMap((x) => (data[x] === before[i][x] ? [] : [getColumnNameFromId([x, y])]));
+        });
+        let tabStop = null as HTMLElement | null;
+        let selected = false;
+        this.create(() =>
+            worksheet.formulas.attach(
+                1,
+                rows,
+                () => {
+                    for (const y of rows) {
+                        const old = worksheet.rows[y].element;
+                        delete worksheet.records[y];
+                        this.attachRow(y);
+                        old.replaceWith(worksheet.rows[y].element);
+                    }
+                    tabStop = worksheet.selection.activeCell;
+                    worksheet.selection.forgetRemoved();
+                    selected = this.applyMerges();
+                },
+                changed
+            )
+        );
+        this.decorate(ranges(rows), selected);
         // The tab stop can be another cell than the selected cell, for example when the selected cell is in a hidden row
         if (tabStop && worksheet.selection.activeCell === tabStop && !tabStop.isConnected) {
             worksheet.selection.updateTabStop(false);
@@ -1317,7 +1576,22 @@ export class RowSource {
      * @returns The first cells of the merged ranges that are left out, as replaceMerges returns them. Without new ranges,
      * these are the ranges that do not fit the new row count.
      */
-    reset(options?: { count?: number; runs?: jspreadsheet.RowRun[]; merges?: Record<string, [number, number]> }) {
+    reset(options?: RowSourceChange) {
+        const { headers } = this.worksheet;
+        const count = Math.max(1, Math.floor(options?.count ?? this.count) || 1);
+        const { count: rowCount, runs, merges } = options ?? {};
+        if (this.defers('reset', [rowCount, runs, merges], (a, b, c) => this.reset({ count: a, runs: b, merges: c }))) {
+            return checkMerges(options?.merges ?? this.merges, headers.length, count, this.merges).refused;
+        }
+        return this.change(() => {
+            const refused = this.renewAll(count, options);
+            // The frozen rows are new
+            this.worksheet.rowManager.updateFreeze();
+            return refused;
+        });
+    }
+
+    private renewAll(count: number, options?: RowSourceChange) {
         const worksheet = this.worksheet;
         // setFreeze changed the number of frozen rows, and the table has the old ones. The scroll position stays, so the view
         // starts higher or lower by the difference.
@@ -1342,7 +1616,6 @@ export class RowSource {
             }
         }
         worksheet.selection.forgetRemoved();
-        const count = Math.max(1, Math.floor(options?.count ?? this.count) || 1);
         this.count = count;
         this.layout = new RowLayout(count, this.layout.givenHeight, options?.runs ?? this.layout.runs, this.layout.minHeight);
         // The merged ranges must fit the new row count also without new ranges
@@ -1355,15 +1628,10 @@ export class RowSource {
         this.from = 0;
         this.to = -1;
         this.texts.reset();
+        worksheet.formulas.resetResults();
         // The frozen columns can change, for example with setFreeze
         this.columns?.start();
-        const frozen = this.frozenCount();
-        const frozenRows = document.createDocumentFragment();
-        for (let y = 0; y < frozen; y++) {
-            this.attachRow(y);
-            frozenRows.appendChild(worksheet.rows[y].element);
-        }
-        this.top.before(frozenRows);
+        this.top.before(this.createFrozenRows());
         const range = worksheet.selection.range;
         if (range) {
             range[1] = Math.min(range[1], count - 1);
@@ -1375,6 +1643,7 @@ export class RowSource {
             }
         }
         worksheet.accessibility.updateGridSize();
+        const frozen = this.frozenCount();
         this.setSpacer(this.top, 0);
         this.setSpacer(this.bottom, this.geometry().flow);
         this.keepRowAtTop(Math.min(view.first, count - 1), view.within, true);
@@ -1422,6 +1691,8 @@ export class RowSource {
     /** Change the layout for setLayout. With parts, one of the rows is in a merged range of the table. */
     private changeLayout(rows: number[], values: { height?: number | null; hidden?: boolean }, parts: boolean) {
         const worksheet = this.worksheet;
+        // While rows are created, the ranges are not merged, or are merged after it
+        parts &&= !this.creating;
         if (parts) {
             this.clearMerges();
         }
@@ -1447,6 +1718,11 @@ export class RowSource {
         // The view starts after the frozen rows, so its place moves when they get another height
         if (this.wantedTop !== null) {
             this.wantedTop += this.layout.offsetOf(this.frozenCount()) - frozenHeight;
+        }
+        if (this.creating) {
+            this.changed = true;
+            this.resized = true;
+            return;
         }
         this.render(true);
     }
@@ -1504,6 +1780,23 @@ export class RowSource {
         // its range from them (Cells.getColumnIndex)
         this.merges = checked.merges;
         this.indexMerges();
+        // The running call does not know the new ranges, so each call counts
+        const isDeferred = this.defers(
+            'replaceMerges',
+            [],
+            () => this.replaceMerges(this.merges),
+            (before) => before,
+            () => false
+        );
+        if (!isDeferred) {
+            this.change(() => this.mergeAgain(), true);
+        }
+        return checked.refused;
+    }
+
+    /** Merge the cells of the windows after the merged ranges changed. */
+    private mergeAgain() {
+        const worksheet = this.worksheet;
         this.clearMerges();
         // A new range can hold hidden rows of the window without a record. The window adds them.
         if (this.to >= this.from && this.missingRows(this.from, this.to).length > 0) {
@@ -1513,6 +1806,5 @@ export class RowSource {
             // The cells that a range covered have the place of their frozen columns again
             worksheet.columns.updateFrozenColumns();
         }
-        return checked.refused;
     }
 }
