@@ -389,6 +389,22 @@ describe('Editor', () => {
 });
 
 describe('The editor of a worksheet', () => {
+    it('saves and closes when openEditor opens the editor of another cell, and stays when it opens the same cell', () => {
+        const worksheet = jspreadsheet(root, { worksheets: [{ data: [['1', '2']] }] })[0];
+        const [first, second] = [worksheet.getCell('A1'), worksheet.getCell('B1')];
+        worksheet.openEditor(first);
+        const editor = first.firstElementChild as HTMLTextAreaElement;
+        editor.value = '7';
+        worksheet.openEditor(first);
+        expect([first.firstElementChild, editor.value]).to.eql([editor, '7']);
+
+        worksheet.openEditor(second);
+        expect([first.textContent, first.classList.contains('editor'), worksheet.getValue('A1')]).to.eql(['7', false, '7']);
+        expect([second.classList.contains('editor'), worksheet.editor.cell]).to.eql([true, second]);
+        worksheet.closeEditor(second, false);
+        expect(second.textContent).to.equal('2');
+    });
+
     const create = (options?: Jspreadsheet.WorksheetOptions) =>
         jspreadsheet(root, {
             worksheets: [

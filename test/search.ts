@@ -158,4 +158,20 @@ describe('The view of a worksheet', () => {
         expect(worksheet.whichPage(2)).to.equal(1);
         expect(worksheet.quantiyOfPages()).to.equal(2);
     });
+
+    it('shows the rows of merged ranges that overlap in rows in their order', () => {
+        const data = Array.from({ length: 6 }, (_, y) => [`a${y + 1}`, `b${y + 1}`]);
+        const worksheet = jspreadsheet(root, { worksheets: [{ data, search: true, pagination: 3 }] })[0];
+        worksheet.setMerge('A4', 1, 2);
+        worksheet.setMerge('B3', 1, 2);
+        worksheet.search('a4');
+        expect(worksheet.view.results).to.eql([2, 3, 4]);
+    });
+
+    it('shows all rows after setData, without the text of the search', () => {
+        const worksheet = jspreadsheet(root, { worksheets: [{ data: [['a'], ['b']], search: true }] })[0];
+        worksheet.search('a');
+        worksheet.setData([['c'], ['a'], ['d']]);
+        expect([worksheet.tbody.children.length, worksheet.searchInput.value, worksheet.view.results]).to.eql([3, '', null]);
+    });
 });

@@ -1362,9 +1362,13 @@ export class Selection {
         }
 
         // A cell in the table that does not show, in a hidden row or in a column of width 0, is not the tab stop. The next
-        // cell that shows takes it, in the column where up and down move.
-        if (td.parentNode?.parentNode === worksheet.tbody && !this.isVisibleCell(td)) {
-            td = this.nextVisibleCell(x, y) || this.getFirstVisibleCell() || td;
+        // cell that shows takes it, in the column where up and down move. For a row that is not in the table, for example
+        // because a filter hides it, the active cell keeps it when it shows, else the first cell that shows takes it, but not
+        // the focus: the row can be on a page that shows next.
+        const inTable = td.parentNode?.parentNode === worksheet.tbody;
+        if (!this.isVisibleCell(td)) {
+            const active = this.isVisibleCell(this.activeCell) ? this.activeCell : null;
+            td = (inTable && this.nextVisibleCell(x, y)) || (!inTable && active) || this.getFirstVisibleCell() || td;
         }
 
         this.setActiveCell(td);
@@ -1377,7 +1381,7 @@ export class Selection {
         // The focus was in the grid at the last selection
         worksheet.selection.focusInGrid = inGrid || (dropped && worksheet.selection.focusInGrid === true);
 
-        if (worksheet.selection.focusInGrid && !worksheet.editor.isOpen() && active !== td) {
+        if (inTable && worksheet.selection.focusInGrid && !worksheet.editor.isOpen() && active !== td) {
             td.focus({ preventScroll: true });
         }
     }

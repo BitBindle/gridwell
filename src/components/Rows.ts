@@ -684,7 +684,8 @@ export class Rows {
                 worksheet.tbody.insertBefore(moved, next);
             } else if (previous?.parentNode === worksheet.tbody) {
                 worksheet.tbody.insertBefore(moved, previous.nextSibling);
-            } else if (moved.parentNode === worksheet.tbody) {
+            } else if (moved.parentNode === worksheet.tbody && !(k === 0 && shown?.length === 1)) {
+                // The only row of a filter stays
                 worksheet.tbody.removeChild(moved);
             }
         }

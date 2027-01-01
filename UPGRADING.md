@@ -1158,3 +1158,40 @@ flex box, a floated or absolutely positioned element, and a block without text. 
 After a scroll to the right, `getStyle` and `getConfig` gave the `left` of the cells of the frozen columns, and a copy took
 it to other cells. The `left` of these cells is now left out, and `getStyle('A1', 'left')` gives an empty text for them.
 `resetStyle` and a paste keep the place of such a cell.
+
+## The undo of a sort merges the ranges again
+
+A sort splits all merged ranges. Its undo now merges them again, as the undo of an insert, a move or a delete does.
+Before, they stayed split. As for all changes of an undo, no `onmerge` occurs.
+
+## A formula calculates once after a change
+
+When a cell changes, each formula that names it, directly or through other formulas, now calculates once, after the
+formulas that it names. Before, a formula that depends on the cell in several ways calculated once for each way. So its
+`onbeforechange` and `onchange` occur once, and the records of `onafterchanges` contain it once.
+
+- A formula that names itself through other cells shows `#ERROR`, and so does each formula that names such a cell.
+  Before, they showed a text such as `#ERROR11`, or the sum of the other cells. When the circle ends, all of them show
+  their results again.
+- When an `onchange` handler of a formula changes the cell that the formula names, the formulas show their results for the
+  new value, without more events for them. Before, the cell showed `#ERROR`.
+- A formula with a range calculates again after a sort or a move changes the cells of the range. So does a footer.
+  After an insert of a row or a column in the range, the formula also follows the new cells.
+
+## A formula follows the cells that a merged range covers
+
+`setMerge`, `replaceMerges` and their undo change the values of covered cells. The formulas that read these cells now
+show their new results at once. Before, they showed the old results until another change. No event occurs for these
+formulas. So a `setMerge` over cells with values costs as much as a change of these cells. `replaceMerges` calculates the
+formulas once for all its ranges, so it is faster than many calls of `setMerge`.
+
+## setData removes the filters and the search
+
+`setData` shows all the new rows, as before. It now also removes the texts of the filters, the values in `view.filters` and
+the text of the search, and closes an open filter list. Before, a filter or a search that hid no row stayed.
+
+## openEditor closes the editor of another cell
+
+`openEditor` on a cell while the editor of another cell is open now saves and closes that editor first, as a press on the
+cell does. Before, the other cell kept its input and lost its value on the screen. A second `openEditor` on the same cell
+changes nothing.

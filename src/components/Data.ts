@@ -109,7 +109,16 @@ export class Data {
         // Reset containers
         worksheet.rows = [];
         worksheet.view.results = null;
+        // All the new rows show, without the filters and the search. The build of the worksheet has neither yet.
+        if (worksheet.filter) {
+            worksheet.view.clearFilters();
+        }
+        if (worksheet.searchInput) {
+            worksheet.searchInput.value = '';
+        }
         worksheet.records = [];
+        // The new cells add their formulas again
+        worksheet.formulas.chain = {};
         worksheet.history.clear();
 
         // Reset data
@@ -172,6 +181,7 @@ export class Data {
             for (const [key, [colspan, rowspan]] of Object.entries(checked.merges)) {
                 worksheet.merges.set(key, colspan, rowspan, 1, true);
             }
+            worksheet.merges.updateDependents();
             // The rows of a page can hold only the later rows of a range
             worksheet.merges.place();
             reportRefusedMerges(checked.refused);

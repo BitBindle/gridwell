@@ -330,6 +330,13 @@ export type WorksheetHistoryRecord =
           oldStyle?: Record<string, string>;
       }
     | { action: 'setMerge'; column: string; colspan: number; rowspan: number; data: jspreadsheet.CellValue[] }
-    | { action: 'orderBy'; rows: number[]; column: number; order: boolean | number }
+    | {
+          action: 'orderBy';
+          rows: number[];
+          column: number;
+          order: boolean | number;
+          /** The merged ranges that the action removed: the spans by first cell before the action. Undo merges them again. */
+          merges?: Record<string, [number, number]>;
+      }
     /** The styles by cell name, each as 'property:value' entries joined with ';' */
     | { action: 'setStyle'; oldValue: Record<string, string>; newValue: Record<string, string> };

@@ -130,4 +130,27 @@ describe('Sorting tests', () => {
             ['Peugeot', 2010, 5000, '2005-01-01', '23.00', '5', '=E4*F4'],
         ]);
     });
+
+    it('merges the ranges again in the undo, and splits them in the redo', () => {
+        const data = [
+            ['c', '1', 'x'],
+            ['a', '2', 'y'],
+            ['b', '3', 'z'],
+        ];
+        const worksheet = jspreadsheet(root, { confirm: () => true, worksheets: [{ data }] })[0];
+        worksheet.setMerge('B1', 2, 1);
+        worksheet.orderBy(0, 0);
+        expect(worksheet.getMerge()).to.eql({});
+        worksheet.undo();
+        expect(worksheet.getMerge()).to.eql({ B1: [2, 1] });
+        expect(worksheet.getColumnData(0)).to.eql(['c', 'a', 'b']);
+        worksheet.redo();
+        expect(worksheet.getMerge()).to.eql({});
+        expect(worksheet.getColumnData(0)).to.eql(['a', 'b', 'c']);
+
+        // The range moves with a shift of the rows
+        worksheet.shiftRows(2, 1, true);
+        worksheet.undo();
+        expect(worksheet.getMerge()).to.eql({ B2: [2, 1] });
+    });
 });

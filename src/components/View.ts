@@ -50,6 +50,9 @@ export class View {
     /** The page that the worksheet shows, from 0, when it has pagination. */
     pageNumber = 0;
 
+    /** Close the open list of a filter without a change of the filter. Null while no list is open. */
+    private closeList: (() => void) | null = null;
+
     /** The scroll position after the last check or load of the lazy loading. A change of it gives the direction of a scroll. */
     private lazyScrollTop = 0;
 
@@ -111,7 +114,7 @@ export class View {
             let parsedQuery: string | RegExp = query.replace(/[-[\]{}()*+?.,\\^$|#\s]/g, '\\$&');
             parsedQuery = new RegExp(parsedQuery, 'i');
 
-            // Filter
+            // Filter. A merged range adds all its rows, so the rows get their order at the end.
             worksheet.options.data.forEach((v, k) => {
                 if (search(v, parsedQuery, k)) {
                     // Merged rows found
@@ -129,6 +132,7 @@ export class View {
                     }
                 }
             });
+            worksheet.view.results.sort((a, b) => a - b);
         } else {
             worksheet.view.results = null;
         }
@@ -158,6 +162,12 @@ export class View {
         } else {
             // Make sure is integer
             columnId = parseInt(columnId);
+            // The list is open already
+            if (worksheet.filter!.children[columnId + 1]?.querySelector('.jdropdown')) {
+                return;
+            }
+            // Only one list is open
+            this.closeList?.();
             // Reset selection
             worksheet.resetSelection();
             // Load options
@@ -216,6 +226,7 @@ export class View {
                 width: '100%',
                 position: worksheet.options.tableOverflow === true || worksheet.parent.config.fullscreen === true,
                 onclose: () => {
+                    this.closeList = null;
                     // An insert or a delete can have moved the column since the list opened
                     const x = Number(filterCell.getAttribute('data-x'));
                     worksheet.view.resetFilters();
@@ -226,15 +237,30 @@ export class View {
                 },
                 // Escape leaves the filters as they were
                 oncancel: () => {
+                    this.closeList = null;
                     restore(previous);
                 },
             });
             dropdown.header.setAttribute('aria-label', worksheet.accessibility.getLabelText('filterColumn', worksheet.getHeader(columnId)));
             dropdown.open();
+            this.closeList = () => {
+                this.closeList = null;
+                dropdown.close(true);
+                restore(previous);
+            };
         }
     }
 
     closeFilter(columnId?: number) {
+        this.applyFilter(columnId);
+    }
+
+    /**
+     * Show the rows that a filter chooses. Without a match, all rows show.
+     * @param columnId - The column of the filter. Without it, the last column with a filter.
+     * @param keepEmpty - Show no row without a match.
+     */
+    private applyFilter(columnId?: number, keepEmpty = false) {
         const worksheet = this.worksheet;
 
         if (!columnId) {
@@ -269,7 +295,7 @@ export class View {
                 worksheet.view.results.push(j);
             }
         }
-        if (!worksheet.view.results.length) {
+        if (!worksheet.view.results.length && !keepEmpty) {
             worksheet.view.results = null;
         }
 
@@ -279,15 +305,21 @@ export class View {
     resetFilters() {
         const worksheet = this.worksheet;
 
-        if (worksheet.options.filters) {
-            for (let i = 0; i < worksheet.filter!.children.length; i++) {
-                worksheet.filter!.children[i].innerHTML = '&nbsp;';
-                worksheet.view.filters[i] = null;
-            }
-        }
-
+        this.clearFilters();
         worksheet.view.results = null;
         this.updateResult();
+    }
+
+    /** Remove the filters and their texts, and close an open list. The rows that show stay as they are. */
+    clearFilters() {
+        this.closeList?.();
+        const { filter, options } = this.worksheet;
+        if (options.filters) {
+            for (let i = 0; i < filter!.children.length; i++) {
+                filter!.children[i].innerHTML = '&nbsp;';
+                this.filters[i] = null;
+            }
+        }
     }
 
     /**
@@ -508,10 +540,12 @@ export class View {
         const previous = k > 0 ? worksheet.rows[results[k - 1]] : undefined;
         const before = next?.element.parentNode === worksheet.tbody ? next.element : null;
         const after = !before && previous?.element.parentNode === worksheet.tbody ? previous.element : null;
+        // Each row goes before the same row, so the rows keep their order
+        const place = before || after?.nextSibling || null;
         for (let j = rowIndex; j < rowIndex + count; j++) {
             const element = worksheet.rows[j].element;
             if (before || after || (!next && !previous)) {
-                worksheet.tbody.insertBefore(element, before || after?.nextSibling || null);
+                worksheet.tbody.insertBefore(element, place);
             }
         }
     }
@@ -647,10 +681,11 @@ export class View {
         worksheet.formulas.updateTableReferences();
 
         // Redo search
-        if (worksheet.view.results?.length) {
+        if (worksheet.view.results) {
             // A filter after a search leaves the text of the search in its input
             if (this.filters.some((filter) => filter?.length)) {
-                this.closeFilter();
+                // When a delete removed all its rows, the filter still shows none
+                this.applyFilter(undefined, !worksheet.view.results.length);
             } else if (worksheet.searchInput.value) {
                 worksheet.search(worksheet.searchInput.value);
             } else {
@@ -690,13 +725,14 @@ export class View {
         }
 
         if (column >= 0) {
+            let merges;
             // Merged cells
             if (worksheet.options.mergeCells && Object.keys(worksheet.options.mergeCells).length > 0) {
                 if (!askConfirm(worksheet.parent.config, translate('This action will destroy any existing merged cells. Are you sure?'))) {
                     return false;
                 } else {
-                    // Remove merged cells. The selection of the user stays.
-                    worksheet.merges.destroy(false, true);
+                    // Remove merged cells. The selection of the user stays, and the undo merges them again.
+                    merges = worksheet.merges.removeCrossed(Object.keys(worksheet.options.mergeCells));
                 }
             }
 
@@ -766,6 +802,7 @@ export class View {
                 rows: newValue,
                 column,
                 order,
+                ...(merges && { merges }),
             });
 
             // Update order
