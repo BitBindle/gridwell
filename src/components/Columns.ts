@@ -550,6 +550,13 @@ export class Columns {
             return false;
         }
 
+        // A column outside the table moves nothing
+        o = parseInt(o);
+        d = parseInt(d);
+        if (!worksheet.headers[o] || !worksheet.headers[d]) {
+            return false;
+        }
+
         // The merged ranges that have the column, or that the column goes into, are removed. The other ranges stay and move
         // with their cells.
         const crossed = [...new Set([...worksheet.merges.isColMerged(o), ...worksheet.merges.isColMerged(d, Number(o) > Number(d) ? 1 : 0)])];
@@ -557,9 +564,6 @@ export class Columns {
             return false;
         }
         const merges = worksheet.merges.removeCrossed(crossed);
-
-        o = parseInt(o);
-        d = parseInt(d);
 
         // The td of each column by its place in the row: the record of a cell that a merged range hides that stays has the td
         // of the first cell of the range, in another row
@@ -750,8 +754,6 @@ export class Columns {
                     const columns = worksheet.options.columns ? worksheet.options.columns.splice(columnNumber, numOfColumns) : undefined;
 
                     for (let col = columnNumber; col < columnNumber + numOfColumns; col++) {
-                        worksheet.cols[col].colElement.className = '';
-                        worksheet.headers[col].className = '';
                         worksheet.cols[col].colElement.parentNode!.removeChild(worksheet.cols[col].colElement);
                         worksheet.headers[col].parentNode!.removeChild(worksheet.headers[col]);
                     }
@@ -764,7 +766,6 @@ export class Columns {
 
                     for (let row = 0; row < worksheet.options.data.length; row++) {
                         for (let col = columnNumber; col < columnNumber + numOfColumns; col++) {
-                            worksheet.records[row][col].element.className = '';
                             worksheet.records[row][col].element.parentNode!.removeChild(worksheet.records[row][col].element);
                         }
                     }
@@ -960,9 +961,8 @@ export class Columns {
 
             // A column of width 0 shows no cell, so the tab stop leaves it, as after hideColumn
             if ((Array.isArray(width) ? width : [width]).some((w) => Number(w) === 0)) {
-                worksheet.selection.updateTabStop();
                 // An editor in such a column detaches, as after hideColumn
-                worksheet.editor.settle();
+                worksheet.selection.leaveHidden();
             }
         }
     }
@@ -1058,9 +1058,9 @@ export class Columns {
 
         worksheet.resetSelection();
 
-        // The tab stop of the grid can be in a hidden column, and the editor of a hidden cell detaches
-        worksheet.selection.updateTabStop();
-        worksheet.editor.settle();
+        // The editor of a hidden cell detaches, and the tab stop of the grid can be in a hidden column. The tab stop gets
+        // the focus when no editor is open.
+        worksheet.selection.leaveHidden();
     }
 
     /**

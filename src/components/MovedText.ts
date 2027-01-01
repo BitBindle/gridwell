@@ -66,6 +66,9 @@ export class MovedText {
         this.moved.set(name, first);
         const element = worksheet.records[y][x].element;
         const td = worksheet.cells.create(fromX, fromY, value, true);
+        // An editor in a cell that a new range hides closes without a save, as in the other modes. closeEditor does nothing
+        // for another cell.
+        worksheet.closeEditor(element, false);
         element.innerHTML = td.innerHTML;
         const own = this.ownStyle.get(name)?.own ?? styleOf(element);
         element.style.whiteSpace = td.style.whiteSpace;
@@ -133,7 +136,10 @@ export class MovedText {
     /** The cell (x, y) of the window shows no value, as a cell that a merged range hides. Its value does not change. */
     clear(x: number, y: number) {
         this.moved.set(getColumnNameFromId([x, y]), null);
-        this.worksheet.records[y][x].element.innerHTML = '';
+        const { element } = this.worksheet.records[y][x];
+        // As move does
+        this.worksheet.closeEditor(element, false);
+        element.innerHTML = '';
     }
 
     /**

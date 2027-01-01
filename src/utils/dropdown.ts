@@ -1,5 +1,6 @@
 import { createId } from './ids.js';
 import { getPopupSide } from './position.js';
+import { onPressOutside } from './pressOutside.js';
 
 /** The smallest height in pixels of a list that scrolls because it fits on neither side of its header. */
 const minHeight = 60;
@@ -86,6 +87,9 @@ export class Dropdown {
 
     // The list
     private readonly content: HTMLElement;
+
+    /** Stops listening for a press outside of the open control. */
+    private stopListening: (() => void) | null = null;
 
     // The items, in the order of the list
     private items: Item[] = [];
@@ -251,8 +255,11 @@ export class Dropdown {
 
         this.element.classList.add('jdropdown-focus');
         this.header.setAttribute('aria-expanded', 'true');
-        document.addEventListener('mousedown', this.pressOutside, true);
-        document.addEventListener('touchstart', this.pressOutside, true);
+        this.stopListening?.();
+        this.stopListening = onPressOutside(
+            (path) => path.includes(this.element),
+            () => this.close()
+        );
 
         this.openValues = this.getValue(true);
 
@@ -306,8 +313,8 @@ export class Dropdown {
      * @returns The chosen values, as a text with ; between them.
      */
     close(ignoreEvents?: boolean) {
-        document.removeEventListener('mousedown', this.pressOutside, true);
-        document.removeEventListener('touchstart', this.pressOutside, true);
+        this.stopListening?.();
+        this.stopListening = null;
 
         if (this.isOpened()) {
             this.element.classList.remove('jdropdown-focus');
@@ -629,12 +636,5 @@ export class Dropdown {
         }
 
         e.preventDefault();
-    };
-
-    /** A press outside the dropdown closes it. */
-    private pressOutside = (e: Event) => {
-        if (!e.composedPath().includes(this.element)) {
-            this.close();
-        }
     };
 }

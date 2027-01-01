@@ -1303,6 +1303,18 @@ export class Selection {
     }
 
     /**
+     * After rows or columns were hidden: the editor of a hidden cell detaches, and the tab stop leaves the hidden cells, also
+     * when a handler of the editor throws. The tab stop gets the focus when no editor is open.
+     */
+    leaveHidden() {
+        try {
+            this.worksheet.editor.settle();
+        } finally {
+            this.updateTabStop();
+        }
+    }
+
+    /**
      * The tab stop of the grid is the selected cell. When no cell is selected, or the row of the selected cell is not in
      * the table, for example after lazy loading, pagination, a search or deleteRow, the active cell stays the tab stop if it
      * is still in the table, else the first visible cell is the tab stop. When the focused cell left the table, or the table

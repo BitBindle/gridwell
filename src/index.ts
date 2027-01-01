@@ -3,6 +3,7 @@ import { setDictionary } from './utils/dictionary.js';
 
 import { createSpreadsheet } from './utils/factory.js';
 import { destroyEvents } from './events/index.js';
+import { forgetTouch } from './events/touch.js';
 
 import * as helpers from './utils/helpers.js';
 import version from './utils/version.js';
@@ -99,9 +100,14 @@ libraryBase.jspreadsheet.destroy = (
 
         // The size observer of the frozen rows holds the worksheet
         for (const worksheet of (element.spreadsheet as Spreadsheet).worksheets) {
+            // So do the listeners of an open dropdown, calendar or color picker
+            worksheet.editor.discard();
             worksheet.rowManager.stopFreeze();
             worksheet.rowSource?.stop();
         }
+
+        // So does the last touch
+        forgetTouch();
 
         element.spreadsheet = null;
         element.innerHTML = '';
