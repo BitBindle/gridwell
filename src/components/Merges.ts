@@ -570,6 +570,11 @@ export class Merges {
 
         const cell = getIdFromColumnName(cellName);
 
+        // A range that goes past the last row or column
+        if (!worksheet.records[cell[1] + (rowspan || 1) - 1]?.[cell[0] + (colspan || 1) - 1]) {
+            return 'Invalid merged properties';
+        }
+
         if (worksheet.options.mergeCells?.[cellName]) {
             if (worksheet.records[cell[1]][cell[0]].element.getAttribute('data-merged')) {
                 return 'Cell already merged';

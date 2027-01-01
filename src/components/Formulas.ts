@@ -1130,9 +1130,9 @@ export class Formulas {
             // A formula cell that a delete removed leaves the chain. Before, a change of a cell that it named threw, or
             // calculated the cell that then had its name.
             const removed = from.removed;
+            // The old names of the removed cells
+            const gone = new Set<string>();
             if (removed) {
-                // The old names of the removed cells
-                const gone = new Set<string>();
                 const other = removed.axis === 1 ? worksheet.headers.length : worksheet.options.data.length;
                 for (let k = removed.index; k < removed.index + removed.count; k++) {
                     for (let o = 0; o < other; o++) {
@@ -1168,6 +1168,8 @@ export class Formulas {
 
             // The formulas of the new cells calculate again at their positions, and get their place in the chain
             if (inserted) {
+                // The new cells that a formula named before, for example the first row after the table
+                const named: string[] = [];
                 const rows = inserted.axis === 1 ? [inserted.index, inserted.index + inserted.count] : [0, worksheet.options.data.length];
                 const columns = inserted.axis === 0 ? [inserted.index, inserted.index + inserted.count] : [0, worksheet.options.data[0]?.length || 0];
                 for (let j = rows[0]; j < Math.min(rows[1], worksheet.options.data.length); j++) {
@@ -1175,8 +1177,23 @@ export class Formulas {
                         if (worksheet.records[j]?.[i] && isFormula(worksheet.options.data[j][i])) {
                             worksheet.cells.showValue(i, j);
                         }
+                        const name = getColumnNameFromId([i, j]);
+                        if (this.chain[name] && ![undefined, null, ''].includes(worksheet.options.data[j][i] as string)) {
+                            named.push(name);
+                        }
                     }
                 }
+                this.showDependents(named);
+            }
+
+            // The undo of an insert keeps the formula texts, and a formula can name a removed cell that is outside the table now
+            if (removed && !removed.refErrors) {
+                this.showDependents(
+                    Object.keys(this.chain).filter((name) => {
+                        const [x, y] = getIdFromColumnName(name);
+                        return gone.has(name) && !worksheet.records[y]?.[x];
+                    })
+                );
             }
 
             // A delete shows the results that it changed already
