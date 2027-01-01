@@ -1,3 +1,5 @@
+import libraryBase from '../utils/libraryBase.js';
+import type { Editor } from '../components/Editor.js';
 import type { TargetEvent, Worksheet } from '../types/internal';
 
 /**
@@ -119,4 +121,22 @@ export function isCtrl(e: TargetEvent<KeyboardEvent | MouseEvent>) {
     } else {
         return e.ctrlKey;
     }
+}
+
+/** An edit: its editor, and the number of edits of this editor. */
+export type Edit = { editor: Editor; opens: number };
+
+/** The edit in the active worksheet, or null when no editor is open. */
+export function getEdit(): Edit | null {
+    const editor = libraryBase.jspreadsheet.current?.editor;
+    return editor?.isOpen() ? { editor, opens: editor.opens } : null;
+}
+
+/**
+ * Whether the edit `before` ended, and one of its event handlers opened an editor in the active worksheet. The key or the press
+ * that ended the edit is not for this editor.
+ */
+export function startsEdit(before: Edit | null) {
+    const now = getEdit();
+    return !!before && !!now && (now.editor !== before.editor || now.opens !== before.opens);
 }

@@ -1,5 +1,5 @@
 import libraryBase from '../utils/libraryBase.js';
-import { getElement, getIndex } from './helpers.js';
+import { getEdit, getElement, getIndex, startsEdit } from './helpers.js';
 import type { TargetEvent } from '../types/internal';
 
 /**
@@ -67,6 +67,7 @@ export function mouseDownControls(e: TargetEvent<MouseEvent>) {
 
     // A press on a worksheet makes it the active worksheet. A press outside the spreadsheets leaves no active worksheet.
     const previous = libraryBase.jspreadsheet.current;
+    const edit = getEdit();
     if (jssTable[0]) {
         if (previous !== jssTable[0].jssWorksheet) {
             if (previous) {
@@ -123,6 +124,10 @@ export function mouseDownControls(e: TargetEvent<MouseEvent>) {
 
         if (current.editor.isOpen()) {
             libraryBase.jspreadsheet.isMouseAction = false;
+            // The press ended an edit, and a handler opened the next editor: the focus stays in it
+            if (startsEdit(edit)) {
+                e.preventDefault();
+            }
         } else {
             libraryBase.jspreadsheet.isMouseAction = true;
         }

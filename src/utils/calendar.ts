@@ -97,6 +97,12 @@ export class Calendar {
     /** The options of the calendar, with their defaults. */
     readonly options: Required<Omit<CalendarOptions, 'value'>> & { value: string };
 
+    /** Whether the user removed the date. The calendar can have opened without one, for a text that is not a date. */
+    removed = false;
+
+    /** Whether the user typed in the input. */
+    private typed = false;
+
     /** The element of the calendar, which holds the grid and the buttons. Its position can be set. */
     readonly content: HTMLElement;
 
@@ -380,6 +386,7 @@ export class Calendar {
 
     /** Remove the date and close the calendar. */
     reset() {
+        this.removed = true;
         this.setValue('');
         this.close();
     }
@@ -400,6 +407,7 @@ export class Calendar {
             this.choose();
         } else {
             // The date that was typed is removed
+            this.removed = this.typed;
             this.setValue('');
         }
         this.close();
@@ -416,6 +424,7 @@ export class Calendar {
 
     /** Read the date that is typed in the input, and show its month. */
     private typeDate() {
+        this.typed = true;
         const parts = toDateParts(parseDate(this.element.value, this.options.format));
         if (parts && this.isOpened()) {
             this.cursor = {

@@ -1273,6 +1273,31 @@ the text of the search, and closes an open filter list. Before, a filter or a se
 cell does. Before, the other cell kept its input and lost its value on the screen. A second `openEditor` on the same cell
 changes nothing.
 
+## An editor without a change keeps the value of its cell
+
+When the user opens an editor and closes it without a change, the cell keeps its value, and no `onchange` occurs. Before, the
+save wrote the value as the editor gives it, for example `a &amp; b` for the HTML `a & b`, an ISO date for a date in another
+format, and `"true"` for `true`. `oneditionend` now gets the value of the cell then, for example `5` and not `"5"`, and an empty
+text and not `0` for an empty numeric cell. A calendar with the option `today` still gives an empty cell the day of today. A
+calendar without the option `time` keeps the time of a date when its day does not change. Enter and Tab in a calendar, and Enter in
+a color picker, choose the marked day or color, as before, also when the cell is empty or has another value.
+
+`oneditionend` now occurs after the end of the edit: `editor.isOpen()` is `false` and the cell has no class `editor`. So a
+handler can open another editor. This editor does not get the key that closed the one before, such as Enter or Tab, and it stays
+open after the press on a cell that closed the one before. This press then selects no cell.
+
+A handler of the save, for example `onchange`, can now delete the row of the editor, call `setData` or open another editor.
+Before, this threw an error. So can a handler of `oneditionstart`, which has then no editor for a deleted cell. When a handler of
+the save or of `oneditionstart` opens another editor during an `openEditor`, the editor of the handler stays open, and
+`openEditor` opens none.
+
+When a handler of the save throws, the edit now ends too, without `oneditionend`. When `closeEditor` of a custom editor throws,
+the editor stays open, as before. `oneditordetach` no longer occurs when a handler of the save moves or hides the cell. Escape no
+longer saves a custom editor that closes at the blur of its input.
+
+`orderBy` now sorts the row of an open editor by the text that its cell shows without the editor. Before, a text editor sorted
+it as an empty cell.
+
 ## The text of an open editor that an undo closes has its own undo step
 
 An `undo()` or a `redo()` of the application can take the row of an open editor out of the table, for example to another

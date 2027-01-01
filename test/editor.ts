@@ -1,7 +1,7 @@
 import { expect } from 'chai';
 import type { Dropdown } from '../src/utils/dropdown';
 
-import jspreadsheet, { type Jspreadsheet } from './support/jspreadsheet';
+import jspreadsheet, { type Jspreadsheet, type Worksheet } from './support/jspreadsheet';
 
 type DropdownElement = HTMLElement & { dropdown: Dropdown };
 
@@ -1624,5 +1624,638 @@ describe('a change of the cell of an open editor', () => {
         expect(detached).to.eql([[0, 0]]);
         expect(worksheet.editor.isOpen()).to.equal(false);
         expect([worksheet.getValue('A1'), worksheet.getCell('A1').textContent]).to.eql(['typed', 'typed']);
+    });
+});
+
+describe('The close of an editor', () => {
+    const tick = () => new Promise((resolve) => setTimeout(resolve));
+
+    const unchanged: [string, Jspreadsheet.Column, Jspreadsheet.CellValue][] = [
+        ['html', { type: 'html' }, 'a & b <br>'],
+        ['a date in another format', { type: 'calendar', options: { format: 'DD/MM/YYYY' } }, '05/03/2024'],
+        ['a date with a time in a column without the time', { type: 'calendar' }, '2024-03-05 10:11:12'],
+        ['a text with a carriage return', {}, 'a\r\nb'],
+        ['a boolean', {}, true],
+    ];
+    for (const [name, column, value] of unchanged) {
+        it(`keeps the value of the cell when the user changed nothing: ${name}`, () => {
+            const worksheet = jspreadsheet(root, { worksheets: [{ data: [[value]], columns: [column] }] })[0];
+            const cell = worksheet.getCell('A1') as HTMLTableCellElement;
+            worksheet.openEditor(cell);
+            worksheet.closeEditor(cell, true);
+            expect(worksheet.getData()).to.eql([[value]]);
+            expect(worksheet.history.canUndo()).to.equal(false);
+        });
+    }
+
+    describe('the calendar', () => {
+        function open(value: string, options: object) {
+            const worksheet = jspreadsheet(root, { worksheets: [{ data: [[value]], columns: [{ type: 'calendar', options }] }] })[0];
+            const cell = worksheet.getCell('A1') as HTMLTableCellElement;
+            worksheet.openEditor(cell);
+            return { worksheet, cell, shown: (cell.children[0] as HTMLInputElement).value };
+        }
+        const withToday = { today: true, time: true, format: 'YYYY-MM-DD HH24:MI' };
+
+        for (const how of ['Enter', 'Done', 'closeEditor'] as const) {
+            it(`saves the day of today that it opened with: ${how}`, () => {
+                const { worksheet, cell, shown } = open('', withToday);
+                if (how === 'Enter') {
+                    cell.children[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+                } else if (how === 'Done') {
+                    cell.querySelector<HTMLButtonElement>('.jcalendar-confirm')!.click();
+                } else {
+                    worksheet.closeEditor(cell, true);
+                }
+                expect(worksheet.editor.isOpen()).to.equal(false);
+                expect(shown).to.match(/^\d{4}-\d\d-\d\d \d\d:\d\d$/);
+                expect(worksheet.getValue('A1')).to.match(new RegExp(`^${shown}`));
+            });
+        }
+
+        it('keeps a value that the empty cell got while the calendar was open', () => {
+            const { worksheet, cell } = open('', withToday);
+            worksheet.setValue('A1', '2024-06-07');
+            worksheet.closeEditor(cell, true);
+            expect(worksheet.getValue('A1')).to.equal('2024-06-07');
+        });
+
+        it('removes a text that is not a date when the user types a date and removes it, and keeps it for Enter without a text', () => {
+            for (const typed of [false, true]) {
+                const { worksheet, cell } = open('unknown', { format: 'YYYY-MM-DD', readonly: false });
+                const input = cell.children[0] as HTMLInputElement;
+                for (const text of typed ? ['2024-03-05', ''] : []) {
+                    input.value = text;
+                    input.dispatchEvent(new Event('input', { bubbles: true }));
+                }
+                input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+                expect(worksheet.editor.isOpen()).to.equal(false);
+                expect(worksheet.getValue('A1')).to.equal(typed ? '' : 'unknown');
+                root.innerHTML = '';
+            }
+        });
+
+        for (const value of ['31.12.2024', '=B1', '2024-03-05']) {
+            it(`removes ${value} with the button Reset`, () => {
+                const { worksheet, cell } = open(value, { format: 'YYYY-MM-DD' });
+                cell.querySelector<HTMLButtonElement>('.jcalendar-reset')!.click();
+                expect(worksheet.editor.isOpen()).to.equal(false);
+                expect(worksheet.getValue('A1')).to.equal('');
+            });
+        }
+    });
+
+    it('sorts the row of an open editor by the text of its cell', () => {
+        const worksheet = jspreadsheet(root, { worksheets: [{ data: [['c'], ['a'], ['b']] }] })[0];
+        worksheet.openEditor(worksheet.getCell('A2') as HTMLTableCellElement);
+        worksheet.orderBy(0, 0);
+        expect(worksheet.getData()).to.eql([['a'], ['b'], ['c']]);
+        worksheet.setValue('A1', 'd');
+        worksheet.orderBy(0, 0);
+        expect(worksheet.getData()).to.eql([['b'], ['c'], ['d']]);
+    });
+
+    it('sorts the row of an open editor by the shown text of a new value', () => {
+        const source = [
+            { id: 1, name: 'Zed' },
+            { id: 2, name: 'Mid' },
+            { id: 3, name: 'Alp' },
+        ];
+        const worksheet = jspreadsheet(root, {
+            worksheets: [
+                {
+                    data: [
+                        [2, 'x'],
+                        [3, 'y'],
+                        [2, 'z'],
+                    ],
+                    columns: [{ type: 'dropdown', source }, { render: (cell) => (cell.textContent += '!') }],
+                },
+            ],
+        })[0];
+        worksheet.openEditor(worksheet.getCell('A2') as HTMLTableCellElement);
+        worksheet.setValue('A2', 1);
+        worksheet.orderBy(0, 0);
+        expect(worksheet.getColumnData(0)).to.eql([2, 2, 1]);
+        worksheet.openEditor(worksheet.getCell('B1') as HTMLTableCellElement);
+        worksheet.setValue('B1', 'zz');
+        expect(worksheet.editor.getCellText()).to.equal('zz!');
+    });
+
+    it('saves the date that onopen of the calendar sets', () => {
+        // The typings do not have the hooks of the calendar
+        const options: object = { onopen: (element: HTMLElement, calendar: { setValue: (date: string) => void }) => calendar.setValue('2024-06-07') };
+        for (const value of ['2024-03-05', '']) {
+            const worksheet = jspreadsheet(root, {
+                worksheets: [{ data: [[value]], columns: [{ type: 'calendar', options }] }],
+            })[0];
+            const cell = worksheet.getCell('A1') as HTMLTableCellElement;
+            worksheet.openEditor(cell);
+            worksheet.closeEditor(cell, true);
+            expect(worksheet.getValue('A1')).to.match(/^2024-06-07/);
+        }
+    });
+
+    it('stays open when closeEditor of a custom type throws, and can close later', () => {
+        const type = {
+            openEditor: (cell: HTMLElement) => {
+                cell.innerHTML = '<input>';
+            },
+            closeEditor: (cell: HTMLElement) => JSON.parse((cell.children[0] as HTMLInputElement).value) as string,
+        };
+        const worksheet = jspreadsheet(root, { worksheets: [{ data: [['a']], columns: [{ type }] }] })[0];
+        const cell = worksheet.getCell('A1') as HTMLTableCellElement;
+        worksheet.openEditor(cell);
+        (cell.children[0] as HTMLInputElement).value = '"b';
+        expect(() => worksheet.closeEditor(cell, true)).to.throw(SyntaxError);
+        expect(worksheet.editor.isOpen()).to.equal(true);
+        (cell.children[0] as HTMLInputElement).value = '"b"';
+        worksheet.closeEditor(cell, true);
+        expect(worksheet.editor.isOpen()).to.equal(false);
+        expect(worksheet.getValue('A1')).to.equal('b');
+    });
+
+    it('moves the tab stop from a hidden row when oneditordetach throws', () => {
+        const worksheet = jspreadsheet(root, {
+            worksheets: [{ data: [['a'], ['b']] }],
+            oneditordetach: () => {
+                throw new Error('handler');
+            },
+        })[0];
+        worksheet.updateSelectionFromCoords(0, 1, 0, 1);
+        worksheet.openEditor(worksheet.getCell('A2') as HTMLTableCellElement);
+        expect(() => worksheet.hideRow(1)).to.throw('handler');
+        expect(worksheet.getCell('A1').tabIndex).to.equal(0);
+    });
+
+    describe('the key that closes it', () => {
+        for (const type of ['text', 'calendar', 'dropdown'] as const) {
+            for (const [key, which] of [
+                ['Enter', 13],
+                ['Tab', 9],
+            ] as const) {
+                it(`does not go to an editor that a handler opens: ${key} in a ${type} editor`, async () => {
+                    const worksheet = jspreadsheet(root, {
+                        worksheets: [
+                            {
+                                data: [
+                                    ['', 'b'],
+                                    ['', 'd'],
+                                ],
+                                columns: [{ type, source: ['x'] }, {}],
+                            },
+                        ],
+                        oneditionend: (instance, cell, x) => {
+                            if (Number(x) === 0) {
+                                instance.openEditor(instance.getCell('B2')!);
+                            }
+                        },
+                    })[0];
+                    await tick();
+                    const press = () => {
+                        const event = new window.KeyboardEvent('keydown', { key, keyCode: which, which, bubbles: true, cancelable: true } as KeyboardEventInit);
+                        document.activeElement!.dispatchEvent(event);
+                        return event.defaultPrevented;
+                    };
+                    const cell = worksheet.getCell('A1') as HTMLTableCellElement;
+                    cell.dispatchEvent(new window.MouseEvent('mousedown', { bubbles: true, cancelable: true, buttons: 1, which: 1 }));
+                    document.body.dispatchEvent(new window.MouseEvent('mouseup', { bubbles: true }));
+                    worksheet.openEditor(cell);
+                    cell.querySelector<HTMLElement>('textarea, input')!.focus();
+                    // The browser does not add a line break or move the focus
+                    expect(press()).to.equal(true);
+                    expect(worksheet.editor.cell).to.equal(worksheet.getCell('B2'));
+                    expect(worksheet.selection.range).to.eql([0, 0, 0, 0]);
+                    press();
+                    expect(worksheet.editor.isOpen()).to.equal(false);
+                    expect(worksheet.getValue('B2')).to.equal('d');
+                });
+            }
+        }
+    });
+
+    it('opens one editor when a handler of the save opens one during an openEditor', () => {
+        const ended: string[] = [];
+        const worksheet = jspreadsheet(root, {
+            worksheets: [{ data: [['a', 'b', 'c']] }],
+            oneditionend: (instance, cell, x, y, value) => {
+                ended.push(`${value}`);
+                if (value === 'bad') {
+                    instance.openEditor(cell as HTMLTableCellElement);
+                }
+            },
+        })[0];
+        const [first, second] = ['A1', 'B1'].map((name) => worksheet.getCell(name) as HTMLTableCellElement);
+        worksheet.openEditor(first);
+        (first.children[0] as HTMLTextAreaElement).value = 'bad';
+        worksheet.openEditor(second);
+        // The editor of the handler stays
+        expect(worksheet.editor.cell).to.equal(first);
+        expect(root.querySelectorAll('td.editor').length).to.equal(1);
+        (first.children[0] as HTMLTextAreaElement).value = 'good';
+        worksheet.openEditor(second);
+        expect(worksheet.editor.cell).to.equal(second);
+        expect(root.querySelectorAll('td.editor').length).to.equal(1);
+        expect(ended).to.eql(['bad', 'good']);
+    });
+
+    it('opens the editor of the cell where a handler of the save moved it, and none for a deleted cell', () => {
+        for (const [change, opened] of [
+            [(worksheet: Worksheet) => worksheet.insertRow(1, 0, true), 'A3'],
+            [(worksheet: Worksheet) => worksheet.deleteRow(1), null],
+        ] as const) {
+            const worksheet = jspreadsheet(root, { worksheets: [{ data: [['a'], ['b']] }], onchange: (instance) => change(instance as Worksheet) })[0];
+            const [first, second] = ['A1', 'A2'].map((name) => worksheet.getCell(name) as HTMLTableCellElement);
+            worksheet.openEditor(first);
+            (first.children[0] as HTMLTextAreaElement).value = 'typed';
+            worksheet.openEditor(second);
+            expect(worksheet.editor.cell).to.equal(opened && worksheet.getCell(opened));
+            if (opened) {
+                (second.children[0] as HTMLTextAreaElement).value = 'next';
+                worksheet.closeEditor(second, false);
+            }
+            expect(root.querySelectorAll('td.editor').length).to.equal(0);
+            root.innerHTML = '';
+        }
+    });
+
+    for (const [name, change, opened] of [
+        ['opens another editor', (worksheet: Worksheet) => worksheet.openEditor(worksheet.getCell('B1') as HTMLTableCellElement), 'B1'],
+        ['inserts a row', (worksheet: Worksheet) => worksheet.insertRow(1, 0, true), 'A3'],
+        ['moves the row', (worksheet: Worksheet) => worksheet.moveRow(1, 0), 'A1'],
+        ['deletes the row', (worksheet: Worksheet) => worksheet.deleteRow(1), null],
+        ['gives new data', (worksheet: Worksheet) => worksheet.setData([['x'], ['y']]), null],
+    ] as const) {
+        it(`opens one editor or none when an oneditionstart handler ${name}`, () => {
+            let armed = true;
+            const worksheet = jspreadsheet(root, {
+                worksheets: [
+                    {
+                        data: [
+                            ['a', 'b'],
+                            ['c', 'd'],
+                        ],
+                    },
+                ],
+                oneditionstart: (instance) => {
+                    if (armed) {
+                        armed = false;
+                        change(instance as Worksheet);
+                    }
+                },
+            })[0];
+            const before = worksheet.getData();
+            worksheet.openEditor(worksheet.getCell('A2') as HTMLTableCellElement);
+            const { cell } = worksheet.editor;
+            expect(cell).to.equal(opened && worksheet.getCell(opened));
+            expect(root.querySelectorAll('td.editor').length).to.equal(cell ? 1 : 0);
+            if (cell) {
+                const text = name === 'opens another editor' ? 'b' : 'c';
+                expect((cell.children[0] as HTMLTextAreaElement).value).to.equal(text);
+                worksheet.closeEditor(cell, true);
+                expect(cell.textContent).to.equal(text);
+            }
+            expect(worksheet.editor.isOpen()).to.equal(false);
+            if (name === 'opens another editor') {
+                expect(worksheet.getData()).to.eql(before);
+            }
+        });
+    }
+
+    it('keeps the editor that a handler opens after a press on another cell', async () => {
+        const worksheet = jspreadsheet(root, {
+            worksheets: [{ data: [['a', 'b', 'c']] }],
+            oneditionend: (instance, cell, x) => {
+                if (Number(x) === 0) {
+                    instance.openEditor(instance.getCell('B1')!);
+                }
+            },
+        })[0];
+        await tick();
+        const press = (name: string) => {
+            const event = new window.MouseEvent('mousedown', { bubbles: true, cancelable: true, buttons: 1, which: 1 } as MouseEventInit);
+            worksheet.getCell(name)!.dispatchEvent(event);
+            document.body.dispatchEvent(new window.MouseEvent('mouseup', { bubbles: true }));
+            return event.defaultPrevented;
+        };
+        press('A1');
+        worksheet.openEditor(worksheet.getCell('A1') as HTMLTableCellElement);
+        // The browser does not move the focus out of the new editor
+        expect(press('C1')).to.equal(true);
+        expect(worksheet.editor.cell).to.equal(worksheet.getCell('B1'));
+        expect(press('C1')).to.equal(false);
+        expect(worksheet.editor.isOpen()).to.equal(false);
+        expect(worksheet.selection.range).to.eql([2, 0, 2, 0]);
+    });
+
+    for (const [name, change] of [
+        ['deletes the row of', (worksheet: Worksheet) => worksheet.deleteRow(1)],
+        ['hides the column of', (worksheet: Worksheet) => worksheet.hideColumn(0)],
+        ['gives new data instead of', (worksheet: Worksheet) => worksheet.setData([['x', 'y'], ['z']])],
+    ] as const) {
+        it(`gives the focus to another cell when a handler of the save ${name} the cell`, async () => {
+            const worksheet = jspreadsheet(root, {
+                worksheets: [{ data: [['a', 'b'], ['c', 'd'], ['e']] }],
+                onchange: (instance) => change(instance as Worksheet),
+            })[0];
+            await tick();
+            const cell = worksheet.getCell('A2') as HTMLTableCellElement;
+            cell.dispatchEvent(new window.MouseEvent('mousedown', { bubbles: true, cancelable: true, buttons: 1, which: 1 } as MouseEventInit));
+            document.body.dispatchEvent(new window.MouseEvent('mouseup', { bubbles: true }));
+            worksheet.openEditor(cell);
+            (cell.children[0] as HTMLTextAreaElement).value = 'typed';
+            worksheet.closeEditor(cell, true);
+            await tick();
+            expect(worksheet.tbody.querySelectorAll('td[tabindex="0"]').length).to.equal(1);
+            expect(document.activeElement).to.equal(worksheet.tbody.querySelector('td[tabindex="0"]'));
+        });
+    }
+
+    it('leaves the focus to an input outside the grid when a handler of the save hides the cell', async () => {
+        const worksheet = jspreadsheet(root, {
+            worksheets: [{ data: [['a'], ['b']] }],
+            onchange: (instance) => instance.hideRow(1),
+        })[0];
+        await tick();
+        worksheet.updateSelectionFromCoords(0, 1, 0, 1);
+        const cell = worksheet.getCell('A2') as HTMLTableCellElement;
+        worksheet.openEditor(cell);
+        (cell.children[0] as HTMLTextAreaElement).value = 'typed';
+        const input = document.createElement('input');
+        document.body.appendChild(input);
+        const focused: (EventTarget | null)[] = [];
+        document.addEventListener('focusin', ({ target }) => focused.push(target), { once: true });
+        input.focus();
+        await tick();
+        expect(worksheet.getValue('A2')).to.equal('typed');
+        expect(focused).to.eql([input]);
+        expect(document.activeElement).to.equal(input);
+        expect(worksheet.getCell('A1').tabIndex).to.equal(0);
+        input.remove();
+    });
+
+    for (const [name, methods] of [
+        ['no closeEditor', {}],
+        ['a closeEditor that gives its value', { closeEditor: (cell: HTMLElement) => (cell.children[0] as HTMLInputElement).value }],
+    ] as const) {
+        for (const save of [true, false]) {
+            it(`closes a custom editor with ${name} that saves with setValue at its blur, ${save ? 'with' : 'without'} a save`, () => {
+                const ended: unknown[] = [];
+                const type: Jspreadsheet.CustomEditor = {
+                    createCell: (cell, value) => {
+                        cell.textContent = String(value);
+                        return cell;
+                    },
+                    updateCell: (cell, value) => {
+                        cell.textContent = String(value);
+                        return undefined;
+                    },
+                    openEditor: (cell, value, x, y, instance) => {
+                        const input = document.createElement('input');
+                        input.value = String(value);
+                        cell.replaceChildren(input);
+                        input.onblur = () => {
+                            instance.setValue(cell as HTMLTableCellElement, input.value);
+                            instance.closeEditor(cell as HTMLTableCellElement, true);
+                        };
+                        input.focus();
+                    },
+                    ...methods,
+                };
+                const worksheet = jspreadsheet(root, {
+                    worksheets: [{ data: [['a'], ['b']], columns: [{ type }] }],
+                    oneditionend: (instance, cell, x, y, value) => ended.push(value),
+                })[0];
+                const cell = worksheet.getCell('A1') as HTMLTableCellElement;
+                worksheet.openEditor(cell);
+                (cell.children[0] as HTMLInputElement).value = 'typed';
+                worksheet.closeEditor(cell, save);
+                expect(worksheet.editor.isOpen()).to.equal(false);
+                expect(worksheet.getValue('A1')).to.equal('typed');
+                expect(cell.textContent).to.equal('typed');
+                expect(ended).to.eql([save ? 'typed' : undefined]);
+            });
+        }
+    }
+
+    it('keeps the editor that a handler of the save opens in the same cell after another one', () => {
+        let count = 0;
+        const worksheet = jspreadsheet(root, {
+            worksheets: [{ data: [['a'], ['b']] }],
+            onchange: (instance) => {
+                if (!count++) {
+                    instance.openEditor(instance.getCell('A2')!);
+                    instance.openEditor(instance.getCell('A1')!);
+                }
+            },
+        })[0];
+        const cell = worksheet.getCell('A1') as HTMLTableCellElement;
+        worksheet.openEditor(cell);
+        (cell.children[0] as HTMLTextAreaElement).value = 'typed';
+        worksheet.closeEditor(cell, true);
+        expect(worksheet.editor.cell).to.equal(cell);
+        expect(cell.classList.contains('editor')).to.equal(true);
+        worksheet.closeEditor(cell, true);
+        expect(worksheet.editor.isOpen()).to.equal(false);
+        expect(cell.children.length).to.equal(0);
+        expect(cell.textContent).to.equal('typed');
+    });
+
+    it('does not detach the editor during its save', () => {
+        let detached = 0;
+        const worksheet = jspreadsheet(root, {
+            worksheets: [{ data: [['a'], ['b']] }],
+            onchange: (instance) => {
+                instance.hideRow(1);
+            },
+            oneditordetach: () => {
+                detached++;
+            },
+        })[0];
+        const cell = worksheet.getCell('A2') as HTMLTableCellElement;
+        worksheet.openEditor(cell);
+        (cell.children[0] as HTMLTextAreaElement).value = 'typed';
+        worksheet.closeEditor(cell, true);
+        expect(detached).to.equal(0);
+        expect(worksheet.editor.isOpen()).to.equal(false);
+        expect(worksheet.getValue('A2')).to.equal('typed');
+    });
+
+    it('lets oneditionend open another editor', () => {
+        let next: HTMLTableCellElement | null = null;
+        const worksheet = jspreadsheet(root, {
+            worksheets: [{ data: [['a', 'b']] }],
+            oneditionend: (instance) => {
+                const cell = next;
+                next = null;
+                if (cell) {
+                    instance.openEditor(cell);
+                }
+            },
+        })[0];
+        const [first, second] = ['A1', 'B1'].map((name) => worksheet.getCell(name) as HTMLTableCellElement);
+        worksheet.openEditor(first);
+        next = second;
+        worksheet.closeEditor(first, true);
+        expect(worksheet.editor.cell).to.equal(second);
+        expect(second.classList.contains('editor')).to.equal(true);
+
+        // The same cell again
+        next = second;
+        (second.children[0] as HTMLTextAreaElement).value = 'typed';
+        worksheet.closeEditor(second, true);
+        expect(worksheet.editor.cell).to.equal(second);
+        worksheet.closeEditor(second, true);
+        expect(worksheet.editor.isOpen()).to.equal(false);
+        expect(worksheet.getData()).to.eql([['a', 'typed']]);
+    });
+
+    for (const [name, change, data] of [
+        ['deletes the row', (worksheet: Jspreadsheet.WorksheetInstance) => worksheet.deleteRow(0, 1), [['b']]],
+        ['loads new data', (worksheet: Jspreadsheet.WorksheetInstance) => worksheet.setData([['x'], ['y']]), [['x'], ['y']]],
+        ['opens another editor', (worksheet: Jspreadsheet.WorksheetInstance) => worksheet.openEditor(worksheet.getCell('A2')!), [['typed'], ['b']]],
+    ] as const) {
+        it(`closes when a handler of the save ${name}`, () => {
+            const ended: unknown[] = [];
+            const worksheet = jspreadsheet(root, {
+                worksheets: [{ data: [['a'], ['b']] }],
+                onchange: (instance) => change(instance),
+                oneditionend: (instance, cell, x, y, value) => ended.push(value),
+            })[0];
+            const cell = worksheet.getCell('A1') as HTMLTableCellElement;
+            worksheet.openEditor(cell);
+            (cell.children[0] as HTMLTextAreaElement).value = 'typed';
+            worksheet.closeEditor(cell, true);
+            expect(worksheet.getData()).to.eql(data);
+            expect(ended).to.eql(['typed']);
+            expect(worksheet.editor.cell).to.equal(name === 'opens another editor' ? worksheet.getCell('A2') : null);
+            expect(cell.classList.contains('editor')).to.equal(false);
+        });
+    }
+
+    for (const event of ['onbeforechange', 'onchange'] as const) {
+        for (const type of ['text', 'custom'] as const) {
+            it(`closes the ${type} editor when ${event} throws`, () => {
+                const custom = {
+                    openEditor: (cell: HTMLElement) => {
+                        cell.innerHTML = '<input>';
+                    },
+                    closeEditor: () => 'typed',
+                    updateCell: (cell: HTMLElement, value: unknown) => {
+                        cell.textContent = String(value);
+                        return undefined;
+                    },
+                };
+                const worksheet = jspreadsheet(root, {
+                    worksheets: [{ data: [['a'], ['b']], columns: [{ type: type === 'custom' ? custom : 'text' }] }],
+                    [event]: () => {
+                        throw new Error('handler');
+                    },
+                })[0];
+                const cell = worksheet.getCell('A1') as HTMLTableCellElement;
+                worksheet.openEditor(cell);
+                (cell.children[0] as HTMLInputElement).value = 'typed';
+                expect(() => worksheet.closeEditor(cell, true)).to.throw('handler');
+                expect(worksheet.editor.isOpen()).to.equal(false);
+                expect(worksheet.tbody.querySelectorAll('td[tabindex="0"]').length).to.equal(1);
+                expect(cell.className).to.not.contain('edit');
+                expect(cell.textContent).to.equal(event === 'onchange' ? 'typed' : 'a');
+                worksheet.openEditor(worksheet.getCell('A2') as HTMLTableCellElement);
+                expect(worksheet.editor.cell).to.equal(worksheet.getCell('A2'));
+            });
+        }
+    }
+
+    it('opens the editor of a color cell with a number', () => {
+        const worksheet = jspreadsheet(root, {
+            worksheets: [{ data: [[5]], columns: [{ type: 'color' }] }],
+        })[0];
+        const cell = worksheet.getCell('A1') as HTMLTableCellElement;
+        worksheet.openEditor(cell);
+        expect(worksheet.editor.cell).to.equal(cell);
+        worksheet.closeEditor(cell, true);
+        expect(worksheet.getData()).to.eql([[5]]);
+    });
+
+    for (const [name, hide] of [
+        ['hideRow', (worksheet: Jspreadsheet.WorksheetInstance) => worksheet.hideRow(1)],
+        ['hideColumn', (worksheet: Jspreadsheet.WorksheetInstance) => worksheet.hideColumn(1)],
+        ['setWidth', (worksheet: Jspreadsheet.WorksheetInstance) => worksheet.setWidth(1, 0)],
+    ] as const) {
+        it(`gives the focus to a cell after ${name} hides the cell of the editor`, async () => {
+            const worksheet = jspreadsheet(root, {
+                worksheets: [
+                    {
+                        data: [
+                            ['a', 'b'],
+                            ['c', 'd'],
+                        ],
+                    },
+                ],
+            })[0];
+            await tick();
+            const cell = worksheet.getCell('B2') as HTMLTableCellElement;
+            cell.dispatchEvent(new window.MouseEvent('mousedown', { bubbles: true, cancelable: true, buttons: 1, which: 1 }));
+            document.body.dispatchEvent(new window.MouseEvent('mouseup', { bubbles: true }));
+            worksheet.openEditor(cell);
+            (cell.children[0] as HTMLTextAreaElement).focus();
+            hide(worksheet);
+            await tick();
+            expect(worksheet.editor.isOpen()).to.equal(false);
+            const active = document.activeElement as HTMLElement;
+            expect(active.tagName).to.equal('TD');
+            expect([active.tabIndex, active === cell]).to.eql([0, false]);
+        });
+    }
+
+    for (const merge of ['setMerge', 'replaceMerges'] as const) {
+        it(`closes the editor of a cell that ${merge} hides from above the window of the row source mode`, () => {
+            const worksheet = jspreadsheet(root, {
+                worksheets: [
+                    {
+                        columns: [{}, {}],
+                        tableOverflow: true,
+                        tableHeight: '200px',
+                        rowSource: { count: 200, buffer: 10, row: (y) => [`a${y}`, `b${y}`] },
+                    },
+                ],
+            })[0];
+            worksheet.scrollToRow(100);
+            const y = worksheet.rowWindow()![0];
+            expect(y).to.be.greaterThan(60);
+            const cell = worksheet.getCellFromCoords(0, y) as HTMLTableCellElement;
+            worksheet.openEditor(cell);
+            (cell.children[0] as HTMLTextAreaElement).value = 'typed';
+            if (merge === 'setMerge') {
+                worksheet.setMerge('A50', 2, 100);
+            } else {
+                worksheet.replaceMerges({ A50: [2, 100] });
+            }
+            expect(worksheet.editor.isOpen()).to.equal(false);
+            expect(cell.textContent).to.equal('a49');
+            expect(worksheet.getValueFromCoords(0, y)).to.equal(`a${y}`);
+        });
+    }
+
+    it('closes the editor of a cell that a merged range with a frozen first row hides', () => {
+        const worksheet = jspreadsheet(root, {
+            worksheets: [
+                {
+                    columns: [{}, {}],
+                    freezeRows: 2,
+                    tableOverflow: true,
+                    tableHeight: '200px',
+                    rowSource: { count: 200, buffer: 10, row: (y) => [`a${y}`, `b${y}`] },
+                },
+            ],
+        })[0];
+        worksheet.scrollToRow(100);
+        const y = worksheet.rowWindow()![0];
+        const cell = worksheet.getCellFromCoords(0, y) as HTMLTableCellElement;
+        worksheet.openEditor(cell);
+        worksheet.setMerge('A2', 1, 199);
+        expect(worksheet.editor.isOpen()).to.equal(false);
+        expect(cell.textContent).to.equal('');
+        expect(worksheet.getValueFromCoords(0, y)).to.equal(`a${y}`);
     });
 });
