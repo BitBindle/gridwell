@@ -1282,3 +1282,28 @@ describe('An action that removes a merged range keeps the selection of the user 
         expect([worksheet.getCell('A1').textContent, worksheet.getCell('B1').textContent]).to.eql(['a1', 'x']);
     });
 });
+
+describe('setMerge past the last row or column', () => {
+    it('merges nothing and tells why', () => {
+        const messages: string[] = [];
+        const [worksheet] = jspreadsheet(root, {
+            worksheets: [
+                {
+                    data: [
+                        [1, 2],
+                        [3, 4],
+                    ],
+                },
+            ],
+            alert: (message) => void messages.push(message),
+        });
+        worksheet.setMerge('A1', 1, 3);
+        worksheet.setMerge('B1', 2, 1);
+        worksheet.setMerge('D9', 2, 2);
+        expect(messages).to.eql(Array.from({ length: 3 }, () => 'Invalid merged properties'));
+        expect(worksheet.getMerge()).to.eql({});
+        expect(worksheet.history.canUndo()).to.equal(false);
+        worksheet.setMerge('A1', 2, 2);
+        expect(worksheet.getMerge('A1')).to.eql([2, 2]);
+    });
+});

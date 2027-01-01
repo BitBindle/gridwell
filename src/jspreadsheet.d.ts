@@ -2675,7 +2675,7 @@ declare namespace jspreadsheet {
         /**
          * Move a column.
          *
-         * This method returns false if the "This action will destroy any existing merged cells. Are you sure?" dialog receives a negative response.
+         * This method returns false if the "This action will destroy any existing merged cells. Are you sure?" dialog receives a negative response. It also returns false, and changes nothing, when the table does not have one of the two places.
          * @param o - Column index.
          * @param d - New column index.
          */
@@ -2684,7 +2684,7 @@ declare namespace jspreadsheet {
         /**
          * Move a row.
          *
-         * This method returns false if the "This action will destroy any existing merged cells. Are you sure?" or "This action will clear your search results. Are you sure?" dialogs receive a negative response.
+         * This method returns false if the "This action will destroy any existing merged cells. Are you sure?" or "This action will clear your search results. Are you sure?" dialogs receive a negative response. It also returns false, and changes nothing, when the table does not have one of the two places.
          * @param o - Row index.
          * @param d - New row index.
          */
@@ -3026,7 +3026,7 @@ declare namespace jspreadsheet {
         setHeight: (row: number, height: number) => void;
 
         /**
-         * Merge cells.
+         * Merge cells. It merges nothing, and shows a message, when the range goes past the last row or column, or crosses another merged range.
          * @param cellName - Name of a cell. If it is a falsy value, this method merges the selected cells in the table and ignores all parameters of this method.
          * @param colspan - Number of columns this merge occupies.
          * @param rowspan - Number of rows this merge occupies.

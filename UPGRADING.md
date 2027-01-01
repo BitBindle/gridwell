@@ -1371,3 +1371,26 @@ own value. Now:
 The paste knows the covered cells of a copy from a worksheet of the same page, also when an `oncopy` handler gives a text with as
 many rows and columns. Of another text, for example of an `onbeforepaste` handler, only the empty values have no effect on a
 covered cell.
+
+## Calls for places outside the table change nothing
+
+- `moveRow` and `moveColumn` return `false` and change nothing when the table does not have one of the two places. Before, they
+  threw an error, and `moveRow` left the rows in a wrong state.
+- `setMerge` shows the message "Invalid merged properties" and merges nothing when the range goes past the last row or column, as
+  in the row source mode. Before, it threw an error.
+
+## Formulas of hidden columns, and of cells that an insert adds
+
+- A formula in a column with the type `hidden` shows its result from the build, and calculates when a cell that it names changes.
+  Before, its cell had the text of the formula until another formula named it or its value changed. `getValue`, `getData` and the
+  other methods with `processed: true` give the result now, and the mask of the column applies. So `onbeforeformula` and a
+  `formulaEngine` of the application get the formulas of hidden columns too.
+- A formula that names a cell after the last row or column calculates when `insertRow` or `insertColumn` adds this cell with a
+  value, and when an undo removes it.
+- The undo of an insert in the middle of a range, such as `A1:A3`, gives its formula the result of the old range again. Before, the
+  formula kept the result with the new cell.
+
+## The undo of deleteColumn keeps the state of the cells
+
+The cells of the column have their class names again: they are read-only when they were before, and a dropdown cell has its arrow,
+a cell with a comment its marker, and a sorted column the arrow of its header. The classes of `options.classes` come back too.

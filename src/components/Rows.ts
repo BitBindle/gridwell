@@ -609,6 +609,11 @@ export class Rows {
             return;
         }
 
+        // A row outside the table moves nothing
+        if (!worksheet.rows[Number(o)] || !worksheet.rows[Number(d)]) {
+            return false;
+        }
+
         // The merged ranges that have the row, or that the row goes into, are removed. The other ranges stay and move with
         // their cells.
         const crossed = [...new Set([...worksheet.merges.isRowMerged(o), ...worksheet.merges.isRowMerged(d, Number(o) > Number(d) ? 1 : 0)])];
