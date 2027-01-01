@@ -1313,3 +1313,18 @@ rows, or change the same cell again. An undo then wrote to another cell, or gave
 - An `onbeforechange` handler can also move or delete the cell. The value then goes to the moved cell, and a deleted cell gets
   none. Before, the value went to the cell at the old place, or the change threw an error. The other values of a list or a paste
   go to the places that the action gave them.
+
+## The formulas of the row source mode have the right results after a load and a scroll
+
+The rows that come in the window together, and the columns of the column window, now get all their values before their cells are
+created. Before, a formula did not find the values of the rows that were added after it, for example in the first load.
+
+- `rowSource.row` gives the values of all new rows before the first `oncreaterow`, `oncreatecell` and `rowSource.height` of these
+  rows. Before, each row had its calls after its values. The new rows are now created from the first one to the last one.
+- When a cell comes in the window, or `refreshRows` gives it a new value, the formulas of the other rows that name it calculate
+  again, and their cells render again. When such a formula would now miss more values than in its last calculation, directly or
+  through other formulas, because cells left the window, it keeps its result. With a `formulaEngine` of the application, only the
+  cells that the formula names itself count.
+- A checkbox or radio column has its booleans before the first formula calculates, also for values such as the text `"true"`.
+- A formula uses the results that the other cells show. So a running balance stays right when its first rows leave the window
+  and when a scroll up brings back rows before it, and each of its formulas calculates once, with one `onbeforeformula`.

@@ -1,5 +1,4 @@
 import { ColumnLayout } from '../utils/columnLayout.js';
-import { getIdFromColumnName } from '../utils/internalHelpers.js';
 import { toGrid, toScreen, zoomOf } from '../utils/zoom.js';
 import type jspreadsheet from '../jspreadsheet';
 import type { Worksheet } from '../types/internal';
@@ -396,7 +395,7 @@ export class ColumnSource {
                 worksheet.cols[x].colElement.remove();
             }
             worksheet.selection.forgetRemoved();
-            this.dropChain(new Set(removed));
+            worksheet.formulas.drop(0, new Set(removed));
         }
         // The columns left of the kept columns go after the left spacer, the others before the right spacer
         const keptFrom = Math.max(from, oldFrom);
@@ -430,15 +429,23 @@ export class ColumnSource {
             (x) => worksheet.cols[x].colElement
         );
         if (added.length) {
+            // All values before the cells, so that the formulas find them
             for (const y of rows) {
-                const row = worksheet.rows[y];
                 const given = source.values(y, added);
+                const data = worksheet.options.data[y];
+                for (const x of added) {
+                    data[x] = worksheet.cells.toData(x, given?.[x]);
+                }
+            }
+        }
+        let selected = false;
+        worksheet.formulas.attach(0, added, () => {
+            for (const y of added.length ? rows : []) {
+                const row = worksheet.rows[y];
                 const data = worksheet.options.data[y];
                 const rightSpacer = row.element.lastElementChild!;
                 const anchor = kept ? worksheet.records[y][keptFrom].element : rightSpacer;
                 insertColumns(row.element, addedLeft, addedRight, anchor, rightSpacer, (x) => {
-                    const value = given?.[x];
-                    data[x] = value === undefined || value === null ? '' : value;
                     const element = worksheet.rowManager.createRecord(y, x, data[x]);
                     // A cell of a hidden column is hidden
                     if (worksheet.headers[x].style.display === 'none') {
@@ -457,8 +464,8 @@ export class ColumnSource {
                     }
                 }
             }
-        }
-        const selected = source.applyMerges();
+            selected = source.applyMerges();
+        });
         if (added.length) {
             const ranges = runs(added.sort((a, b) => a - b));
             for (const y of selected ? [] : rows) {
@@ -470,17 +477,6 @@ export class ColumnSource {
             }
         }
         source.updateTabStop();
-    }
-
-    /** Remove the formula cells of removed columns from the formula chain. Their formulas add them again when they show. */
-    private dropChain(columns: Set<number>) {
-        const chain = this.worksheet.formulas.chain;
-        for (const name of Object.keys(chain)) {
-            chain[name] = chain[name].filter((dependent) => !columns.has(getIdFromColumnName(dependent)[0]));
-            if (!chain[name].length) {
-                delete chain[name];
-            }
-        }
     }
 
     /**

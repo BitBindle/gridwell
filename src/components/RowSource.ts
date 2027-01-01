@@ -331,11 +331,9 @@ export class RowSource {
         worksheet.options.data = new Array(this.count);
         worksheet.tbody.innerHTML = '';
         this.texts.reset();
+        worksheet.formulas.resetResults();
         this.columns?.start();
-        for (let y = 0; y < this.frozenCount(); y++) {
-            this.attachRow(y);
-            worksheet.tbody.appendChild(worksheet.rows[y].element);
-        }
+        worksheet.tbody.appendChild(this.createFrozenRows());
         worksheet.tbody.appendChild(this.top);
         worksheet.tbody.appendChild(this.bottom);
         worksheet.table.addEventListener('focusout', this.onFocusOut);
@@ -417,22 +415,48 @@ export class RowSource {
         (tr.firstChild as HTMLElement).style.height = `${height}px`;
     }
 
-    /** Make the record of row y from the values of the application. */
-    private attachRow(y: number) {
+    /**
+     * Get the values of rows from the application. All rows that come in together get their values before attachRow makes their
+     * records, so that their formulas find the values of each other.
+     */
+    private loadRows(rows: number[]) {
         const worksheet = this.worksheet;
         const columns = worksheet.headers.length;
         // With a column window, the values and the record of the row have items only for the frozen columns and the window
         const list = this.columns?.attachedColumns();
-        const given = this.values(y, list);
-        const data: jspreadsheet.CellValue[] = new Array(columns);
         // Index loops: an iterator makes a result object for each cell, and each scroll step attaches many rows
         const count = list ? list.length : columns;
-        for (let i = 0; i < count; i++) {
-            const x = list ? list[i] : i;
-            const value = given ? given[x] : undefined;
-            data[x] = value === undefined || value === null ? '' : value;
+        for (const y of rows) {
+            const given = this.values(y, list);
+            const data: jspreadsheet.CellValue[] = new Array(columns);
+            for (let i = 0; i < count; i++) {
+                const x = list ? list[i] : i;
+                data[x] = worksheet.cells.toData(x, given ? given[x] : undefined);
+            }
+            worksheet.options.data[y] = data;
         }
-        worksheet.options.data[y] = data;
+    }
+
+    /** Make the records of the frozen rows. */
+    private createFrozenRows() {
+        const fragment = document.createDocumentFragment();
+        const rows = Array.from({ length: this.frozenCount() }, (_, y) => y);
+        this.loadRows(rows);
+        this.worksheet.formulas.attach(1, rows, () => {
+            for (const y of rows) {
+                this.attachRow(y);
+                fragment.appendChild(this.worksheet.rows[y].element);
+            }
+        });
+        return fragment;
+    }
+
+    /** Make the record of row y from the values of loadRows. */
+    private attachRow(y: number) {
+        const worksheet = this.worksheet;
+        const list = this.columns?.attachedColumns();
+        const count = list ? list.length : worksheet.headers.length;
+        const data = worksheet.options.data[y];
         const row = worksheet.rowManager.create(y, data);
         // A cell of a hidden column is hidden
         const record = worksheet.records[y];
@@ -834,49 +858,42 @@ export class RowSource {
         }
         if (removed.size) {
             worksheet.selection.forgetRemoved();
+            worksheet.formulas.drop(1, removed);
         }
-        this.dropChain(removed);
         const added = this.missingRows(from, to);
-        // Each new row goes before the next row of the window with a record, else before the bottom spacer
-        let next: HTMLTableRowElement = this.bottom;
-        let bound = to + 1;
-        let fragment = document.createDocumentFragment();
-        for (let i = added.length - 1; i >= 0; i--) {
-            const y = added[i];
-            const after = this.nextAttached(y + 1, bound - 1);
-            if (after !== null) {
-                next.before(fragment);
-                fragment = document.createDocumentFragment();
-                next = worksheet.rows[after].element;
+        this.loadRows(added);
+        let selected = false;
+        worksheet.formulas.attach(1, added, () => {
+            // In order, because a formula often names the row above it
+            for (const y of added) {
+                this.attachRow(y);
             }
-            bound = y;
-            this.attachRow(y);
-            fragment.insertBefore(worksheet.rows[y].element, fragment.firstChild);
-        }
-        next.before(fragment);
-        this.from = from;
-        this.to = to;
-        const selected = this.applyMerges();
+            // Each new row goes before the next row of the window with a record, else before the bottom spacer
+            let next: HTMLTableRowElement = this.bottom;
+            let bound = to + 1;
+            let fragment = document.createDocumentFragment();
+            for (let i = added.length - 1; i >= 0; i--) {
+                const y = added[i];
+                const after = this.nextAttached(y + 1, bound - 1);
+                if (after !== null) {
+                    next.before(fragment);
+                    fragment = document.createDocumentFragment();
+                    next = worksheet.rows[after].element;
+                }
+                bound = y;
+                fragment.insertBefore(worksheet.rows[y].element, fragment.firstChild);
+            }
+            next.before(fragment);
+            this.from = from;
+            this.to = to;
+            selected = this.applyMerges();
+        });
         if (added.length) {
             this.decorate(ranges(added), selected);
         }
         // The end of the selection can be in a new row
         worksheet.selection.scheduleBorders();
         this.updateTabStop();
-    }
-
-    /** Remove the formula cells of removed rows from the formula chain. Their formulas add them again when they show. */
-    private dropChain(rows: Set<number>) {
-        if (!rows.size) {
-            return;
-        }
-        const chain = this.worksheet.formulas.chain;
-        for (const name of Object.keys(chain)) {
-            chain[name] = chain[name].filter((dependent) => !rows.has(getIdFromColumnName(dependent)[1]));
-            if (!chain[name].length) {
-                delete chain[name];
-            }
-        }
     }
 
     /** The table is the tab stop while the row of the active cell is outside the window, so the keys reach the grid. */
@@ -1263,13 +1280,23 @@ export class RowSource {
             if (focused) {
                 this.focusTable();
             }
-            delete worksheet.records[y];
-            this.attachRow(y);
-            old.replaceWith(worksheet.rows[y].element);
         }
-        const tabStop = worksheet.selection.activeCell;
-        worksheet.selection.forgetRemoved();
-        this.decorate(ranges(rows), this.applyMerges());
+        // After the saves of the editor, which the application can have in its values
+        this.loadRows(rows);
+        let tabStop = null as HTMLElement | null;
+        let selected = false;
+        worksheet.formulas.attach(1, rows, () => {
+            for (const y of rows) {
+                const old = worksheet.rows[y].element;
+                delete worksheet.records[y];
+                this.attachRow(y);
+                old.replaceWith(worksheet.rows[y].element);
+            }
+            tabStop = worksheet.selection.activeCell;
+            worksheet.selection.forgetRemoved();
+            selected = this.applyMerges();
+        });
+        this.decorate(ranges(rows), selected);
         // The tab stop can be another cell than the selected cell, for example when the selected cell is in a hidden row
         if (tabStop && worksheet.selection.activeCell === tabStop && !tabStop.isConnected) {
             worksheet.selection.updateTabStop(false);
@@ -1355,15 +1382,10 @@ export class RowSource {
         this.from = 0;
         this.to = -1;
         this.texts.reset();
+        worksheet.formulas.resetResults();
         // The frozen columns can change, for example with setFreeze
         this.columns?.start();
-        const frozen = this.frozenCount();
-        const frozenRows = document.createDocumentFragment();
-        for (let y = 0; y < frozen; y++) {
-            this.attachRow(y);
-            frozenRows.appendChild(worksheet.rows[y].element);
-        }
-        this.top.before(frozenRows);
+        this.top.before(this.createFrozenRows());
         const range = worksheet.selection.range;
         if (range) {
             range[1] = Math.min(range[1], count - 1);
@@ -1375,6 +1397,7 @@ export class RowSource {
             }
         }
         worksheet.accessibility.updateGridSize();
+        const frozen = this.frozenCount();
         this.setSpacer(this.top, 0);
         this.setSpacer(this.bottom, this.geometry().flow);
         this.keepRowAtTop(Math.min(view.first, count - 1), view.within, true);

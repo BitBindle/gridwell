@@ -1213,3 +1213,203 @@ describe('The editor in refreshRows and resetRows', () => {
         expect(frozen()).to.eql(['0', '1']);
     });
 });
+
+describe('The formulas of the row source mode', () => {
+    /** The results in column B of the rows. */
+    const shown = (worksheet: Worksheet, rows: number[]) => rows.map((y) => worksheet.records[y][1].element.textContent);
+
+    /** Each row has its number in column A, and the formula of its row, or an empty text, in column B. */
+    function load(formulas: Record<number, string>, options: Partial<Jspreadsheet.WorksheetOptions> = {}, source: Partial<Jspreadsheet.RowSource> = {}) {
+        const values: Record<number, number> = {};
+        const { worksheet } = build({ count: 1000, row: (y) => [values[y] ?? y + 1, formulas[y] ?? '', ''], ...source }, options);
+        return { worksheet, values };
+    }
+
+    for (const freezeRows of [0, 2]) {
+        it(`shows the results of formulas that name later and earlier rows, with ${freezeRows} frozen rows`, () => {
+            const { worksheet } = load({ 0: '=A3+1', 1: '=B1+1', 2: '=A2+1', 3: '=B5', 4: '=B1*2' }, { freezeRows });
+            expect(shown(worksheet, [0, 1, 2, 3, 4])).to.eql(['4', '5', '3', '8', '8']);
+            worksheet.resetRows();
+            expect(shown(worksheet, [0, 1, 2, 3, 4])).to.eql(['4', '5', '3', '8', '8']);
+        });
+    }
+
+    it('shows the results of the formulas in the rows that a scroll adds', () => {
+        const formulas: Record<number, string> = {};
+        for (let y = 1; y < 1000; y++) {
+            formulas[y] = `=A${y}+A${y + 1}`;
+        }
+        const { worksheet } = load(formulas);
+        for (const y of [30, 45, 500, 460]) {
+            worksheet.scrollToRow(y);
+            const [from, to] = worksheet.rowWindow()!;
+            const rows = Array.from({ length: to - from }, (_, i) => from + 1 + i);
+            expect(shown(worksheet, rows)).to.eql(rows.map((row) => `${2 * row + 1}`));
+        }
+    });
+
+    it('calculates a formula again when the cells that it names come in, and keeps a complete result', () => {
+        for (const freezeRows of [0, 1]) {
+            // The formula is in row 10 of the window, or in the frozen row
+            const row = freezeRows ? 0 : 10;
+            const { worksheet } = load({ [row]: '=A8+A14' }, { freezeRows }, { buffer: 5 });
+            const show = (y: number) => {
+                worksheet.scrollToRow(y);
+                return [!!worksheet.records[7], !!worksheet.records[13], ...shown(worksheet, [row])];
+            };
+            expect(show(5)).to.eql([true, false, '8']);
+            expect(show(10)).to.eql([true, true, '22']);
+            // Row 7 leaves the window, and comes back
+            expect(show(15)).to.eql([false, true, '22']);
+            expect(show(8)).to.eql([true, true, '22']);
+        }
+    });
+
+    it('calculates with the rows that come in also when another cell of the formula stays outside, for example in a hidden row', () => {
+        // A3 to A50 come in after the frozen row
+        const sum = `=${Array.from({ length: 49 }, (_, i) => `A${i + 2}`).join('+')}`;
+        const hidden = load({ 0: sum }, { freezeRows: 1 }, { count: 50, buffer: 60, runs: [{ first: 1, last: 1, hidden: true }] }).worksheet;
+        expect(shown(hidden, [0])).to.eql(['1272']);
+        hidden.resetRows();
+        expect(shown(hidden, [0])).to.eql(['1272']);
+
+        const { worksheet } = load({ 0: '=A500+A900+A3' }, { freezeRows: 1 });
+        const results = [0, 900, 500, 900].map((y) => {
+            worksheet.scrollToRow(y);
+            return shown(worksheet, [0])[0];
+        });
+        expect(results).to.eql(['3', '900', '500', '900']);
+    });
+
+    it('calculates again when a cell comes back with another value', () => {
+        const { worksheet, values } = load({ 0: '=A500' }, { freezeRows: 1 });
+        worksheet.scrollToRow(499);
+        expect(shown(worksheet, [0])).to.eql(['500']);
+        worksheet.scrollToRow(100);
+        values[499] = 7;
+        expect(shown(worksheet, [0])).to.eql(['500']);
+        worksheet.scrollToRow(499);
+        expect(shown(worksheet, [0])).to.eql(['7']);
+    });
+
+    it('calculates a running balance once for each row, with the results of the rows that left the window', () => {
+        const formulas: Record<number, string> = { 0: '=A1' };
+        for (let y = 1; y < 1000; y++) {
+            formulas[y] = `=B${y}+A${y + 1}`;
+        }
+        let calls = 0;
+        const { worksheet } = build(
+            { count: 1000, row: (y) => [y + 1, formulas[y], ''] },
+            {},
+            {
+                onbeforeformula: () => {
+                    calls++;
+                },
+            }
+        );
+        expect(calls).to.equal(21);
+        const sum = (y: number) => `${((y + 1) * (y + 2)) / 2}`;
+        for (let y = 15; y < 150; y += 15) {
+            worksheet.scrollToRow(y);
+        }
+        const [from, to] = worksheet.rowWindow()!;
+        expect(from).to.be.greaterThan(80);
+        expect(calls).to.equal(to + 1);
+        expect(shown(worksheet, [from, to])).to.eql([sum(from), sum(to)]);
+
+        // A change gives the rows after it the new balance
+        worksheet.setValueFromCoords(0, to - 2, to);
+        expect(shown(worksheet, [to - 3, to - 2, to - 1, to])).to.eql([sum(to - 3), `${+sum(to - 2) + 1}`, `${+sum(to - 1) + 1}`, `${+sum(to) + 1}`]);
+        worksheet.undo();
+        expect(shown(worksheet, [to])).to.eql([sum(to)]);
+    });
+
+    it('keeps the running balance of the rows that stay when a scroll up adds rows before them', () => {
+        const { worksheet } = build({ count: 1000, row: (y) => [y + 1, y ? `=B${y}+A${y + 1}` : '=A1', ''] });
+        for (let y = 15; y <= 150; y += 15) {
+            worksheet.scrollToRow(y);
+        }
+        const [from] = worksheet.rowWindow()!;
+        worksheet.scrollToRow(from);
+        const [newFrom, to] = worksheet.rowWindow()!;
+        expect(newFrom).to.be.lessThan(from);
+        expect(to).to.be.greaterThan(from + 5);
+        const sums = [from, from + 1, from + 5].map((y) => `${((y + 1) * (y + 2)) / 2}`);
+        expect(shown(worksheet, [from, from + 1, from + 5])).to.eql(sums);
+
+        // All rows are in the window again
+        worksheet.scrollToRow(0);
+        expect(shown(worksheet, [0, 1, 20])).to.eql(['1', '3', '231']);
+    });
+
+    it('keeps a result when a formula that it names comes back without all its values', () => {
+        const { worksheet } = load({ 0: '=B300', 299: '=A291+A299' }, { freezeRows: 1 }, { buffer: 5 });
+        worksheet.scrollToRow(294);
+        expect(shown(worksheet, [0])).to.eql(['590']);
+        worksheet.scrollToRow(600);
+        worksheet.scrollToRow(299);
+        expect([!!worksheet.records[290], !!worksheet.records[299]]).to.eql([false, true]);
+        expect(shown(worksheet, [0])).to.eql(['590']);
+    });
+
+    it('calculates with the booleans of the checkboxes and radios in later rows', () => {
+        for (const type of ['checkbox', 'radio'] as const) {
+            const rows = [
+                ['=C2+C3', '', ''],
+                ['', '', 'true'],
+                ['', '', 'false'],
+            ];
+            const { worksheet } = build({ count: 3, row: (y) => [...rows[y]] }, { columns: [{}, {}, { type }] });
+            const result = () => worksheet.records[0][0].element.textContent;
+            expect(result()).to.equal('1');
+            worksheet.resetRows();
+            expect(result()).to.equal('1');
+            rows[1][2] = 'false';
+            worksheet.refreshRows(0, 2);
+            expect(result()).to.equal('0');
+        }
+    });
+
+    it('calculates the formulas of a circle again when refreshRows opens it', () => {
+        const rows = [['=A3'], ['=A1+1'], ['=A1']];
+        const { worksheet } = build({ count: 3, row: (y) => [...rows[y], '', ''] });
+        const results = () => [0, 1, 2].map((y) => worksheet.records[y][0].element.textContent);
+        expect(results()).to.eql(['#ERROR', '#ERROR', '#ERROR']);
+        rows[2] = ['5'];
+        worksheet.refreshRows(2, 2);
+        expect(results()).to.eql(['5', '6', '5']);
+    });
+
+    it('calculates a formula that needs a row through another formula, also with the formula engine of the application', () => {
+        for (const formulaEngine of [undefined, engine]) {
+            const { worksheet } = build(
+                { count: 1000, row: (y) => (y === 0 ? ['=B1+1', '=A500', '=A1+1'] : [y + 1, '', '']) },
+                { freezeRows: 1 },
+                formulaEngine && { formulaEngine }
+            );
+            worksheet.scrollToRow(499);
+            expect([0, 1, 2].map((x) => worksheet.records[0][x].element.textContent)).to.eql(['501', '500', '502']);
+        }
+    });
+
+    /** An engine for formulas such as =A1+1, which reads the cells itself. */
+    function engine(instance: Jspreadsheet.WorksheetInstance, expression: string): number {
+        const [cell, number = 0] = expression.slice(1).split('+');
+        const value = instance.getValue(cell);
+        return (isNaN(Number(value)) ? engine(instance, `${value}`) : Number(value)) + Number(number);
+    }
+
+    it('keeps the cells that a formula needs when executeFormula calculates another one for its cell', () => {
+        const { worksheet } = load({ 0: '=A500' }, { freezeRows: 1 });
+        expect(worksheet.executeFormula('=A1+1', 1, 0)).to.equal(2);
+        worksheet.scrollToRow(499);
+        expect(shown(worksheet, [0])).to.eql(['500']);
+    });
+
+    it('calculates the formulas that name refreshed rows again', () => {
+        const { worksheet, values } = load({ 0: '=A3+1', 1: '=B1+1', 2: '=A3' });
+        values[2] = 50;
+        worksheet.refreshRows(2, 2);
+        expect(shown(worksheet, [0, 1, 2])).to.eql(['51', '52', '50']);
+    });
+});
