@@ -829,6 +829,12 @@ export class Columns {
                     numOfColumns = count - columnNumber;
                 }
 
+                // One column stays
+                let keepsLast = numOfColumns === count;
+                if (keepsLast) {
+                    numOfColumns--;
+                }
+
                 let removedColumns = [];
                 for (let i = 0; i < numOfColumns; i++) {
                     removedColumns.push(i + columnNumber);
@@ -854,12 +860,17 @@ export class Columns {
                     // An editor in a deleted column closes without a save. A handler of this can change the columns and the ranges.
                     const cols = worksheet.cols.slice(columnNumber, columnNumber + numOfColumns);
                     worksheet.editor.closeIn(0, columnNumber, columnNumber + numOfColumns - 1);
-                    const [first, left] = findLeft(cols, worksheet.cols, (col) => col.x);
-                    if (!left) {
+                    const [first, found] = findLeft(cols, worksheet.cols, (col) => col.x);
+                    if (!found) {
                         return false;
                     }
-                    if (worksheet.cols.length === 1) {
+                    keepsLast ||= worksheet.cols.length === found;
+                    const left = worksheet.cols.length === found ? found - 1 : found;
+                    // After the questions, so that a cancel logs nothing
+                    if (keepsLast && worksheet.cols.length - left === 1) {
                         console.error('Jspreadsheet: It is not possible to delete the last column');
+                    }
+                    if (!left) {
                         return false;
                     }
                     if (first !== columnNumber || left !== numOfColumns) {

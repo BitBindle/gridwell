@@ -6,8 +6,8 @@ import { Dropdown } from '../utils/dropdown.js';
 import { Calendar, type CalendarOptions } from '../utils/calendar.js';
 import { createRichText, getRichText } from '../utils/richText.js';
 import { ImageUpload, type ImageUploadElement } from '../utils/imageUpload.js';
-import type { Worksheet } from '../types/internal';
-import { getShownInput } from '../utils/inputNames.js';
+import type { CellRecord, Worksheet } from '../types/internal';
+import { getCellHtml, getShownInput } from '../utils/inputNames.js';
 import { clippedWidth, markClippedLines } from '../utils/position.js';
 import { toGrid, toScreen } from '../utils/zoom.js';
 import type jspreadsheet from '../jspreadsheet';
@@ -128,8 +128,17 @@ export class Editor {
      */
     private opened: { value: jspreadsheet.CellValue | null; filled?: boolean } | null = null;
 
+    /** What the cell showed before, for a search and a filter: its HTML without the name of its input, and its text. */
+    private shown = { html: '', text: '' };
+
+    /** Whether the cell has the editor in place of its content. During the events of a save, it shows the new value already. */
+    private replaced = false;
+
     /** Whether the value of the cell changed while the editor is open. */
     private changed = false;
+
+    /** The cell of the save that runs, and whether the cell got a new value since the save started. */
+    private target: { cell: HTMLElement; isShown: boolean } | null = null;
 
     /** True while the editor closes, so that the cell shows the value of the save. */
     private closing = false;
@@ -152,12 +161,42 @@ export class Editor {
         return this.cell !== null;
     }
 
+    /** The HTML that a cell shows, also when its editor is open. */
+    getHtml(cell: HTMLTableCellElement) {
+        if (this.cell !== cell || !this.replaced) {
+            return getCellHtml(cell);
+        }
+        return this.changed ? getCellHtml(this.render()) : this.shown.html;
+    }
+
+    /** The text that a cell shows, also when its editor is open. */
+    getText(cell: HTMLTableCellElement) {
+        if (this.cell !== cell || !this.replaced) {
+            return cell.textContent;
+        }
+        return this.changed ? this.render().textContent : this.shown.text;
+    }
+
+    /** A new td with the value of the edited cell, as the cell shows it after the edit. */
+    private render() {
+        const { worksheet, x, y } = this;
+        const column = worksheet.options.columns?.[x];
+        const value = worksheet.options.data[y][x];
+        const td = worksheet.cells.create(x, y, value, true);
+        if (typeof column?.render === 'function') {
+            column.render(td, value, x, y, worksheet, column);
+        }
+        return td;
+    }
+
     /** Keep the cell that an editor opens on. */
     start(cell: HTMLTableCellElement, x: number, y: number) {
         this.cell = cell;
         this.opens++;
         cell.classList.add('jss_editing');
         this.html = cell.innerHTML;
+        this.shown = { html: getCellHtml(cell), text: cell.textContent };
+        this.replaced = true;
         this.x = x;
         this.y = y;
         this.text = null;
@@ -256,29 +295,65 @@ export class Editor {
      * shows each value at once.
      */
     defers(cell: HTMLElement) {
+        if (this.target?.cell === cell) {
+            this.target.isShown = true;
+        }
         if (this.cell !== cell) {
             return false;
         }
         // Also when closeEditor of a custom type changes the cell itself
         this.changed = true;
-        return !this.closing && this.opened !== null;
+        if (!this.closing && this.opened !== null) {
+            return true;
+        }
+        // Without updateCell, closeEditor of a custom type puts the content back itself
+        if (this.closing || typeof this.column?.type !== 'object' || typeof this.column.type.updateCell === 'function') {
+            this.replaced = false;
+        }
+        return false;
     }
 
     /**
      * Put the content of the cell back in place of the editor. When the value of the cell changed while the editor was
      * open, the cell shows the new value.
+     * @param column - The column of the edit. closeEditor of a custom type can have opened another editor since.
+     * @param html - What the cell showed before the edit.
      */
-    private restore(cell: HTMLTableCellElement, x: number, y: number) {
-        const { column, worksheet } = this;
-        if (column && typeof column.type === 'object') {
-            blurIn(cell);
+    private restore(cell: HTMLTableCellElement, x: number, y: number, column: ColumnOptions | undefined, html: string) {
+        const { worksheet } = this;
+        cell.innerHTML = html;
+        if (this.cell === cell) {
+            this.replaced = false;
         }
-        cell.innerHTML = this.html;
-        if (this.changed) {
+        if (this.changed || this.cell !== cell) {
             if (column && typeof column.type === 'object') {
                 column.type.updateCell?.(cell, worksheet.options.data[y][x], x, y, worksheet, column);
             }
             worksheet.cells.showValue(x, y);
+        }
+    }
+
+    /** The record of a cell that is in the table. In the row source mode, a cell outside the window has none. */
+    private getRecord(cell: HTMLTableCellElement): CellRecord | null {
+        const { records } = this.worksheet;
+        const record = records[parseInt(cell.getAttribute('data-y'))]?.[parseInt(cell.getAttribute('data-x'))];
+        return record?.element === cell ? record : null;
+    }
+
+    /**
+     * Put the content of a cell back that closeEditor of a custom type or a handler of the save deleted. An undo of the delete
+     * shows the cell again. A cell that a merged range covers now shows its value under the range.
+     * @param record - The record that the cell had.
+     * @param html - What the cell showed before the edit.
+     */
+    private restoreDeleted(cell: HTMLTableCellElement, record: CellRecord, html: string) {
+        const { cells, history, records } = this.worksheet;
+        cell.innerHTML = html;
+        if (records[record.y]?.[record.x] === record) {
+            cells.refreshValue(record.x, record.y);
+        } else if (this.changed || this.cell !== cell) {
+            // closeEditor can have opened another editor
+            history.noteChanged(record);
         }
     }
 
@@ -301,14 +376,7 @@ export class Editor {
     /** The text that the cell of the editor shows without the editor. */
     getCellText() {
         if (this.changed) {
-            const { worksheet, x, y } = this;
-            const column = worksheet.options.columns?.[x];
-            const value = worksheet.options.data[y][x];
-            const td = worksheet.cells.create(x, y, value, true);
-            if (typeof column?.render === 'function') {
-                column.render(td, value, x, y, worksheet, column);
-            }
-            return td.textContent ?? '';
+            return this.render().textContent ?? '';
         }
         // The content of a template does nothing, such as load an image
         const template = document.createElement('template');
@@ -912,14 +980,21 @@ export class Editor {
             // A handler that throws ends the edit too, so that the next editor can open. closeCustom keeps an editor open.
             if (this.closing && this.cell === cell && this.opens === opens) {
                 try {
-                    const [x, y] = [parseInt(cell.getAttribute('data-x')), parseInt(cell.getAttribute('data-y'))];
-                    if (worksheet.records[y]?.[x]?.element === cell) {
-                        this.restore(cell, x, y);
+                    if (typeof this.column?.type === 'object') {
+                        blurIn(cell);
+                    }
+                    const record = this.getRecord(cell);
+                    if (record) {
+                        this.restore(cell, record.x, record.y, this.column, this.html);
                     }
                 } finally {
                     this.finish(cell, opens);
                     this.leave(cell);
                 }
+            } else if (this.cell !== cell) {
+                // A handler opened another editor before the error
+                this.finish(cell, opens);
+                this.leave(cell);
             }
             throw error;
         }
@@ -927,14 +1002,27 @@ export class Editor {
 
     /**
      * Call closeEditor of a custom type. An editor that throws, for example because its text is not valid, stays open and can
-     * close later.
+     * close later, unless closeEditor deleted its cell or opened another editor. Then the cell gets its content back.
      */
     private closeCustom(cell: HTMLTableCellElement, save: boolean, x: number, y: number, column: ColumnOptions & { type: jspreadsheet.CustomEditor }) {
+        const { html, opens } = this;
+        const record = this.worksheet.rowSource ? null : this.getRecord(cell);
         try {
             return column.type.closeEditor!(cell, save, x, y, this.worksheet, column);
         } catch (error) {
             if (this.cell === cell) {
-                this.closing = false;
+                if (record && this.opens === opens && !this.getRecord(cell)) {
+                    this.restoreDeleted(cell, record, html);
+                } else {
+                    this.closing = false;
+                }
+            } else {
+                const current = this.getRecord(cell);
+                if (current) {
+                    this.restore(cell, current.x, current.y, column, html);
+                } else if (record) {
+                    this.restoreDeleted(cell, record, html);
+                }
             }
             throw error;
         }
@@ -955,27 +1043,48 @@ export class Editor {
     /** Save the value of the editor in the cell, or not, and end the edit. */
     private saveAndClose(cell: HTMLTableCellElement, save: boolean) {
         const worksheet = this.worksheet;
-        const x = parseInt(cell.getAttribute('data-x'));
-        const y = parseInt(cell.getAttribute('data-y'));
+        let x = parseInt(cell.getAttribute('data-x'));
+        let y = parseInt(cell.getAttribute('data-y'));
 
         // The options of the column that the editor opened with
-        const { column, opens } = this;
+        const { column, html, opens } = this;
+
+        // In the row source mode, the cell can have left the window already, and the save changes the data
+        const record = this.getRecord(cell);
 
         let value;
+        let isDeleted = false;
+
+        // Custom editor
+        if (column && typeof column.type === 'object') {
+            const closes = typeof column.type.closeEditor === 'function';
+            if (closes) {
+                value = this.closeCustom(cell, save, x, y, column as ColumnOptions & { type: jspreadsheet.CustomEditor });
+            }
+            // closeEditor can have opened the editor again
+            if (this.opens === opens || this.cell !== cell) {
+                blurIn(cell);
+            }
+            // closeEditor or a handler of the blur can have moved the cell, or deleted it. Then there is nothing to save.
+            // In the row source mode, a refresh of the row gives its place a new cell, which gets the value.
+            if (record && (worksheet.rowSource ? worksheet.records[y]?.[x] : this.getRecord(cell) === record)) {
+                ({ x, y } = record);
+            } else if (record) {
+                isDeleted = true;
+                save = false;
+                this.restoreDeleted(cell, record, html);
+            }
+            if (save !== true) {
+                value = undefined;
+            } else if (!closes) {
+                // A custom type without closeEditor gives no new value: the cell keeps its value, or gets one at the blur
+                value = worksheet.options.data[y][x];
+            }
+        }
 
         // Get cell properties
         if (save === true) {
-            // If custom editor
-            if (column && typeof column.type === 'object') {
-                if (typeof column.type.closeEditor === 'function') {
-                    // Custom editor
-                    value = this.closeCustom(cell, save, x, y, column as ColumnOptions & { type: jspreadsheet.CustomEditor });
-                } else {
-                    // A custom type without closeEditor gives no new value: the cell keeps its value, or gets one at the blur
-                    blurIn(cell);
-                    value = worksheet.options.data[y][x];
-                }
-            } else {
+            if (!column || typeof column.type !== 'object') {
                 // Native functions
                 if (column && (column.type === 'checkbox' || column.type === 'radio' || column.type === 'hidden')) {
                     // Do nothing
@@ -1017,22 +1126,43 @@ export class Editor {
             // Ignore changes if the value is the same
             // eslint-disable-next-line eqeqeq -- a value equals its text, for example 1 and "1"
             if (worksheet.options.data[y][x] == worksheet.formulas.toText(value)) {
-                this.restore(cell, x, y);
+                this.restore(cell, x, y, column, html);
             } else {
                 // A built-in editor goes first, so that a change that onbeforechange cancels leaves the cell as it was
                 if (!(column && typeof column.type === 'object')) {
-                    this.restore(cell, x, y);
+                    this.restore(cell, x, y, column, html);
                 }
                 const newValue = value;
-                worksheet.history.save(() => worksheet.setValue(cell, newValue));
-            }
-        } else {
-            if (column && typeof column.type === 'object') {
-                // Custom editor
-                if (typeof column.type.closeEditor === 'function') {
-                    this.closeCustom(cell, save, x, y, column as ColumnOptions & { type: jspreadsheet.CustomEditor });
+                const isCustom = column && typeof column.type === 'object';
+                const outer = this.target;
+                const target = { cell, isShown: false };
+                this.target = target;
+                try {
+                    worksheet.history.save(() => worksheet.setValue(cell, newValue));
+                } catch (error) {
+                    // The cell of a custom type shows its new value already
+                    if (isCustom && target.isShown) {
+                        this.finish(cell, opens);
+                    }
+                    throw error;
+                } finally {
+                    this.target = outer;
+                    // onbeforechange can cancel the change, throw an error or delete the cell, before the cell of a custom type
+                    // gets its content back. It can also have opened the editor of the cell again. A cell that a merged range
+                    // covers since has an empty value.
+                    if (isCustom && record && !worksheet.rowSource && (this.cell !== cell || this.opens === opens)) {
+                        const isThere = this.getRecord(cell) === record;
+                        const isCovered = !isThere && worksheet.records[record.y]?.[record.x] === record;
+                        if (isCovered || (!isThere && !target.isShown)) {
+                            this.restoreDeleted(cell, record, html);
+                        } else if (!target.isShown) {
+                            this.restore(cell, record.x, record.y, column, html);
+                        }
+                    }
                 }
-            } else {
+            }
+        } else if (!isDeleted) {
+            if (!column || typeof column.type !== 'object') {
                 // No dropdown, calendar or color picker yet during oncreateeditor
                 if (column?.type === 'dropdown') {
                     (cell.children[0] as Partial<EditorElement>).dropdown?.close(true);
@@ -1046,7 +1176,7 @@ export class Editor {
             }
 
             // Restore value
-            this.restore(cell, x, y);
+            this.restore(cell, x, y, column, html);
         }
 
         // The edit ends before the event, because its handler can open another editor
