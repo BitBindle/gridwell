@@ -11,6 +11,9 @@ type PasteStep = { records: HistoryCellChange[]; newStyle: Record<string, string
 /** The rows of a paste, the style of each value, by row, and whether each value can be left out. */
 type PasteContent = { rows: jspreadsheet.CellValue[][]; style: string[] | null; spare: boolean[][] };
 
+/** A cell that a paste wrote, for onpaste. */
+type PastedCell = { x: number; y: number; value: jspreadsheet.CellValue };
+
 /** The last column and the last row for the repeated values of a paste. Null when it does not repeat them in this direction. */
 type PasteEnd = [lastColumn: number | null, lastRow: number | null];
 
@@ -585,6 +588,8 @@ export class Clipboard {
             return (firstColumn === -1 || firstColumn >= column) && (firstRow === -1 || firstRow >= row);
         }
 
+        // The cells that get a value
+        const pasted: PastedCell[] = [];
         // The merged ranges that have a value of this paste
         const written = new Set<unknown>();
         function getMerge(column: number, row: number) {
@@ -682,6 +687,7 @@ export class Clipboard {
                                 [column, line] = range;
                             }
                         }
+                        pasted.push({ x: column, y: line, value: row[i] });
                         this.pasteValue(column, line, row[i], style?.[styleIndex], step, changed);
                         if (!worksheet.rowSource && !worksheet.records[rowIndex]) {
                             break;
@@ -705,7 +711,7 @@ export class Clipboard {
             worksheet.formulas.updateChain(changed, step.records);
         }
 
-        return { lastColumn: colIndex, lastRow: rowIndex };
+        return { lastColumn: colIndex, lastRow: rowIndex, pasted };
     }
 
     /**
@@ -793,7 +799,7 @@ export class Clipboard {
 
             // Go through the columns to get the data
             const step: PasteStep = { records: [], newStyle: {}, oldStyle: {} };
-            const { lastColumn, lastRow } = worksheet.history.collect(step, () => this.pasteRows(x, y, { rows, style, spare }, end, step));
+            const { lastColumn, lastRow, pasted } = worksheet.history.collect(step, () => this.pasteRows(x, y, { rows, style, spare }, end, step));
             const { records } = step;
 
             // Select the new cells
@@ -806,19 +812,7 @@ export class Clipboard {
             worksheet.data.updateTable();
 
             // Paste event
-            const eventRecords = [];
-
-            for (let j = 0; j < rows.length; j++) {
-                for (let i = 0; i < rows[j].length; i++) {
-                    eventRecords.push({
-                        x: i + x,
-                        y: j + y,
-                        value: rows[j][i],
-                    });
-                }
-            }
-
-            worksheet.dispatch('onpaste', worksheet, eventRecords);
+            worksheet.dispatch('onpaste', worksheet, pasted);
 
             // On after changes, when a cell changed
             if (records.length) {

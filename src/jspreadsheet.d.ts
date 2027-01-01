@@ -1329,7 +1329,8 @@ declare namespace jspreadsheet {
         /**
          * Occurs after a paste action is performed in the javascript table.
          * @param instance - Instance of the worksheet where the change occurred.
-         * @param pastedInfo - The pasted cells, one item for each cell.
+         * @param pastedInfo - The cells that got a value of the text, in the order of the text, with the value. A hidden cell or a
+         * cell that a merged range covers gets no value, and a read-only cell keeps its own one.
          */
         onpaste?: (
             instance: WorksheetInstance,
@@ -3084,7 +3085,7 @@ declare namespace jspreadsheet {
         setStyle(o: Record<string, string | string[]>, k?: null | undefined, v?: null | undefined, force?: boolean, ignoreHistoryAndEvents?: boolean): void;
 
         /**
-         * Change the value of one or more cells.
+         * Change the value of one or more cells. A cell that the worksheet does not have is left out.
          * @param cell - Name of a cell, HTML element that represents a cell or an array whose items can be any of the previous alternatives or objects. When an array item is an object, it must have the cell coordinates ("x" and "y") and can have the cell's new value ("value"), but if does not have it, the "value" parameter is used instead.
          * @param value - New cell value.
          * @param force - If true, changes the value of even read-only cells.
@@ -3096,7 +3097,7 @@ declare namespace jspreadsheet {
         ) => void;
 
         /**
-         * Set a cell value based on its coordinates.
+         * Set a cell value based on its coordinates. Nothing changes when the worksheet does not have the cell.
          * @param x - Cell column index.
          * @param y - Cell row index.
          * @param value - New value.

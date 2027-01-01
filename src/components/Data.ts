@@ -304,14 +304,9 @@ export class Data {
         const records: HistoryCellChange[] = [];
         const changed: CellRecord[] = [];
         const step = { records, ...(force && { force }) };
-        const isThere = cells.map(({ x, y }) => !!worksheet.records[y]?.[x]);
         worksheet.history.collect(step, () => {
             try {
-                for (const [i, { x, y, value, force }] of cells.entries()) {
-                    // A handler of an earlier change can have deleted the cell
-                    if (isThere[i] && !worksheet.records[y]?.[x]) {
-                        continue;
-                    }
+                for (const { x, y, value, force } of cells) {
                     worksheet.cells.change(x, y, value, records, changed, force);
                 }
             } finally {

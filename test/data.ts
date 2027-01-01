@@ -428,3 +428,24 @@ describe('setData with more columns than the worksheet has', () => {
         expect(worksheet.getData()).to.eql(data('abc', 3));
     });
 });
+
+describe('A change of a cell that the worksheet does not have', () => {
+    it('changes only the other cells', () => {
+        const changes: unknown[] = [];
+        const [worksheet] = jspreadsheet(root, {
+            worksheets: [{ data: [['a', 'b']] }],
+            onchange: (instance, cell, x, y, value) => void changes.push([Number(x), Number(y), value]),
+        });
+        worksheet.setValue('Z9', 'x');
+        worksheet.setValueFromCoords(0, 5, 'x');
+        worksheet.setValueFromCoords(-1, 0, 'x');
+        worksheet.setRowData(3, ['x', 'x']);
+        worksheet.setColumnData(7, ['x']);
+        expect(changes).to.eql([]);
+        worksheet.setValue(['C1', 'B1', 'A2'], 'y');
+        expect(changes).to.eql([[1, 0, 'y']]);
+        expect(worksheet.getData()).to.eql([['a', 'y']]);
+        worksheet.undo();
+        expect(worksheet.getData()).to.eql([['a', 'b']]);
+    });
+});

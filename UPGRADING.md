@@ -1371,3 +1371,16 @@ own value. Now:
 The paste knows the covered cells of a copy from a worksheet of the same page, also when an `oncopy` handler gives a text with as
 many rows and columns. Of another text, for example of an `onbeforepaste` handler, only the empty values have no effect on a
 covered cell.
+
+## onpaste gets the cells that the paste wrote
+
+`onpaste` gave each value of the text the place that it has in a paste without hidden cells and merged ranges. With a hidden
+column B, a paste of two values at A1 gave A1 and B1, but the values went to A1 and C1. Now each item has the column and the row
+of the cell that got the value, also when the paste starts at a merged range or a handler moved the next cells. A value that the
+paste leaves out, for example the one of a covered cell, has no item. For a paste without hidden cells and merged ranges, the
+items are the same as before.
+
+## setValue leaves out a cell that the worksheet does not have
+
+`setValue`, `setValueFromCoords`, `setRowData` and `setColumnData` threw an error for a cell, a row or a column that the
+worksheet does not have. Now they change nothing there, and the other cells of a list still get their values.

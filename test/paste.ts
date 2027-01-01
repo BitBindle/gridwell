@@ -857,6 +857,37 @@ describe('Download', () => {
     });
 });
 
+describe('onpaste', () => {
+    for (const [name, options, [x, y], text, cells] of [
+        ['of a paste without hidden cells', {}, [1, 1], 'a\tb\nc\td', ['B2 a', 'C2 b', 'B3 c', 'C3 d']],
+        ['after a hidden column', { columns: [{}, { type: 'hidden' }, {}, {}] }, [0, 0], 'a\tb\nc\td', ['A1 a', 'C1 b', 'A2 c', 'C2 d']],
+        ['after a hidden row', { hidden: 1 }, [0, 0], 'a\nb', ['A1 a', 'A3 b']],
+        ['after a merged range', { mergeCells: { A1: [2, 1] } }, [0, 0], 'a\tb', ['A1 a', 'C1 b']],
+        ['of a text with empty values for a merged range', { mergeCells: { A1: [2, 1] } }, [0, 0], 'a\t\tb', ['A1 a', 'C1 b']],
+        ['that the paste adds', {}, [3, 2], 'a\tb\nc\td', ['D3 a', 'E3 b', 'D4 c', 'E4 d']],
+        ['without the values that have no column', { allowInsertColumn: false }, [3, 0], 'a\tb\nc\td', ['D1 a', 'D2 c']],
+    ] as [string, { hidden?: number }, [number, number], string, string[]][]) {
+        it(`gets the cells ${name}`, () => {
+            const events: string[][] = [];
+            const { hidden, ...shared } = options;
+            const [worksheet] = jspreadsheet(root, {
+                worksheets: [{ minDimensions: [4, 3], ...shared }],
+                onpaste: (instance, pasted) => {
+                    events.push(pasted.map(({ x: column, y: row, value }) => `${jspreadsheet.helpers.getCellNameFromCoords(column, row)} ${value}`));
+                    for (const item of pasted) {
+                        expect(instance.getValueFromCoords(item.x, item.y)).to.equal(item.value);
+                    }
+                },
+            });
+            if (hidden !== undefined) {
+                worksheet.hideRow(hidden);
+            }
+            worksheet.paste(x, y, text);
+            expect(events).to.eql([cells]);
+        });
+    }
+});
+
 describe('Paste in a calendar column', () => {
     it('reads a date with the format of the column that gets the value, not of the column at its position in the text', () => {
         const worksheet = jspreadsheet(root, {
