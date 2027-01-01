@@ -337,7 +337,6 @@ export class Cells {
                 } else {
                     worksheet.records[y][x].element.style.whiteSpace = '';
                 }
-                markClippedLines(worksheet.records[y][x].element);
             }
         }
 
@@ -364,8 +363,13 @@ export class Cells {
         // Another cell can show the text of the range of this cell
         worksheet.rowSource?.texts.refresh(x, y);
 
+        const shown = worksheet.records[y]?.[x]?.element;
+        if (shown) {
+            markClippedLines(shown);
+        }
+
         // Accessible name of the active cell
-        if (worksheet.selection.activeCell && worksheet.records[y]?.[x]?.element === worksheet.selection.activeCell) {
+        if (worksheet.selection.activeCell && shown === worksheet.selection.activeCell) {
             worksheet.accessibility.setCellLabel(worksheet.selection.activeCell);
         }
 

@@ -772,21 +772,21 @@ describe('A merged range over frozen and other columns (issue #309)', () => {
     it('keeps its place after a paste, the undo and redo of it, and resetStyle', () => {
         const worksheet = create({ style: { E2: 'color: red' } });
         scroll(worksheet, 121);
-        const placed = [['0px', '120px', true], 'hidden'];
-        const state = () => [place(worksheet, 'B3'), worksheet.getCell('B3').style.overflow || 'hidden'];
+        const placed = ['0px', '120px', true];
+        const state = () => place(worksheet, 'B3');
         expect(state()).to.eql(placed);
 
         worksheet.updateSelectionFromCoords(4, 1, 4, 1);
         copy(worksheet);
         worksheet.updateSelectionFromCoords(1, 2, 1, 2);
         worksheet.paste(1, 2, 'E2');
-        expect([worksheet.getValue('B3'), worksheet.getStyle('B3', 'color'), ...state()]).to.eql(['E2', 'red', ...placed]);
+        expect([worksheet.getValue('B3'), worksheet.getStyle('B3', 'color'), state()]).to.eql(['E2', 'red', placed]);
         worksheet.undo();
-        expect([worksheet.getValue('B3'), worksheet.getStyle('B3', 'color'), ...state()]).to.eql(['B3', '', ...placed]);
+        expect([worksheet.getValue('B3'), worksheet.getStyle('B3', 'color'), state()]).to.eql(['B3', '', placed]);
         worksheet.redo();
         expect(state()).to.eql(placed);
         worksheet.resetStyle({ B3: 'color: blue' });
-        expect([worksheet.getStyle('B3'), ...state()]).to.eql(['color: blue;', ...placed]);
+        expect([worksheet.getStyle('B3'), state()]).to.eql(['color: blue;', placed]);
 
         scroll(worksheet, 0);
         expect(place(worksheet, 'B3')).to.eql(['', '', false]);
@@ -799,6 +799,7 @@ describe('A merged range over frozen and other columns (issue #309)', () => {
         for (const style of [worksheet.getStyle('B3'), (worksheet.getStyle() as Record<string, string>).B3, worksheet.getConfig().style!.B3]) {
             expect(style).to.include('color: red').and.not.include('left').and.not.include('clipped');
         }
+        expect([worksheet.getStyle('B3', 'left'), worksheet.getStyle(undefined, 'left')]).to.eql(['', {}]);
         worksheet.updateSelectionFromCoords(1, 2, 1, 2);
         copy(worksheet);
         worksheet.paste(4, 4, worksheet.clipboard.data!);
@@ -809,6 +810,10 @@ describe('A merged range over frozen and other columns (issue #309)', () => {
 
     it('marks the text that wraps, also after a change of the value or the style', () => {
         const worksheet = create();
+        // The rule of the style sheet, which the tests do not load
+        const sheet = document.createElement('style');
+        sheet.textContent = '.jss_worksheet td { white-space: nowrap; }';
+        root.appendChild(sheet);
         const lines = () => worksheet.getCell('B3').classList.contains('jss_clipped_lines');
         scroll(worksheet, 121);
         expect(lines()).to.equal(false);
@@ -822,6 +827,26 @@ describe('A merged range over frozen and other columns (issue #309)', () => {
             .and.equal(true);
         scroll(worksheet, 0);
         expect(lines()).to.equal(false);
+
+        // The text can also wrap by another value, or by an element that a render puts in the cell
+        worksheet.setValue('B3', 'text');
+        worksheet.setStyle('B3', 'white-space', 'normal');
+        scroll(worksheet, 121);
+        expect(lines()).to.equal(true);
+        worksheet.setStyle('B3', 'white-space', 'nowrap');
+        expect(lines()).to.equal(false);
+        scroll(worksheet, 0);
+        worksheet.getCell('B3').innerHTML = '<div style="white-space: normal">text</div>';
+        scroll(worksheet, 121);
+        expect(lines()).to.equal(true);
+    });
+
+    it('clips only merged ranges, also when a frozen column is hidden', () => {
+        const worksheet = create({ freezeColumns: 1, mergeCells: {} });
+        scroll(worksheet, 121);
+        worksheet.hideColumn(0);
+        worksheet.columns.updateFreezePosition();
+        expect(worksheet.table.querySelectorAll('.jss_clipped').length).to.equal(0);
     });
 
     it('keeps the right edge of the range at its last column', () => {

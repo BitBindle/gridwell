@@ -1,10 +1,15 @@
 import { getColumnNameFromId, getIdFromColumnName } from '../utils/internalHelpers.js';
-import { getStyleText, markClippedLines, setStyleText } from '../utils/position.js';
+import { getStyleText, isPlace, markClippedLines, setStyleText } from '../utils/position.js';
 import { forEachRecordRow } from './RowSource.js';
 import type { Worksheet } from '../types/internal';
 
 /** A style declaration read and written by property name, for example style['color'] */
 type StyleProperties = Record<string, string>;
+
+/** The value of a property in the style of a cell. The place of a frozen cell after a scroll is not its style. */
+function getProperty(cell: HTMLElement, key: string) {
+    return isPlace(cell, key) ? '' : (cell.style as unknown as StyleProperties)[key];
+}
 
 /**
  * Split a style text into its declarations at the semicolons that are outside quotes and parentheses, so that a value
@@ -82,7 +87,7 @@ export class Styles {
                         continue;
                     }
                     // Value
-                    const v = key ? (record.element.style as unknown as StyleProperties)[key] : getStyleText(record.element);
+                    const v = key ? getProperty(record.element, key) : getStyleText(record.element);
 
                     // Any meta data for this column?
                     if (v) {
@@ -98,9 +103,8 @@ export class Styles {
         } else {
             cell = getIdFromColumnName(cell as string);
 
-            return key
-                ? (worksheet.records[cell[1]][cell[0]].element.style as unknown as StyleProperties)[key]
-                : getStyleText(worksheet.records[cell[1]][cell[0]].element);
+            const { element } = worksheet.records[cell[1]][cell[0]];
+            return key ? getProperty(element, key) : getStyleText(element);
         }
     }
 

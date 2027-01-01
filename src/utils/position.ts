@@ -57,11 +57,29 @@ export function clippedWidth(cell: HTMLElement) {
     return cell.classList.contains('jss_clipped') ? parseFloat(cell.style.getPropertyValue('--jss-clipped')) || 0 : 0;
 }
 
-/** Mark a clipped cell whose text wraps, after a change of its white-space. Its text keeps its lines. */
+/** Whether the text of an element wraps. */
+function wrapsText(element: Element) {
+    return !['nowrap', 'pre'].includes(getComputedStyle(element).whiteSpace);
+}
+
+/**
+ * Mark a clipped cell whose text wraps, after a change of its content or its white-space, which can also come from a style
+ * sheet of the application or from an element in the cell. Its text keeps its lines, so the row keeps its height.
+ */
 export function markClippedLines(cell: HTMLElement) {
     if (cell.classList.contains('jss_clipped')) {
-        cell.classList.toggle('jss_clipped_lines', cell.style.whiteSpace === 'pre-wrap');
+        // An open editor is not the content
+        const content = cell.classList.contains('editor') ? [] : Array.from(cell.querySelectorAll('*'));
+        cell.classList.toggle('jss_clipped_lines', [cell, ...content].some(wrapsText));
     }
+}
+
+/** The cell of getStyleText, which gets one style after the other. */
+let styled: HTMLElement | null = null;
+
+/** Whether a property of a cell is the place that the grid gives a frozen cell after a scroll. */
+export function isPlace(cell: HTMLElement, property: string) {
+    return (property === 'left' || property === '--jss-clipped') && cell.classList.contains('jss_freezed');
 }
 
 /** The style text of a cell, without the place of a frozen cell after a scroll, which belongs to the grid. */
@@ -71,11 +89,11 @@ export function getStyleText(cell: HTMLElement) {
     if (!text || !cell.classList.contains('jss_freezed')) {
         return text;
     }
-    const own = document.createElement('td');
-    own.setAttribute('style', text);
-    own.style.left = '';
-    own.style.removeProperty('--jss-clipped');
-    return own.getAttribute('style') || '';
+    styled ??= document.createElement('td');
+    styled.setAttribute('style', text);
+    styled.style.left = '';
+    styled.style.removeProperty('--jss-clipped');
+    return styled.getAttribute('style') || '';
 }
 
 /** Replace the style text of a cell. A frozen cell keeps its place. */

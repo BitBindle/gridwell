@@ -1469,6 +1469,9 @@ export class Columns {
      */
     private scrolledPart(cell: HTMLTableCellElement, x: number, freezeColumns: number, shifted: number) {
         const { headers } = this.worksheet;
+        if (!cell.hasAttribute('data-merged')) {
+            return 0;
+        }
         // The colspan counts the columns that are not hidden. With a column window, it is that of the part in the table.
         let rest = 0;
         for (let count = cell.colSpan; count > 0 && x < headers.length; x++) {

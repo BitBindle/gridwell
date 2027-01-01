@@ -1154,4 +1154,4 @@ with the columns, and a short text does not show when the scroll is wider than i
 ## The styles of a frozen cell do not contain its place
 
 After a scroll to the right, `getStyle` and `getConfig` gave the `left` of the cells of the frozen columns, and a copy took
-it to other cells. The `left` of these cells is now left out. `resetStyle` and a paste keep the place of such a cell.
+it to other cells. The `left` of these cells is now left out, and `getStyle('A1', 'left')` gives an empty text for them. `resetStyle` and a paste keep the place of such a cell.

@@ -2183,8 +2183,8 @@ export class Selection {
         const left = x2 - x1 + worksheet.content.scrollLeft;
         const atLeft = Math.max(0, left - covered - toScreen(worksheet, 1));
 
-        if (worksheet.selection.range![2] < worksheet.options.freezeColumns!) {
-            // A frozen column is always in the viewport
+        if (parseInt(reference.getAttribute('data-x')) < worksheet.options.freezeColumns!) {
+            // A frozen column is always in the viewport, and so is a merged range that starts in one
         } else if (left < worksheet.content.scrollLeft + covered) {
             worksheet.content.scrollLeft = atLeft;
         } else if (x >= worksheet.content.scrollLeft + w1) {
