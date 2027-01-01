@@ -2031,6 +2031,35 @@ describe('The close of an editor', () => {
         expect(ends).to.equal(0);
     });
 
+    it('leaves the save of a text editor to its blur when the spreadsheet is destroyed', () => {
+        const saved: unknown[] = [];
+        const [worksheet] = jspreadsheet(root, { worksheets: [{ data: [['x']] }], onchange: (instance, cell, x, y, value) => saved.push(value) });
+        const cell = worksheet.getCell('A1') as HTMLTableCellElement;
+        worksheet.openEditor(cell);
+        const input = cell.querySelector('input, textarea') as HTMLInputElement;
+        input.value = 'typed';
+        jspreadsheet.destroy(root as Jspreadsheet.JspreadsheetInstanceElement);
+        // The browser sends the event when the input leaves the page
+        input.dispatchEvent(new window.FocusEvent('blur'));
+        expect(saved).to.eql(['typed']);
+    });
+
+    it('destroys a spreadsheet with an open custom editor that refuses its value', () => {
+        const type: Jspreadsheet.CustomEditor = {
+            createCell: (cell) => cell,
+            updateCell: (cell, value) => value,
+            openEditor: (cell) => void (cell.innerHTML = '<input>'),
+            closeEditor: () => {
+                throw new Error('Not a number');
+            },
+        };
+        const [worksheet] = jspreadsheet(root, { worksheets: [{ data: [['1']], columns: [{ type }] }] });
+        worksheet.openEditor(worksheet.getCell('A1') as HTMLTableCellElement);
+        jspreadsheet.destroy(root as Jspreadsheet.JspreadsheetInstanceElement);
+        expect(root.innerHTML).to.equal('');
+        expect(jspreadsheet.spreadsheet).not.to.include(worksheet.parent);
+    });
+
     it('keeps the editor that a handler opens after a press on another cell', async () => {
         const worksheet = jspreadsheet(root, {
             worksheets: [{ data: [['a', 'b', 'c']] }],

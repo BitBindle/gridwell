@@ -1289,7 +1289,7 @@ open after the press on a cell that closed the one before. This press then selec
 A handler of the save, for example `onchange`, can now delete the row of the editor, call `setData` or open another editor.
 Before, this threw an error. So can a handler of `oneditionstart`, which has then no editor for a deleted cell. When a handler of
 the save or of `oneditionstart` opens another editor during an `openEditor`, the editor of the handler stays open, and
-`openEditor` opens none.
+`openEditor` opens none. After a long press, the release of the finger can close the editor of the handler.
 
 When a handler of the save throws, the edit now ends too, without `oneditionend`. When `closeEditor` of a custom editor throws,
 the editor stays open, as before. `oneditordetach` no longer occurs when a handler of the save moves or hides the cell. Escape no

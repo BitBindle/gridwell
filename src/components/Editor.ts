@@ -919,9 +919,13 @@ export class Editor {
         }
     }
 
-    /** Close an open editor without a save and without events, when the spreadsheet is destroyed. */
+    /**
+     * Close an open dropdown, calendar or color picker without a save and without events, when the spreadsheet is destroyed: it
+     * listens to the document. Other editors save at their blur, when they leave the page.
+     */
     discard() {
-        if (this.isOpen()) {
+        const type = this.column?.type;
+        if (this.isOpen() && (type === 'dropdown' || type === 'calendar' || type === 'color')) {
             this.worksheet.parent.ignoreEvents = true;
             this.close(this.cell, false);
         }
