@@ -3,6 +3,7 @@ import { getCoordsFromRange } from '../utils/helpers.js';
 import type { CellRecord, HistoryCellChange, Worksheet } from '../types/internal';
 import { RowSource, checkMerges, forEachRecordRow, optionSpans, reportRefusedMerges } from './RowSource.js';
 import { applyQuietly } from '../utils/quiet.js';
+import { getCellHtml } from '../utils/inputNames.js';
 import type { CellValue, WorksheetInstance } from '../jspreadsheet';
 
 /**
@@ -238,7 +239,7 @@ export class Data {
 
         if (x != null && y != null) {
             if (worksheet.records[y]?.[x] && processedValue) {
-                value = worksheet.records[y][x].element.innerHTML;
+                value = getCellHtml(worksheet.records[y][x].element);
             } else {
                 if (typeof worksheet.options.data[y]?.[x] !== 'undefined') {
                     value = worksheet.options.data[y][x];
@@ -262,7 +263,7 @@ export class Data {
 
         if (x != null && y != null) {
             if (worksheet.records[y]?.[x] && processedValue) {
-                value = worksheet.records[y][x].element.innerHTML;
+                value = getCellHtml(worksheet.records[y][x].element);
             } else {
                 if (typeof worksheet.options.data[y]?.[x] !== 'undefined') {
                     value = worksheet.options.data[y][x];
@@ -406,7 +407,7 @@ export class Data {
                     if (!record) {
                         dataset[py][px] = '';
                     } else if (processed) {
-                        dataset[py][px] = record.element.innerHTML;
+                        dataset[py][px] = getCellHtml(record.element);
                     } else {
                         dataset[py][px] = worksheet.options.data[j][i];
                     }
@@ -456,7 +457,7 @@ export class Data {
                 if (worksheet.rowSource && !worksheet.records[y]?.[x]) {
                     dataset[dataset.length - 1].push('');
                 } else if (processed) {
-                    dataset[dataset.length - 1].push(worksheet.records[y][x].element.innerHTML);
+                    dataset[dataset.length - 1].push(getCellHtml(worksheet.records[y][x].element));
                 } else {
                     dataset[dataset.length - 1].push(worksheet.options.data[y][x]);
                 }

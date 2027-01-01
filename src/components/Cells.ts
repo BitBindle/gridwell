@@ -4,6 +4,7 @@ import { getMask, isFormula } from '../utils/values.js';
 import { formatDate, parseDate } from '../utils/dates.js';
 import { markClippedLines } from '../utils/position.js';
 import { render } from '../utils/mask.js';
+import { getCellHtml, keepOwnName, nameInput } from '../utils/inputNames.js';
 import type { CellRecord, HistoryCellChange, Worksheet } from '../types/internal';
 import { forEachRecordRow } from './RowSource.js';
 import type jspreadsheet from '../jspreadsheet';
@@ -84,24 +85,6 @@ const cellColumns = new WeakMap();
 // start has a random part.
 const radioPrefix = `jss_radio_${Math.random().toString(36).slice(2, 10)}_`;
 let radioNames = 0;
-
-// The accessible names that the inputs of the checkbox and radio cells got. The application can give an input another name.
-const inputLabels = new WeakMap<Element, string>();
-
-/** The name of a cell, for example "A1". */
-function getCellName(td: HTMLTableCellElement) {
-    return getColumnNameFromId([parseInt(td.getAttribute('data-x')), parseInt(td.getAttribute('data-y'))]);
-}
-
-/** After a cell moved: the input of a checkbox or radio cell gets the name of its cell again. */
-export function labelInput(td: HTMLTableCellElement) {
-    const input = td.firstElementChild;
-    const name = getCellName(td);
-    if (input && inputLabels.has(input) && input.getAttribute('aria-label') === inputLabels.get(input)) {
-        input.setAttribute('aria-label', name);
-        inputLabels.set(input, name);
-    }
-}
 
 /**
  * The cells of a worksheet: creating and rendering them, the value that a cell shows, finding the td of a cell and its
@@ -222,7 +205,7 @@ export class Cells {
         }
 
         // y is set with the coordinates, and from the name
-        return worksheet.records[y!][x].element.innerHTML;
+        return getCellHtml(worksheet.records[y!][x].element);
     }
 
     /**
@@ -335,6 +318,7 @@ export class Cells {
                             this.unchecked.push({ cell, change: { x: c, y: row, col: c, row, value: false, oldValue, unchecked: true } });
                         }
                     });
+                    worksheet.rowSource?.texts.uncheck(c);
                 }
 
                 // Update data and cell
@@ -431,6 +415,7 @@ export class Cells {
 
         const shown = worksheet.records[y]?.[x]?.element;
         if (shown) {
+            keepOwnName(shown);
             markClippedLines([shown]);
         }
 
@@ -481,16 +466,8 @@ export class Cells {
             element.setAttribute('disabled', 'disabled');
         }
 
-        const label = getCellName(td);
-        element.setAttribute('aria-label', label);
-        inputLabels.set(element, label);
+        nameInput(element, td);
         return element;
-    }
-
-    /** The input that createInput made for a cell, or null. */
-    getInput(td: HTMLTableCellElement) {
-        const input = td.firstElementChild;
-        return input && inputLabels.has(input) ? (input as HTMLInputElement) : null;
     }
 
     /**
@@ -523,6 +500,8 @@ export class Cells {
             }
             rows.forEach(uncheck);
             forEachRecordRow(worksheet, uncheck);
+            // The application can give the same array for several rows
+            options.data[last][x] = true;
         }
         this.showRadios(unchecked, false);
         return unchecked;
@@ -549,6 +528,7 @@ export class Cells {
      * After a click on a checkbox or a radio. The browser changes the input before the cell, and the cell can keep its value or
      * get another one, for example from onbeforechange. Then the input shows the value of the cell. For a radio, so do the
      * others of its column, because the browser unchecked one of them.
+     * @param td - The cell that createInput got. An input in another cell of a merged range has the first cell of the range.
      * @param name - The name that the input of a radio got. The application can change it.
      */
     private syncInput(td: HTMLTableCellElement, element: HTMLInputElement, name: string) {
@@ -559,17 +539,20 @@ export class Cells {
             // A handler can have moved the column, or deleted the cell
             const x = worksheet.headers.findIndex((header) => this.radioNames.get(header) === name);
             forEachRecordRow(worksheet, (y) => {
+                // Another radio of the group does not uncheck the input of a merged range that starts outside the window
+                if (worksheet.rowSource?.texts.isMoved(x, y)) {
+                    return;
+                }
                 const cell = records[y]?.[x] && (worksheet.merges.ownElement(x, y) ?? records[y][x].element);
                 const input = cell?.children[0] as HTMLInputElement | undefined;
                 if (input) {
                     input.checked = isChecked(data[y][x]);
                 }
             });
-            return;
         }
         const x = parseInt(td.getAttribute('data-x'));
         const y = parseInt(td.getAttribute('data-y'));
-        if (records[y]?.[x]?.element === td && data[y]) {
+        if (records[y]?.[x] && (records[y][x].element === td || worksheet.rowSource) && data[y]) {
             element.checked = isChecked(data[y][x]);
         }
     }
@@ -633,6 +616,7 @@ export class Cells {
 
         // The cell has new content, which the handler can change as for a new cell
         worksheet.dispatch('oncreatecell', worksheet, element, x, y, worksheet.options.data[y][x]);
+        keepOwnName(element);
     }
 
     /**
@@ -806,6 +790,7 @@ export class Cells {
         // A cell whose content is rendered again keeps its element, so the event is not sent again
         if (!silent) {
             worksheet.dispatch('oncreatecell', worksheet, td, i, j, value);
+            keepOwnName(td);
         }
 
         return td;

@@ -1,8 +1,8 @@
 import libraryBase from '../utils/libraryBase.js';
 import { getColumnName } from '../utils/helpers.js';
 import { getColumnNameFromId, getIdFromColumnName } from '../utils/internalHelpers.js';
-import { labelInput } from './Cells.js';
 import { isFormula } from '../utils/values.js';
+import { renameInput } from '../utils/inputNames.js';
 import type { CellRecord, FormulaText, HistoryCellChange, MergeInfo, Worksheet } from '../types/internal';
 
 /** The rows (axis 1) or the columns (axis 0) that a delete removed, at their positions before the delete. */
@@ -1290,7 +1290,7 @@ export class Formulas {
                 worksheet.records[j][i].element.setAttribute('data-y', j);
             }
             if (x !== i || y !== j) {
-                labelInput(worksheet.records[j][i].element);
+                renameInput(worksheet.records[j][i].element);
             }
 
             // Other updates
@@ -1353,7 +1353,7 @@ export class Formulas {
                     cell.setAttribute('data-x', x + update[1]);
                     cell.setAttribute('aria-colindex', x + update[1] + 2);
                     cell.setAttribute('data-y', y + update[2]);
-                    labelInput(cell);
+                    renameInput(cell);
                 }
 
                 moved.push([update[0], entry]);

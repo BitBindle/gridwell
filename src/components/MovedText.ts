@@ -1,4 +1,5 @@
 import { getColumnNameFromId, getIdFromColumnName } from '../utils/internalHelpers.js';
+import { getInput, keepOwnName } from '../utils/inputNames.js';
 import type { Worksheet } from '../types/internal';
 
 /** The style of a cell that move changes. */
@@ -67,7 +68,7 @@ export class MovedText {
         const element = worksheet.records[y][x].element;
         const td = worksheet.cells.create(fromX, fromY, value, true);
         element.innerHTML = td.innerHTML;
-        const input = worksheet.cells.getInput(td);
+        const input = getInput(td);
         if (input) {
             this.moveInput(input, first, x, y);
         }
@@ -88,6 +89,7 @@ export class MovedText {
         const column = columns?.[fromX];
         if (column && typeof column.render === 'function') {
             column.render(element, value, fromX, fromY, worksheet, column);
+            keepOwnName(element);
         }
     }
 
@@ -101,8 +103,31 @@ export class MovedText {
         input.removeAttribute('name');
         if (!records[first[1]]?.[first[0]]) {
             input.disabled = true;
+            input.classList.add('jss_outside');
         }
         records[y][x].element.replaceChildren(input);
+    }
+
+    /** Whether the cell (x, y) shows the first cell of a merged range, and not its own value. */
+    isMoved(x: number, y: number) {
+        return !!this.moved.get(getColumnNameFromId([x, y]));
+    }
+
+    /**
+     * Before a radio of column x is checked: the radios of merged ranges whose first cell is outside the window are unchecked,
+     * as the browser does for the radios of one group.
+     */
+    uncheck(x: number) {
+        for (const [name, first] of this.moved) {
+            if (first && this.worksheet.cells.getColumnIndex(first[0], first[1]) === x) {
+                const [column, row] = getIdFromColumnName(name);
+                const cell = this.worksheet.records[row]?.[column];
+                const input = cell && getInput(cell.element);
+                if (input) {
+                    input.checked = false;
+                }
+            }
+        }
     }
 
     /**
@@ -199,7 +224,7 @@ export class MovedText {
         const element = worksheet.records[y][x].element;
         const td = worksheet.cells.create(x, y, worksheet.options.data[y][x], true);
         element.innerHTML = td.innerHTML;
-        if (worksheet.cells.getInput(td)) {
+        if (getInput(td)) {
             element.replaceChildren(worksheet.cells.createInput(element, x, worksheet.options.data[y][x]));
         }
         const name = getColumnNameFromId([x, y]);

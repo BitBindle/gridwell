@@ -10,6 +10,7 @@ import { toGrid, toScreen } from '../utils/zoom.js';
 import { forEachRecordRow } from './RowSource.js';
 import { askConfirm } from '../utils/dialogs.js';
 import { applyQuietly } from '../utils/quiet.js';
+import { getCellHtml, keepOwnName } from '../utils/inputNames.js';
 
 /** Check if a merged range starts in the frozen columns and ends in the others. */
 function hasCrossing(ranges: Worksheet['options']['mergeCells'], freezeColumns: number) {
@@ -349,6 +350,7 @@ export class Columns {
                         worksheet,
                         worksheet.options.columns[col]
                     );
+                    keepOwnName(td);
                 }
 
                 // Record History
@@ -1082,7 +1084,7 @@ export class Columns {
             if (!worksheet.records[j][columnNumber]) {
                 dataset.push('');
             } else if (processed) {
-                dataset.push(worksheet.records[j][columnNumber].element.innerHTML);
+                dataset.push(getCellHtml(worksheet.records[j][columnNumber].element));
             } else {
                 dataset.push(worksheet.options.data[j][columnNumber]);
             }

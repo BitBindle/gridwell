@@ -5,6 +5,7 @@ import type { Worksheet, WorksheetHistoryRecord } from '../types/internal';
 import { toGrid } from '../utils/zoom.js';
 import { askConfirm } from '../utils/dialogs.js';
 import { applyQuietly } from '../utils/quiet.js';
+import { getCellHtml, keepOwnName } from '../utils/inputNames.js';
 
 /**
  * The rows of a worksheet: it creates, inserts, moves, deletes, hides and shows them, gets and sets their heights and
@@ -294,6 +295,7 @@ export class Rows {
         const column = worksheet.options.columns?.[i];
         if (column && typeof column.render === 'function') {
             column.render(element, value, parseInt(i), parseInt(j), worksheet, column);
+            keepOwnName(element);
         }
         return element;
     }
@@ -1142,7 +1144,7 @@ export class Rows {
 
         if (processed) {
             return worksheet.records[rowNumber].map((record) => {
-                return record.element.innerHTML;
+                return getCellHtml(record.element);
             });
         } else {
             return worksheet.options.data[rowNumber];

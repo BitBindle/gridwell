@@ -508,7 +508,7 @@ describe('One checked radio in each radio column (issue #331)', () => {
     it('keeps the one of a new row, and checks the old one in the undo', () => {
         const worksheet = create({
             data: [
-                [false, '=IF(A3,"yes","no")'],
+                [false, ''],
                 [false, ''],
                 [true, ''],
             ],
@@ -543,6 +543,12 @@ describe('One checked radio in each radio column (issue #331)', () => {
         worksheet.undo();
         worksheet.undo();
         expect(values(worksheet)).to.eql([true, false, false]);
+    });
+
+    it('keeps the last one when several rows are the same array', () => {
+        const row = [true, 'a'];
+        const worksheet = create({ data: [row, row, row] });
+        expect(inputs(worksheet)).to.eql([false, false, true]);
     });
 
     it('keeps the last one of a new column', () => {
@@ -611,5 +617,56 @@ describe('The accessible names of checkboxes and radios (issue #333)', () => {
         const [worksheet] = jspreadsheet(root, { worksheets: [{ data: [[false]], columns: [{ type: 'checkbox', render }] }] });
         worksheet.insertRow(1, 0, true);
         expect(labels(worksheet)).to.eql(['Paid', 'Paid']);
+    });
+
+    for (const [name, own] of [
+        ['a title', (td: HTMLTableCellElement) => (td.querySelector('input')!.title = 'Paid')],
+        ['aria-labelledby', (td: HTMLTableCellElement) => td.querySelector('input')!.setAttribute('aria-labelledby', 'paid')],
+        [
+            'a label',
+            (td: HTMLTableCellElement) => {
+                const label = document.createElement('label');
+                label.append(...td.childNodes, 'Paid');
+                td.replaceChildren(label);
+            },
+        ],
+    ] as const) {
+        it(`do not hide ${name} of the application`, () => {
+            for (const options of [{ oncreatecell: (instance: unknown, td: HTMLTableCellElement) => void own(td) }, { render: own }]) {
+                const { oncreatecell, render } = options as { oncreatecell?: (instance: unknown, td: HTMLTableCellElement) => void; render?: typeof own };
+                const [worksheet] = jspreadsheet(root, {
+                    worksheets: [{ data: [[false], [true]], columns: [{ type: 'checkbox', render }] }],
+                    ...(oncreatecell && { oncreatecell }),
+                });
+                expect(labels(worksheet)).to.eql([null, null]);
+                worksheet.insertRow(1, 0, true);
+                expect(labels(worksheet)).to.eql([null, null, null]);
+                root.innerHTML = '';
+            }
+        });
+    }
+
+    it('are not a part of the value that a search, a filter or getLabel reads', () => {
+        const data = Array.from({ length: 12 }, (_, y) => [y % 2 === 0, `x${y % 3}`]);
+        const [worksheet] = jspreadsheet(root, { worksheets: [{ data, columns: [{ type: 'checkbox' }, {}], search: true, filters: true }] });
+        for (const query of ['12', 'a1', 'label']) {
+            worksheet.search(query);
+            expect(worksheet.view.results).to.eql([]);
+        }
+        worksheet.search('');
+        for (const html of [
+            worksheet.getLabel('A2'),
+            worksheet.getValue('A2', true),
+            worksheet.getValueFromCoords(0, 1, true),
+            worksheet.getRowData(1, true)![0],
+            worksheet.getColumnData(0, true)[1],
+            worksheet.getData(false, true)[1][0],
+        ]) {
+            expect(html).to.equal('<input type="checkbox" name="c0">');
+        }
+        expect(labels(worksheet)[1]).to.equal('A2');
+        const cell = worksheet.getCell('A2') as HTMLTableCellElement;
+        cell.prepend('aria-label="A2" ');
+        expect(worksheet.getLabel('A2')).to.equal('aria-label="A2" <input type="checkbox" name="c0">');
     });
 });

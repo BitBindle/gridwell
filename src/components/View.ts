@@ -7,6 +7,7 @@ import type { CellValue } from '../jspreadsheet';
 import type { Worksheet } from '../types/internal';
 import { askConfirm } from '../utils/dialogs.js';
 import { applyZoom, toScreen, zoomOf } from '../utils/zoom.js';
+import { getCellHtml } from '../utils/inputNames.js';
 
 /**
  * The row that a load of the lazy loading keeps in place, and its offsetTop: the last row that shows for a load at the
@@ -94,7 +95,10 @@ export class View {
              */
             function search(item: CellValue[], query: RegExp, index: number) {
                 for (let i = 0; i < item.length; i++) {
-                    if (`${item[i]}`.toLowerCase().search(query) >= 0 || `${worksheet.records[index][i].element.innerHTML}`.toLowerCase().search(query) >= 0) {
+                    if (
+                        `${item[i]}`.toLowerCase().search(query) >= 0 ||
+                        `${getCellHtml(worksheet.records[index][i].element)}`.toLowerCase().search(query) >= 0
+                    ) {
                         return true;
                     }
                 }
@@ -275,7 +279,7 @@ export class View {
         function search(query: string[], x: number, y: number) {
             for (const term of query) {
                 const value = `${worksheet.options.data[y][x]}`;
-                const label = `${worksheet.records[y][x].element.innerHTML}`;
+                const label = `${getCellHtml(worksheet.records[y][x].element)}`;
                 if (term === value || term === label) {
                     return true;
                 }

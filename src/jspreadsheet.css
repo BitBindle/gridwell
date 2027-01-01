@@ -1397,7 +1397,8 @@
 }
 
 .jss_worksheet > tbody > tr > td.readonly > input[type='checkbox'],
-.jss_worksheet > tbody > tr > td.readonly > input[type='radio'] {
+.jss_worksheet > tbody > tr > td.readonly > input[type='radio'],
+.jss_worksheet > tbody > tr > td > input.jss_outside {
     pointer-events: none;
     opacity: 0.5;
 }

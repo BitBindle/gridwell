@@ -263,4 +263,37 @@ describe('The checkbox or radio of a merged range whose first cell has no place 
             expect(worksheet.getValueFromCoords(1, 1480)).to.equal(true);
         });
     }
+
+    it('is unchecked when another radio of the column is checked', () => {
+        const worksheet = build({ row: (y) => ['', y === 4, '', ''] }, { columns: [{}, { type: 'radio' }, {}, {}], mergeCells: { B5: [1, 1480] } });
+        worksheet.scrollToRow(1480);
+        const moved = () => worksheet.tbody.querySelector<HTMLInputElement>('input.jss_outside')!;
+        expect(moved().checked).to.equal(true);
+        worksheet.setValue('B1490', true);
+        expect(moved().checked).to.equal(false);
+        expect(td(worksheet, 1, 1489).querySelector('input')!.checked).to.equal(true);
+    });
+
+    for (const type of ['checkbox', 'radio'] as const) {
+        it(`keeps the state of a ${type} when a handler refuses a click`, () => {
+            const worksheet = build(
+                { row: (y) => ['', y === 4, '', ''] },
+                { columns: [{}, { type }, {}, {}], mergeCells: { B5: [1, 1480] } },
+                { onbeforechange: () => false }
+            );
+            worksheet.scrollToRow(1480);
+            const other = td(worksheet, 1, 1489).querySelector('input')!;
+            other.click();
+            expect(other.checked).to.equal(false);
+            expect(worksheet.tbody.querySelector<HTMLInputElement>('input.jss_outside')!.checked).to.equal(true);
+
+            // The cell of a range whose first row is only hidden
+            worksheet.scrollToRow(0);
+            worksheet.hideRow(4);
+            const shown = worksheet.tbody.querySelector<HTMLInputElement>('td[data-merged] input')!;
+            expect([shown.checked, shown.disabled]).to.eql([true, false]);
+            shown.click();
+            expect(shown.checked).to.equal(true);
+        });
+    }
 });

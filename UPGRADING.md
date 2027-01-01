@@ -1391,7 +1391,9 @@ with the text `"true"` calculates with the boolean.
 ## The checkboxes and radios in cells have a name
 
 The input of a checkbox or radio cell has the name of its cell as its `aria-label`, for example `A1`. The name follows the cell. A
-name that the `render` function of the column gives the input stays.
+name that the `render` function of the column or an `oncreatecell` handler gives the input stays: an `aria-label`, an
+`aria-labelledby`, a `title` or a `<label>` in the cell. The HTML that `getLabel` and the processed values of `getData` give, and
+that a search reads, has no `aria-label` of the grid.
 
 In the row source mode, a merged range whose first cell is outside the window shows the checkbox or the radio with its state. It
 is disabled, because the cell to change is outside the window. Before, it was always unchecked, and a click changed only the
