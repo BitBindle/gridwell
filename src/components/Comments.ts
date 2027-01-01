@@ -29,7 +29,7 @@ export class Comments {
 
             cell = getIdFromColumnName(cell);
 
-            return worksheet.records[cell[1]][cell[0]].element.getAttribute('title') || '';
+            return worksheet.records[cell[1]]?.[cell[0]]?.element.getAttribute('title') || '';
         } else {
             const data: Record<string, string> = {};
             forEachRecordRow(worksheet, (j) => {
@@ -63,8 +63,12 @@ export class Comments {
         }
 
         const oldValue = this.apply(commentsObj);
-        // In the row source mode, a cell outside the window does not change, so the history and the event leave it out
+        // A cell without a record does not change, so the history and the event leave it out
         const newValue = Object.fromEntries(Object.entries(commentsObj).filter(([cellName]) => cellName in oldValue));
+
+        if (!Object.keys(newValue).length) {
+            return;
+        }
 
         // Save history
         worksheet.history.add({
@@ -96,11 +100,11 @@ export class Comments {
 
         for (const [cellName, comment] of Object.entries(commentsObj)) {
             const cellCoords = getCoordsFromCellName(cellName);
-            // In the row source mode, a row or a column outside the window has no record, and its comment does not change
-            if (worksheet.rowSource && !worksheet.records[cellCoords![1]!]?.[cellCoords![0]]) {
+            // The comment of a cell that the table does not have, or that is outside the window of the row source mode, does not change
+            const element = worksheet.records[cellCoords![1]!]?.[cellCoords![0]]?.element;
+            if (!element) {
                 continue;
             }
-            const element = worksheet.records[cellCoords![1]!][cellCoords![0]].element;
 
             // Keep old value
             oldValue[cellName] = element.getAttribute('title');

@@ -452,6 +452,11 @@ export class Columns {
             if (columnNumber == null || columnNumber >= lastColumn || columnNumber < 0) {
                 columnNumber = lastColumn;
             }
+            // The first column of a table without columns
+            if (columnNumber < 0) {
+                columnNumber = 0;
+                insertBefore = true;
+            }
 
             // Create default properties
             if (!properties) {
@@ -705,7 +710,9 @@ export class Columns {
                 }
 
                 // Lasat column
-                const lastColumn = worksheet.options.data[0].length - 1;
+                // Without rows, the headers have the number of columns
+                const count = worksheet.options.data[0]?.length ?? worksheet.headers.length;
+                const lastColumn = count - 1;
 
                 // A column number that is not a number deletes nothing. A number of columns that is not a number
                 // deletes one, as no number does.
@@ -724,8 +731,8 @@ export class Columns {
                 }
 
                 // Can't delete more than the limit of the table
-                if (numOfColumns > worksheet.options.data[0].length - columnNumber) {
-                    numOfColumns = worksheet.options.data[0].length - columnNumber;
+                if (numOfColumns > count - columnNumber) {
+                    numOfColumns = count - columnNumber;
                 }
 
                 const removedColumns = [];
@@ -881,7 +888,7 @@ export class Columns {
                 data.push(this.givenWidth(i));
             }
         } else {
-            data = parseInt(worksheet.cols[column].colElement.getAttribute('width'));
+            data = worksheet.cols[column] ? parseInt(worksheet.cols[column].colElement.getAttribute('width')) : 0;
         }
 
         return data;
@@ -896,16 +903,32 @@ export class Columns {
     setWidth(column: number | number[], width: number | number[], oldWidth?: number | number[]) {
         const worksheet = this.worksheet;
 
+        // Leave out the columns that the table does not have
+        if (Array.isArray(column)) {
+            const columns = column;
+            const widths = width;
+            const oldWidths = oldWidth;
+            const kept = [...columns.keys()].filter((i) => worksheet.cols[columns[i]]);
+            column = kept.map((i) => columns[i]);
+            width = Array.isArray(widths) ? kept.map((i) => widths[i]) : widths;
+            oldWidth = Array.isArray(oldWidths) ? kept.map((i) => oldWidths[i]) : oldWidths;
+        }
+        if (Array.isArray(column) ? !column.length || (Array.isArray(width) && !width.some(given)) : !worksheet.cols[column]) {
+            return;
+        }
+
         if (given(width)) {
             if (Array.isArray(column)) {
                 // Oldwidth
                 if (!oldWidth) {
                     oldWidth = [];
                 }
+                // A list can have the same column twice, so read the widths before the first change
+                const before = column.map((x) => parseInt(worksheet.cols[x].colElement.getAttribute('width')));
                 // Set width. An array of columns has an array of old widths.
                 for (let i = 0; i < column.length; i++) {
                     if (!given((oldWidth as number[])[i])) {
-                        (oldWidth as number[])[i] = parseInt(worksheet.cols[column[i]].colElement.getAttribute('width'));
+                        (oldWidth as number[])[i] = before[i];
                     }
                     // A column without a width in the array of widths keeps its width
                     const w = Array.isArray(width) ? width[i] : width;
@@ -982,15 +1005,16 @@ export class Columns {
             return;
         }
 
-        if (!Array.isArray(colNumber)) {
-            colNumber = [colNumber];
+        colNumber = [colNumber].flat().filter((columnIndex) => worksheet.cols[columnIndex]);
+        if (!colNumber.length) {
+            return;
         }
 
         for (const columnIndex of colNumber) {
             worksheet.headers[columnIndex].style.display = '';
             worksheet.cols[columnIndex].colElement.style.display = '';
-            if (worksheet.filter && worksheet.filter.children.length > columnIndex + 1) {
-                (worksheet.filter.children[columnIndex + 1] as HTMLElement).style.display = '';
+            if (worksheet.filter && worksheet.filter.children.length > Number(columnIndex) + 1) {
+                (worksheet.filter.children[Number(columnIndex) + 1] as HTMLElement).style.display = '';
             }
             forEachRecordRow(worksheet, (j) => {
                 // A column outside the column window has no cells
@@ -1028,15 +1052,16 @@ export class Columns {
             return;
         }
 
-        if (!Array.isArray(colNumber)) {
-            colNumber = [colNumber];
+        colNumber = [colNumber].flat().filter((columnIndex) => worksheet.cols[columnIndex]);
+        if (!colNumber.length) {
+            return;
         }
 
         for (const columnIndex of colNumber) {
             worksheet.headers[columnIndex].style.display = 'none';
             worksheet.cols[columnIndex].colElement.style.display = 'none';
-            if (worksheet.filter && worksheet.filter.children.length > columnIndex + 1) {
-                (worksheet.filter.children[columnIndex + 1] as HTMLElement).style.display = 'none';
+            if (worksheet.filter && worksheet.filter.children.length > Number(columnIndex) + 1) {
+                (worksheet.filter.children[Number(columnIndex) + 1] as HTMLElement).style.display = 'none';
             }
             forEachRecordRow(worksheet, (j) => {
                 // A column outside the column window has no cells
@@ -1104,7 +1129,7 @@ export class Columns {
     getHeader(column: number): string {
         const worksheet = this.worksheet;
 
-        return worksheet.headers[column].textContent;
+        return worksheet.headers[column]?.textContent ?? '';
     }
 
     /**

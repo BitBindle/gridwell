@@ -1500,6 +1500,23 @@ Before, it showed an empty page.
   threw an error, and `moveRow` left the rows in a wrong state.
 - `setMerge` shows the message "Invalid merged properties" and merges nothing when the range goes past the last row or column, as
   in the row source mode. Before, it threw an error.
+- These methods also change nothing for a row, a column or a cell that the table does not have: `hideRow`, `showRow`, `hideColumn`,
+  `showColumn`, `setHeight`, `setWidth`, `setComments` and `orderBy`, which returns `false`. They add no history entry and dispatch
+  no event. In a list of rows, columns or comments, the others change. Before, most of these calls threw an error. An empty list
+  or object changes nothing either: before, `setWidth([], 50)` and `setComments({})` added a history entry and dispatched their
+  event. In the row source mode, so did `setComments` for a cell outside the window and `setHeight` for a row after the last one.
+- The `comments` option leaves out the cells that the table does not have. Before, the worksheet was not created.
+- `getLabel`, `getStyle`, `getComments`, `getHeader` and `getHeight` return an empty text for such a place, `getWidth` returns 0,
+  and `isReadOnly` returns `false`. Before, they threw an error, or `getHeight` gave the default height in the row source mode. There, this also applies to a cell outside the
+  window, so `isReadOnly` returns `false` there for a cell of a read-only column too.
+- `getCell` and `getCellFromCoords` still throw an error when the table does not have the cell, so that they always return an
+  element. The error now names the cell.
+- `page` shows the last page for a number after it, and the first page for a number below -1. Before, it showed an empty page.
+  Without `pagination`, it does nothing. Before, it removed all rows from the page.
+- `updateSelectionFromCoords` selects the first row or column for a number below 0. Before, it threw an error. Without rows or
+  columns, it and `selectAll` select nothing.
+- `deleteColumn`, `shiftColumns`, `copy` and `download` work without rows, and `insertColumn` with `insertBefore` works without
+  columns.
 
 ## Formulas of hidden columns, and of cells that an insert adds
 

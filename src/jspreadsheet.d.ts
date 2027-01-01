@@ -1797,7 +1797,8 @@ declare namespace jspreadsheet {
          *   calls `resetRows`.
          * - A row outside the window has no cell: `getCell` and the other calls that read a cell need a row of the
          *   window, a change of a cell outside it does nothing, and an undo or a redo of such a change does nothing.
-         *   `getData`, `getStyle`, `getComments` and a copy with `returnData` give only the rows of the window.
+         *   `getData`, `getStyle`, `getComments` and a copy with `returnData` give only the rows of the window. For a cell outside
+         *   it, `getCell` throws an error, `getLabel` gives an empty text, and `isReadOnly` gives false.
          * - A formula sees only the values of the window. It calculates again when a cell that it names comes in, and keeps its
          *   result when one leaves. `style`, `comments`, `classes` and `meta`, and `setStyle` and
          *   `setComments`, apply only while the row is in the window. A merge, an unmerge and a destroy of merged ranges
@@ -2349,20 +2350,20 @@ declare namespace jspreadsheet {
         formulas: WorksheetFormulas;
 
         /**
-         * Get cell DOM element by cell name.
+         * Get cell DOM element by cell name. Throws an error when the table does not have the cell.
          * @param cell - Cell name.
          */
         getCell(cell: string): HTMLTableCellElement;
 
         /**
-         * Get cell DOM element by cell coords.
+         * Get cell DOM element by cell coords. Throws an error when the table does not have the cell.
          * @param x - Cell column index.
          * @param y - Cell row index.
          */
         getCell(x: number, y: number): HTMLTableCellElement;
 
         /**
-         * Get cell DOM element by cell coordinates.
+         * Get cell DOM element by cell coordinates. Throws an error when the table does not have the cell.
          * @param x - Column index of the cell.
          * @param y - Row index of the cell.
          */
@@ -2376,7 +2377,7 @@ declare namespace jspreadsheet {
         getColumnData: (columnNumber: number, processed?: boolean) => CellValue[];
 
         /**
-         * Get comments from one or all cells.
+         * Get comments from one or all cells. An empty text when the table does not have the cell.
          * @param cell - Cell name. If it is a falsy value, the comments of all cells are returned.
          */
         getComments: (cell?: string) => Record<string, string> | string;
@@ -2409,7 +2410,7 @@ declare namespace jspreadsheet {
         getDataFromRange: (range: string, processed?: boolean) => CellValue[][];
 
         /**
-         * Get the column title.
+         * Get the column title. An empty text when the table does not have the column.
          * @param column - Column index.
          */
         getHeader: (column: number) => string;
@@ -2426,7 +2427,7 @@ declare namespace jspreadsheet {
         getHeight(row?: undefined): string[];
 
         /**
-         * Get height of one row.
+         * Get height of one row. An empty text when the row has no own height, or when the table does not have the row.
          * @param row - Column index.
          */
         getHeight(row: number): string;
@@ -2437,13 +2438,13 @@ declare namespace jspreadsheet {
         getHighlighted: () => [number, number, number, number][];
 
         /**
-         * Get the innerHTML of a cell.
+         * Get the innerHTML of a cell. An empty text when the table does not have the cell.
          * @param cell - Cell name.
          */
         getLabel(cell: string): string;
 
         /**
-         * Get the innerHTML of a cell.
+         * Get the innerHTML of a cell. An empty text when the table does not have the cell.
          * @param x - Cell column index.
          * @param y - Cell row index.
          */
@@ -2509,7 +2510,7 @@ declare namespace jspreadsheet {
         getSelection: () => [number, number, number, number] | null;
 
         /**
-         * Get styles from one or all cells.
+         * Get styles from one or all cells. An empty text when the table does not have the cell.
          * @param cell - Name or coordinate of a cell. If omitted, returns styles for all cells.
          * @param key - Style property. if specified, returns only that property. Otherwise, it returns all the cell's style properties.
          */
@@ -2532,7 +2533,7 @@ declare namespace jspreadsheet {
 
         /**
          * Get the width of one or all columns.
-         * @param column - Index of the column. If omitted, returns the widths of all columns.
+         * @param column - Index of the column. If omitted, returns the widths of all columns. The width of a column that the table does not have is 0.
          */
         getWidth: (column?: number) => number | (number | string)[];
 
@@ -2547,7 +2548,7 @@ declare namespace jspreadsheet {
         headers: HTMLTableCellElement[];
 
         /**
-         * Hide a column.
+         * Hide a column. Nothing changes for a column that the worksheet does not have.
          * @param colNumber - Column indexes.
          */
         hideColumn: (colNumber: number | number[]) => void;
@@ -2558,7 +2559,7 @@ declare namespace jspreadsheet {
         hideIndex: () => void;
 
         /**
-         * Hide Row. A merged range shows in its rows that are not hidden, with the value of its first cell.
+         * Hide Row. Nothing changes for a row that the worksheet does not have. A merged range shows in its rows that are not hidden, with the value of its first cell.
          * @param rowNumber - Row indexes.
          */
         hideRow: (rowNumber: number | number[]) => void;
@@ -2642,14 +2643,14 @@ declare namespace jspreadsheet {
         insertRow: (mixed?: number | string | CellValue[], rowNumber?: number | string, insertBefore?: boolean | number) => false | undefined;
 
         /**
-         * Check if a cell is read only.
+         * Check if a cell is read only. False when the table does not have the cell.
          * @param x - Cell column index.
          * @param y - Cell row index.
          */
         isReadOnly(x: number, y: number): boolean;
 
         /**
-         * Check if a cell is read only.
+         * Check if a cell is read only. False when the table does not have the cell.
          * @param cellName - Cell name.
          */
         isReadOnly(cellName: string): boolean;
@@ -2830,14 +2831,14 @@ declare namespace jspreadsheet {
          * Reorder rows based on values in a column.
          *
          * This method returns false if the "This action will destroy any existing merged cells. Are you sure?" dialog receives a negative response, or returns true if the sort is successful.
-         * @param column - Column index. If the value of this parameter is less than 0, the method returns false and does not perform sorting.
+         * @param column - Column index. When the table does not have the column, the method returns false and does not sort.
          * @param order - Sorting direction. 0 for ascending and 1 for descending. Without it, the direction changes: descending when the column is sorted ascending, else ascending.
          */
         orderBy: (column: number, order?: 0 | 1) => boolean | undefined;
 
         /**
-         * Go to page. Valid only when {@link WorksheetOptions.pagination} is true.
-         * @param pageNumber - Page number (starting at 0).
+         * Go to page. Does nothing without {@link WorksheetOptions.pagination}.
+         * @param pageNumber - Page number (starting at 0). -1, or a number after the last page, shows the last page.
          */
         page: (pageNumber: number) => void;
 
@@ -2974,14 +2975,14 @@ declare namespace jspreadsheet {
         setColumnData: (colNumber: number, data: (CellValue | null)[], force?: boolean) => void;
 
         /**
-         * Set or remove a comment.
+         * Set or remove a comment. Nothing changes when the table does not have the cell.
          * @param cellId - Name of the cell.
          * @param comments - New comment. If it is a falsy value, the method just uncomments the cell.
          */
         setComments(cellId: string, comments: string | null | undefined): void;
 
         /**
-         * Set or remove comments.
+         * Set or remove comments. The cells that the table does not have are left out.
          * @param cellId - Object whose keys are cell names and values are cell comments. If the value of a key is a falsy value, the cell comment is removed.
          */
         setComments(cellId: Record<string, string | null | undefined>): void;
@@ -3023,7 +3024,7 @@ declare namespace jspreadsheet {
         setHeader: (column: number, newValue?: string) => void;
 
         /**
-         * Change row height.
+         * Change row height. Nothing changes when the worksheet does not have the row.
          * @param row - Row index.
          * @param height - New height. An integer greater than zero.
          */
@@ -3109,7 +3110,7 @@ declare namespace jspreadsheet {
         setValueFromCoords: (x: number, y: number, value: CellValue, force?: boolean) => void;
 
         /**
-         * Set the width of a column.
+         * Set the width of a column. Nothing changes when the worksheet does not have the column.
          * @param column - Column index.
          * @param width - New width.
          */
@@ -3169,7 +3170,7 @@ declare namespace jspreadsheet {
         shiftRows: (at: number, count: number, insert: boolean) => false | undefined;
 
         /**
-         * Show hidden column.
+         * Show hidden column. Nothing changes for a column that the worksheet does not have.
          * @param colNumber - Column index.
          */
         showColumn: (colNumber: number | number[]) => void;
@@ -3180,7 +3181,7 @@ declare namespace jspreadsheet {
         showIndex: () => void;
 
         /**
-         * Show hidden row. When the row is inside the selected range, its cells are selected again, without an event.
+         * Show hidden row. Nothing changes for a row that the worksheet does not have. When the row is inside the selected range, its cells are selected again, without an event.
          * @param rowNumber - Row index.
          */
         showRow: (rowNumber: number | number[]) => void;

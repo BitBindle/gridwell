@@ -242,7 +242,7 @@ export class Clipboard {
         const header = [];
         const row = [];
         const rowLabel = [];
-        const x = worksheet.options.data[0].length;
+        const x = worksheet.options.data[0]?.length ?? 0;
         const y = worksheet.options.data.length;
         let numOfCols = 0;
         let numOfRows = 0;
@@ -368,13 +368,18 @@ export class Clipboard {
             delimiter = '\t';
         }
 
+        // Without a selection, no cell is highlighted: copy nothing and keep the clipboard
+        if (!returnData && !worksheet.selection.range) {
+            return;
+        }
+
         // In the row source mode, rows outside the window have no values. The application writes the clipboard from its
         // own values in oncopy, which gets an empty text.
         if (worksheet.rowSource && returnData) {
             // The values of the rows of the window
             return worksheet.data.get(highlighted, processed, delimiter) as string;
         }
-        if (worksheet.rowSource && worksheet.selection.range) {
+        if (worksheet.rowSource) {
             const selectedRange = worksheet.selection.getCopiedArea()!;
             const result = worksheet.dispatch('oncopy', worksheet, selectedRange, '', isCut);
             if (result === false) {
@@ -399,7 +404,7 @@ export class Clipboard {
         const div = new RegExp(delimiter, 'ig');
 
         // Controls
-        const x = worksheet.options.data[0].length;
+        const x = worksheet.options.data[0]?.length ?? 0;
         const y = worksheet.options.data.length;
         let copyHeader = false;
         let headers = '';
@@ -417,6 +422,10 @@ export class Clipboard {
         if (x === numOfCols && y === numOfRows) {
             headers = nestedHeaders;
         }
+        // Without rows, the file has only the headers
+        if (copyHeader && !y) {
+            headers = nestedHeaders + worksheet.headers.map((header) => header.textContent).join(delimiter);
+        }
 
         // Final string
         const str = headers + row.join('\r\n');
@@ -427,11 +436,6 @@ export class Clipboard {
 
         // Create a hidden textarea to copy the values
         if (!returnData) {
-            // Without a selection, no cell is highlighted: copy nothing and keep the clipboard
-            if (!worksheet.selection.range) {
-                return;
-            }
-
             // Paste event
             const selectedRange = worksheet.selection.getCopiedArea()!;
             const result = worksheet.dispatch('oncopy', worksheet, selectedRange, shown, isCut);

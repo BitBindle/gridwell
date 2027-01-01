@@ -1039,7 +1039,8 @@ describe('The row source mode', () => {
         worksheet.undo();
         worksheet.redo();
 
-        expect(events).to.eql([{}]);
+        expect(events).to.eql([]);
+        expect(worksheet.history.records).to.eql([]);
         expect(worksheet.records[1][0].element.getAttribute('title')).to.equal(null);
         expect(worksheet.getComments()).to.eql({});
     });
