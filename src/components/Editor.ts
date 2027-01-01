@@ -464,6 +464,14 @@ export class Editor {
             return;
         }
 
+        // One cell has an editor at a time. The editor of another cell saves, as after a press on this cell.
+        if (this.cell === cell) {
+            return;
+        }
+        if (this.isOpen()) {
+            worksheet.closeEditor(this.cell, true);
+        }
+
         // Column options
         const column = worksheet.options.columns?.[worksheet.cells.getColumnIndex(x, y)];
 

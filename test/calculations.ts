@@ -863,6 +863,59 @@ describe('Formulas after changes of other cells', () => {
         expect(['A1', 'B1', 'C1'].map((name) => text(worksheet, name))).to.eql(['3', '6', '7']);
     });
 
+    it('shows the last result of a merged range whose first cell is left of the column window', () => {
+        const columns = Array.from({ length: 400 }, () => ({ width: 50 }));
+        const formulas: Record<string, string> = { '0,0': '1', '1,0': '=A1+1', '5,1': '=A1+5' };
+        const worksheet = jspreadsheet(root, {
+            worksheets: [
+                {
+                    columns,
+                    freezeColumns: 2,
+                    freezeRows: 1,
+                    rowSource: { count: 20, row: (y) => columns.map((_, x) => formulas[`${x},${y}`] ?? ''), columnWindow: true },
+                    mergeCells: { F2: [300, 1] },
+                    tableOverflow: true,
+                    tableWidth: '500px',
+                },
+            ],
+            onchange: (instance, _cell, x) => {
+                if (Number(x) === 1 && (instance as Worksheet).getValue('A1') !== '3') {
+                    (instance as Worksheet).setValue('A1', '3');
+                }
+            },
+        })[0];
+        Object.defineProperty(worksheet.content, 'clientWidth', { value: 500 });
+        worksheet.content.scrollLeft = 6000;
+        worksheet.content.dispatchEvent(new Event('scroll'));
+        expect(worksheet.records[1][5]).to.equal(undefined);
+        worksheet.setValue('A1', '50');
+        expect([...worksheet.tbody.querySelectorAll('td[colspan]')].map((cell) => cell.textContent).filter(Boolean)).to.eql(['8']);
+    });
+
+    it('calculates all formulas when an onchange handler inserts a row and a column before them', () => {
+        let inserted = false;
+        const worksheet = jspreadsheet(root, {
+            worksheets: [
+                {
+                    data: [
+                        ['1', '=A1+1'],
+                        ['', '=B1+1'],
+                        ['x', '=A1+5'],
+                    ],
+                },
+            ],
+            onchange: (instance, _cell, x) => {
+                if (Number(x) === 1 && !inserted) {
+                    inserted = true;
+                    (instance as Worksheet).insertRow(1, 0, true);
+                    (instance as Worksheet).insertColumn(1, 0, true);
+                }
+            },
+        })[0];
+        worksheet.setValue('A1', '3');
+        expect(['B2', 'C2', 'C3', 'C4'].map((name) => text(worksheet, name))).to.eql(['3', '4', '5', '8']);
+    });
+
     it('calculates a formula with a range again after a sort, its undo and its redo', () => {
         useSum();
         const data = ['5', '1', '3', '2', '4', '6', '7'].map((a) => [a, '']);

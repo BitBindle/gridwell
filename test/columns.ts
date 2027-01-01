@@ -1595,6 +1595,18 @@ describe('The filters and the columns', () => {
             expect(shown(worksheet)).to.eql([1]);
         });
 
+        it('stay when the list of another filter opens, which closes the first list', () => {
+            const worksheet = create();
+            filterBy(worksheet, 0, ['a1']);
+            worksheet.openFilter(0);
+            worksheet.openFilter(1);
+            const open = () => [...worksheet.filter!.children].map((cell) => cell.classList.contains('jss_filter_open')).slice(1, 3);
+            expect(open()).to.eql([false, true]);
+            expect([shown(worksheet), worksheet.filter!.children[1].textContent]).to.eql([[0], 'a1']);
+            worksheet.setData(letters(3, 2));
+            expect(open()).to.eql([false, false]);
+        });
+
         it('stay after a second openFilter for an open list', () => {
             const worksheet = create();
             worksheet.openFilter(0);

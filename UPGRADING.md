@@ -1159,8 +1159,6 @@ After a scroll to the right, `getStyle` and `getConfig` gave the `left` of the c
 it to other cells. The `left` of these cells is now left out, and `getStyle('A1', 'left')` gives an empty text for them.
 `resetStyle` and a paste keep the place of such a cell.
 
-it to other cells. The `left` of these cells is now left out, and `getStyle('A1', 'left')` gives an empty text for them. `resetStyle` and a paste keep the place of such a cell.
-
 ## The undo of a sort merges the ranges again
 
 A sort splits all merged ranges. Its undo now merges them again, as the undo of an insert, a move or a delete does.
@@ -1184,9 +1182,16 @@ formulas that it names. Before, a formula that depends on the cell in several wa
 
 `setMerge`, `replaceMerges` and their undo change the values of covered cells. The formulas that read these cells now
 show their new results at once. Before, they showed the old results until another change. No event occurs for these
-formulas. `replaceMerges` calculates them once for all its ranges, so it is faster than many calls of `setMerge`.
+formulas. So a `setMerge` over cells with values costs as much as a change of these cells. `replaceMerges` calculates the
+formulas once for all its ranges, so it is faster than many calls of `setMerge`.
 
 ## setData removes the filters and the search
 
 `setData` shows all the new rows, as before. It now also removes the texts of the filters, the values in `view.filters` and
 the text of the search, and closes an open filter list. Before, a filter or a search that hid no row stayed.
+
+## openEditor closes the editor of another cell
+
+`openEditor` on a cell while the editor of another cell is open now saves and closes that editor first, as a press on the
+cell does. Before, the other cell kept its input and lost its value on the screen. A second `openEditor` on the same cell
+changes nothing.

@@ -451,14 +451,30 @@ export class Formulas {
         return order.reverse();
     }
 
+    /**
+     * Whether a cell is outside the window of the row source mode. It has no record, and calculates when it shows. The first
+     * cell of a merged range can show its text in another cell, which gets the new text.
+     */
+    private refreshOutside(x: number, y: number) {
+        const { rowSource, records } = this.worksheet;
+        if (!rowSource || records[y]?.[x]) {
+            return false;
+        }
+        rowSource.texts.refresh(x, y);
+        return true;
+    }
+
     /** Show again the result of each formula that names one of the cells, directly or through other formulas. */
     showDependents(names: string[]) {
         const { options, cells } = this.worksheet;
-        function isFormulaCell(name: string) {
+        const isFormulaCell = (name: string) => {
             const [x, y] = getIdFromColumnName(name);
+            if (this.refreshOutside(x, y)) {
+                return false;
+            }
             // A cell that has no formula any more stays in the chain until the next change, also when its row is deleted
             return isFormula(options.data[y]?.[x]);
-        }
+        };
         for (const name of this.getDependents(names, isFormulaCell)) {
             const [x, y] = getIdFromColumnName(name);
             cells.showValue(x, y);
@@ -481,16 +497,9 @@ export class Formulas {
             return;
         }
 
-        // A cell outside the window of the row source mode has no record, and calculates when it shows. The first cell of a
-        // merged range can show its text in another cell.
-        function isOutside(column: number, row: number) {
-            return !!worksheet.rowSource && !worksheet.records[row]?.[column];
-        }
-
         const dependents = this.getDependents([cellName], (dependent, cell) => {
             const [column, row] = getIdFromColumnName(dependent);
-            if (isOutside(column, row)) {
-                worksheet.rowSource!.texts.refresh(column, row);
+            if (this.refreshOutside(column, row)) {
                 return false;
             }
             if (!isFormula(worksheet.options.data[row]?.[column])) {
@@ -502,14 +511,21 @@ export class Formulas {
             return true;
         });
 
+        // A handler can insert, move or delete rows and columns during the calculation. The records keep the places of the
+        // cells. The cell of the change has its result already, also when it names itself through other cells.
+        const cells = dependents
+            .filter((dependent) => dependent !== cellName)
+            .map((dependent) => {
+                const [column, row] = getIdFromColumnName(dependent);
+                return worksheet.records[row][column];
+            });
+
         this.updating.add(cellName);
         try {
-            for (const dependent of dependents) {
-                // The cell of the change has its result already, also when it names itself through other cells
-                const [column, row] = getIdFromColumnName(dependent);
+            for (const cell of cells) {
+                const { x: column, y: row } = cell;
                 const value = worksheet.options.data[row]?.[column];
-                // A handler can have changed the cell or deleted its row since
-                if (dependent !== cellName && !isOutside(column, row) && isFormula(value)) {
+                if (worksheet.records[row]?.[column] === cell && isFormula(value)) {
                     const record = worksheet.cells.update(column, row, value, true);
                     if (record) {
                         records.push(record);

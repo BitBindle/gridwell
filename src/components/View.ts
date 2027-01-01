@@ -166,6 +166,8 @@ export class View {
             if (worksheet.filter!.children[columnId + 1]?.querySelector('.jdropdown')) {
                 return;
             }
+            // Only one list is open
+            this.closeList?.();
             // Reset selection
             worksheet.resetSelection();
             // Load options
