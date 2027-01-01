@@ -2894,7 +2894,7 @@ declare namespace jspreadsheet {
          * `setMerge`, and the cells of a removed range show again, empty. A range that does not change stays. When two new entries
          * cross, the first one in the order of the keys stays. The method shows no dialog and writes no history entry. A new range that hides the selected cell
          * selects its first cell, as `setMerge` does, and an editor in such a cell closes without a save. The undo of an
-         * earlier `setMerge` on a range that this method changed can put the saved values in other cells. `onunmerge` occurs
+         * earlier `setMerge` gives the values back to the cells that this method shows again. `onunmerge` occurs
          * for each removed range, with its colspan and rowspan, `onmerge` once with the new ranges, `onchange` for each cell
          * that a new range clears, and `oneditionend` for a closed editor.
          * @param merges - The ranges, for example `{ A1: [2, 1], C3: [1, 3] }`.

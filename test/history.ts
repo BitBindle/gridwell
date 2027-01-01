@@ -461,6 +461,381 @@ describe('The history of changes with handlers that change the worksheet', () =>
         worksheet.redo();
         expect(worksheet.getData()).to.eql([['b']]);
     });
+
+    describe('during a setMerge', () => {
+        const data = () => ['1', '2', '3', '4'].map((y) => ['a', 'b', 'c'].map((x) => x + y));
+
+        for (const [name, handler, merged] of [
+            ['inserts a row before it', (w) => w.insertRow(1, 0, true), { A2: [2, 2] }],
+            ['inserts a column before it', (w) => w.insertColumn(1, 0, true), { B1: [2, 2] }],
+            ['deletes a row of it', (w) => w.deleteRow(1, 1), null],
+            ['deletes a column of it', (w) => w.deleteColumn(1, 1), null],
+            ['deletes the other rows', (w) => w.deleteRow(1, 3), null],
+            ['sorts the rows', (w) => w.orderBy(0, 1), null],
+            ['changes a cell of it', (w) => w.setValue('B2', 'x'), { A1: [2, 2] }],
+            ['changes another cell', (w) => w.setValue('C4', 'x'), { A1: [2, 2] }],
+            ['merges another range', (w) => w.setMerge('B3', 2, 2), { A1: [2, 2], B3: [2, 2] }],
+        ] as [string, (worksheet: Worksheet) => void, Record<string, [number, number]> | null][]) {
+            for (const event of ['onbeforechange', 'onchange'] as const) {
+                it(`undoes and redoes all when an ${event} handler ${name}`, () => {
+                    let armed = true;
+                    const events: unknown[] = [];
+                    const [worksheet] = jspreadsheet(root, {
+                        worksheets: [{ data: data() }],
+                        confirm: () => true,
+                        [event]: (instance: Worksheet) => {
+                            if (armed) {
+                                armed = false;
+                                handler(instance);
+                            }
+                        },
+                        onmerge: (instance, ranges) => events.push(ranges),
+                    });
+                    worksheet.setMerge('A1', 2, 2);
+                    if (merged) {
+                        expect(worksheet.getMerge()).to.eql(merged);
+                        expect(events.length).to.equal(Object.keys(merged).length);
+                    }
+                    expect(worksheet.history.records.length).to.equal(2);
+                    checkUndoAndRedo(worksheet, data());
+                    expect(worksheet.tbody.querySelectorAll('td[tabindex="0"]').length).to.equal(1);
+                });
+            }
+        }
+
+        /** Create a worksheet, and call the handler once in the event of the first cell that loses its value. */
+        function create(
+            options: Jspreadsheet.WorksheetOptions,
+            event: 'onbeforechange' | 'onchange',
+            handler: (worksheet: Jspreadsheet.WorksheetInstance) => void
+        ) {
+            let armed = true;
+            return jspreadsheet(root, {
+                worksheets: [options],
+                confirm: () => true,
+                [event]: (instance: Jspreadsheet.WorksheetInstance) => {
+                    if (armed) {
+                        armed = false;
+                        handler(instance);
+                    }
+                },
+            })[0];
+        }
+
+        for (const event of ['onbeforechange', 'onchange'] as const) {
+            it(`keeps the values of the other cells when an ${event} handler undoes the merge`, () => {
+                const worksheet = create({ data: data() }, event, (instance) => instance.undo());
+                worksheet.setMerge('A1', 2, 2);
+                expect(worksheet.getData()).to.eql(data());
+                expect(worksheet.getMerge()).to.eql({});
+            });
+
+            for (const [name, handler] of [
+                ['removeMerge', (instance) => instance.removeMerge('A1')],
+                ['destroyMerge', (instance) => instance.destroyMerge()],
+                ['replaceMerges', (instance) => instance.replaceMerges({})],
+            ] as [string, (worksheet: Jspreadsheet.WorksheetInstance) => void][]) {
+                it(`keeps the values that are left when an ${event} handler splits the range with ${name}, and the undo gives all back`, () => {
+                    const worksheet = create({ data: data() }, event, handler);
+                    worksheet.setMerge('A1', 2, 2);
+                    const expected = data();
+                    if (event === 'onchange') {
+                        expected[0][1] = '';
+                    }
+                    expect(worksheet.getData()).to.eql(expected);
+                    expect(worksheet.getMerge()).to.eql({});
+                    worksheet.undo();
+                    expect(worksheet.getData()).to.eql(data());
+                });
+            }
+
+            it(`empties the range when an ${event} handler moves it with shiftRows or clears the history`, () => {
+                let worksheet = create({ data: data() }, event, (instance) => instance.shiftRows(0, 1, true));
+                worksheet.setMerge('A1', 2, 2);
+                expect(worksheet.getMerge()).to.eql({ A2: [2, 2] });
+                expect(worksheet.getData().slice(1, 3)).to.eql([
+                    ['a1', '', 'c1'],
+                    ['', '', 'c2'],
+                ]);
+                root.innerHTML = '';
+                worksheet = create({ data: data() }, event, (instance) => (instance as Worksheet).history.clear());
+                worksheet.setMerge('A1', 2, 2);
+                expect(worksheet.getData().slice(0, 2)).to.eql([
+                    ['a1', '', 'c1'],
+                    ['', '', 'c2'],
+                ]);
+            });
+
+            it(`empties a covered formula whose references an insert in an ${event} handler moves`, () => {
+                const sheet = [
+                    ['1', 'b1'],
+                    ['a2', '=A1'],
+                    ['a3', '=B2+1'],
+                ];
+                const worksheet = create({ data: structuredClone(sheet) }, event, (instance) => instance.insertRow(1, 0, true));
+                worksheet.setMerge('A1', 2, 2);
+                expect(worksheet.getData()).to.eql([
+                    ['', ''],
+                    ['1', ''],
+                    ['', ''],
+                    ['a3', '=B3+1'],
+                ]);
+                expect(worksheet.getCell('B4')!.textContent).to.equal('1');
+                checkUndoAndRedo(worksheet, sheet);
+            });
+        }
+
+        it('gives the values of each column type back when something else removed the range', () => {
+            const columns: Jspreadsheet.Column[] = [{}, { type: 'checkbox' }, { type: 'radio' }, { type: 'numeric' }];
+            const sheet = () => [
+                ['a', true, true, 1],
+                ['b', true, false, 0],
+            ];
+            const smaller: Record<string, [number, number]> = { A1: [2, 2] };
+            for (const split of [
+                (worksheet: Worksheet) => worksheet.removeMerge('A1'),
+                (worksheet: Worksheet) => worksheet.replaceMerges({}),
+                (worksheet: Worksheet) => worksheet.replaceMerges(smaller),
+            ]) {
+                const [worksheet] = jspreadsheet(root, { worksheets: [{ data: sheet(), columns }] });
+                worksheet.setMerge('A1', 4, 2);
+                split(worksheet);
+                worksheet.undo();
+                expect(worksheet.getData()).to.eql(sheet());
+                expect(worksheet.getMerge()).to.eql({});
+                worksheet.redo();
+                expect(worksheet.getMerge()).to.eql({ A1: [4, 2] });
+                worksheet.undo();
+                expect(worksheet.getData()).to.eql(sheet());
+                root.innerHTML = '';
+            }
+        });
+
+        for (const [name, answer, merged] of [
+            [
+                'refused',
+                false,
+                [
+                    ['a1', 'b1', 'c1'],
+                    ['a2', 'b2', 'c2'],
+                ],
+            ],
+            [
+                'replaced',
+                '-',
+                [
+                    ['a1', '-', 'c1'],
+                    ['-', '-', 'c2'],
+                ],
+            ],
+        ] as [string, false | string, string[][]][]) {
+            it(`gives the cells whose change a handler ${name} the same values in a redo (issue #340)`, () => {
+                const [worksheet] = jspreadsheet(root, {
+                    worksheets: [{ data: data() }],
+                    onbeforechange: (instance, cell, x, y, value) => (value === '' ? answer : value),
+                });
+                worksheet.setMerge('A1', 2, 2);
+                expect(worksheet.getData().slice(0, 2)).to.eql(merged);
+                worksheet.undo();
+                expect(worksheet.getData()).to.eql(data());
+                worksheet.redo();
+                expect(worksheet.getData().slice(0, 2)).to.eql(merged);
+                worksheet.removeMerge('A1');
+                worksheet.undo();
+                expect(worksheet.getData()).to.eql(data());
+            });
+        }
+
+        it('keeps the values of other actions without a history record in the undo', () => {
+            const [worksheet] = jspreadsheet(root, { worksheets: [{ data: data() }] });
+            worksheet.setMerge('A1', 2, 2);
+            worksheet.replaceMerges({ A2: [2, 1] });
+            worksheet.undo();
+            expect(worksheet.getMerge()).to.eql({ A2: [2, 1] });
+            expect(worksheet.getData().slice(0, 2)).to.eql([
+                ['a1', 'b1', 'c1'],
+                ['a2', '', 'c2'],
+            ]);
+        });
+
+        it('calculates the formulas again when an onbeforechange handler calculates them', () => {
+            const worksheet = create(
+                {
+                    data: [
+                        ['1', '2', '=B1+10'],
+                        ['3', '4', '=B2+10'],
+                        ['5', '6', '7'],
+                    ],
+                },
+                'onbeforechange',
+                (instance) => instance.insertRow(1, 1, true)
+            );
+            worksheet.setMerge('A1', 2, 2);
+            expect(worksheet.getData()[0].slice(0, 2)).to.eql(['1', '']);
+            expect(worksheet.getCell('C1')!.textContent).to.equal('10');
+        });
+
+        it('keeps a formula that a handler writes in a covered cell with another reference', () => {
+            const worksheet = create({ data: [['1', '=C1', '7', '8']] }, 'onbeforechange', (instance) => instance.setValue('B1', '=D1'));
+            worksheet.setMerge('A1', 2, 1);
+            expect(worksheet.getData()).to.eql([['1', '=D1', '7', '8']]);
+        });
+
+        it('empties a covered formula that only calculates again, or whose cells the handler deletes', () => {
+            for (const [text, handler] of [
+                ['=C4', (w) => (w.insertRow(1, 2, true), w.setValue('C5', '50'))],
+                ['=SUM(C3:C4)', (w) => w.deleteRow(2, 2)],
+                ['=C4', (w) => (w.insertRow(1, 0, false), w.undo(), w.redo())],
+            ] as [string, (worksheet: Worksheet) => void][]) {
+                const sheet = () => [
+                    ['Total', 'y', '10'],
+                    ['x', text, '20'],
+                    ['', '', '30'],
+                    ['', '', '40'],
+                ];
+                const worksheet = create({ data: sheet() }, 'onchange', (instance) => handler(instance as Worksheet));
+                worksheet.setMerge('A1', 2, 2);
+                expect(worksheet.getColumnData(1).join('')).to.equal('');
+                checkUndoAndRedo(worksheet, sheet());
+                root.innerHTML = '';
+            }
+        });
+
+        it('empties a covered cell with the value NaN', () => {
+            const [worksheet] = jspreadsheet(root, { worksheets: [{ data: [['a', NaN]] }] });
+            worksheet.setMerge('A1', 2, 1);
+            expect(worksheet.getData()).to.eql([['a', '']]);
+        });
+
+        it('empties the right cells of the ranges of new data when a handler inserts a row', () => {
+            const merges = (): Record<string, [number, number]> => ({ A1: [2, 1], A3: [2, 2] });
+            const expected = [
+                ['', '', ''],
+                ['a1', '', 'c1'],
+                ['a2', 'b2', 'c2'],
+                ['a3', '', 'c3'],
+                ['', '', 'c4'],
+            ];
+            const options = { data: data(), mergeCells: merges() };
+            const first = create(options, 'onchange', (instance) => instance.insertRow(1, 0, true));
+            expect(first.getData()).to.eql(expected);
+            expect(first.getMerge()).to.eql({ A2: [2, 1], A4: [2, 2] });
+        });
+
+        it('hides the text that is too long in each range of replaceMerges, in each order', () => {
+            const [worksheet] = jspreadsheet(root, { worksheets: [{ data: data() }] });
+            worksheet.replaceMerges({ B2: [2, 2], A1: [1, 3] });
+            expect(worksheet.getCell('A1')!.style.overflow).to.equal('hidden');
+        });
+
+        it('calculates the formulas that name a cell which the handler moved', () => {
+            let armed = true;
+            const [worksheet] = jspreadsheet(root, {
+                worksheets: [{ data: [['1', '2', '=B1+10']] }],
+                onchange: (instance, cell, x) => {
+                    if (armed && Number(x) === 1) {
+                        armed = false;
+                        instance.insertRow(1, 0, true);
+                    }
+                },
+            });
+            worksheet.setMerge('A1', 2, 1);
+            expect(worksheet.records[1][2].element.textContent).to.equal('10');
+        });
+
+        it('makes the other ranges of replaceMerges when the handler inserts a row', () => {
+            let armed = true;
+            const [worksheet] = jspreadsheet(root, {
+                worksheets: [{ data: data() }],
+                onchange: (instance) => {
+                    if (armed) {
+                        armed = false;
+                        instance.insertRow(1, 0, true);
+                    }
+                },
+            });
+            expect(worksheet.replaceMerges({ A1: [2, 1], B3: [1, 2] })).to.eql([]);
+            expect(worksheet.getMerge()).to.eql({ A2: [2, 1], B4: [1, 2] });
+            expect(worksheet.getColumnData(1)).to.eql(['', '', 'b2', 'b3', '']);
+        });
+    });
+
+    it('writes the values of setRowData and setColumnData in the cells that the call adds', () => {
+        const values = ['1', '2', '3', '4', '5'];
+        const [spare] = jspreadsheet(root, { worksheets: [{ data: [['a', 'b']], minSpareRows: 1, minSpareCols: 1 }] });
+        spare.setColumnData(0, values);
+        expect(spare.getColumnData(0)).to.eql([...values, '']);
+        spare.setRowData(0, values);
+        expect(spare.getRowData(0)).to.eql([...values, '']);
+
+        // An object in place of a list, which the typings do not have
+        spare.setRowData(1, { 0: 'x', 2: 'z' } as unknown as string[]);
+        expect(spare.getRowData(1)).to.eql(['x', '', 'z', '', '', '']);
+        spare.setRowData(2, Object.assign({}, values) as unknown as string[]);
+        expect(spare.getRowData(2)!.slice(0, values.length)).to.eql(values);
+        root.innerHTML = '';
+
+        // A handler that keeps an empty last row
+        const [grows] = jspreadsheet(root, {
+            worksheets: [{ data: [['a'], ['b'], ['']] }],
+            onchange: (instance, cell, x, y, value) => {
+                if (Number(y) === (instance as Worksheet).rows.length - 1 && value !== '') {
+                    instance.insertRow();
+                }
+            },
+        });
+        grows.setColumnData(0, values);
+        expect(grows.getColumnData(0)).to.eql([...values, '']);
+        root.innerHTML = '';
+
+        // The value after the last cell does not go to a cell that has its value already
+        const moved = load((instance) => instance.insertRow(1, 0, true), { data: [['a'], ['b']] });
+        moved.setColumnData(0, ['new', 'x', 'y']);
+        expect(moved.getColumnData(0)).to.eql(['', 'new', 'x']);
+    });
+
+    it('leaves out the values of setRowData and setColumnData for a row or a column that the handler deletes', () => {
+        const worksheet = load((instance, x, y) => (y === 2 ? instance.deleteRow(2) : instance.deleteColumn(1)), {
+            data: [
+                ['a', 'b'],
+                ['c', 'd'],
+                ['e', 'f'],
+            ],
+        });
+        worksheet.setRowData(2, ['new', 'x']);
+        expect(worksheet.getData()).to.eql([
+            ['a', 'b'],
+            ['c', 'd'],
+        ]);
+        worksheet.setColumnData(1, ['new', 'x']);
+        expect(worksheet.getData()).to.eql([['a'], ['c']]);
+    });
+
+    it('writes the values of setRowData and setColumnData in their cells when the handler moves or deletes them', () => {
+        const names = () => ['1', '2', '3'].map((y) => ['a', 'b', 'c'].map((x) => x + y));
+        for (const [handler, change, expected] of [
+            [(w) => w.deleteRow(1), (w) => w.setRowData(1, ['x', 'y', 'z']), ['a1b1c1', 'a3b3c3']],
+            [(w) => w.insertRow(1, 0, true), (w) => w.setRowData(1, ['x', 'y', 'z']), ['', 'a1b1c1', 'xyz', 'a3b3c3']],
+            [(w) => w.deleteColumn(1), (w) => w.setColumnData(1, ['x', 'y', 'z']), ['a1c1', 'a2c2', 'a3c3']],
+            [(w) => w.moveColumn(1, 0), (w) => w.setColumnData(1, ['x', 'y', 'z']), ['xa1c1', 'ya2c2', 'za3c3']],
+            [(w) => w.setData([['1', '2']]), (w) => w.setRowData(0, ['x', 'y', 'z']), ['1yz']],
+        ] as [(worksheet: Worksheet) => void, (worksheet: Worksheet) => void, string[]][]) {
+            let armed = true;
+            const [worksheet] = jspreadsheet(root, {
+                worksheets: [{ data: names() }],
+                confirm: () => true,
+                onchange: (instance) => {
+                    if (armed) {
+                        armed = false;
+                        handler(instance as Worksheet);
+                    }
+                },
+            });
+            change(worksheet);
+            expect(worksheet.getData().map((row) => row.join(''))).to.eql(expected);
+            root.innerHTML = '';
+        }
+    });
 });
 
 describe('The undo of deleteColumn', () => {
