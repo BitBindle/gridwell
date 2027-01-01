@@ -1,9 +1,13 @@
 import { shiftRecords, type Shift } from '../utils/historyShift.js';
 import { injectArray } from '../utils/internalHelpers.js';
-import type { WorksheetHistoryRecord, Worksheet } from '../types/internal';
+import { isFormula } from '../utils/values.js';
+import type { CellRecord, HistoryCellChange, WorksheetHistoryRecord, Worksheet } from '../types/internal';
 
 /** 1 removes the rows or columns of the record, 0 inserts them again. */
 type HistoryProcess = 0 | 1;
+
+/** The changes of a save during an undo, a redo, shiftRows or shiftColumns, each with its cell, which can still move. */
+type KeptSave = { cell: CellRecord; change: HistoryCellChange }[];
 
 /**
  * The undo history of a worksheet: the records of the changes, the position of undo and redo in them, and the flag that
@@ -23,6 +27,15 @@ export class History {
     /** While true, add keeps no records. Undo and redo set it while they apply a record. */
     ignore = false;
 
+    /** The saves of the open editor during run, which get their records after it. Null while run keeps none. */
+    private kept: KeptSave[] | null = null;
+
+    /** True during the save of the open editor in run: add keeps the record in kept. */
+    private saving = false;
+
+    /** The cells of the changes during a save. A handler of the change can move or remove the cell. */
+    private places = new WeakMap<HistoryCellChange, CellRecord>();
+
     constructor(worksheet: Worksheet) {
         this.worksheet = worksheet;
     }
@@ -33,6 +46,10 @@ export class History {
      */
     add(record: WorksheetHistoryRecord) {
         if (this.ignore !== true) {
+            if (this.saving) {
+                this.keep(record);
+                return;
+            }
             // Increment and get the current history index
             const index = ++this.index;
 
@@ -44,8 +61,119 @@ export class History {
         }
     }
 
+    /**
+     * Run a change that gets no record of its own: an undo, a redo, shiftRows or shiftColumns. It can take the cell of the
+     * open editor out of the table, and the editor then saves. This save is a change of the user, so it gets a record after
+     * the change, at the place that its cell has then.
+     */
+    run<T>(change: () => T): T {
+        const { ignore, kept, saving } = this;
+        // A handler of the save can call undo, so a run can be in another one
+        this.kept ??= ignore ? null : [];
+        this.saving = false;
+        this.ignore = true;
+        try {
+            return change();
+        } finally {
+            const saves = this.kept;
+            this.ignore = !!ignore;
+            this.kept = kept;
+            this.saving = saving;
+            if (!kept) {
+                this.addSaves(saves ?? []);
+            }
+        }
+    }
+
+    /** Run a save of the open editor. During run, its records wait for the end of run. */
+    save(change: () => void) {
+        if (!this.kept || this.saving) {
+            change();
+            return;
+        }
+        this.saving = true;
+        this.ignore = false;
+        try {
+            change();
+        } finally {
+            this.saving = false;
+            this.ignore = true;
+        }
+    }
+
+    /** Note the cell of a change during a save, before the handlers of the change. */
+    place(change: HistoryCellChange, cell: CellRecord | undefined) {
+        if (this.saving && cell) {
+            this.places.set(change, cell);
+        }
+    }
+
+    /** Keep the changed cells of a save. Other changes of an event handler during run get no record. */
+    private keep(record: WorksheetHistoryRecord) {
+        if (record.action === 'setValue') {
+            this.kept!.push(
+                record.records.flatMap((change) => {
+                    const cell = this.places.get(change);
+                    return cell ? [{ cell, change: { ...change } }] : [];
+                })
+            );
+        }
+    }
+
+    /** Add the records of the saves, at the places of their cells. */
+    private addSaves(saves: KeptSave[]) {
+        const { records, rowSource, selection } = this.worksheet;
+        for (const save of saves) {
+            const changes: HistoryCellChange[] = [];
+            for (const { cell, change } of save) {
+                // In the row source mode, a cell keeps its place, and its record goes when it leaves the window
+                if (rowSource || records[cell.y]?.[cell.x] === cell) {
+                    changes.push({ ...change, x: cell.x, y: cell.y, col: cell.x, row: cell.y });
+                }
+            }
+            // Without the changed cells, only formulas that calculated again can remain, which an undo does not change
+            if (changes.some(({ value, oldValue }) => value !== oldValue)) {
+                this.add({ action: 'setValue', records: changes, selection: selection.range && [...selection.range] });
+            }
+        }
+    }
+
+    /** Update the references in the formulas of the saves, when rows or columns move after them. */
+    updateSaves(update: (formula: string) => string) {
+        for (const { change } of this.kept?.flat() ?? []) {
+            if (isFormula(change.value)) {
+                change.value = update(change.value as string);
+            }
+            if (isFormula(change.oldValue)) {
+                change.oldValue = update(change.oldValue as string);
+            }
+        }
+    }
+
+    /**
+     * Before the undo of a delete gives a formula its text again. When a save changed the cell, the undo of the save gives
+     * the text, and the cell keeps the saved value.
+     * @returns Whether the cell keeps its value.
+     */
+    takeText(x: number, y: number, text: string) {
+        const cell = this.worksheet.records[y]?.[x];
+        const changes = (this.kept?.flat() ?? []).filter((save) => save.cell === cell).map(({ change }) => change);
+        // A formula that only calculated again kept its text. A change by a handler of the save comes before the save.
+        const saved = changes.filter(({ value, oldValue }) => value !== oldValue).at(-1);
+        if (saved) {
+            saved.oldValue = text;
+            return true;
+        }
+        for (const change of changes) {
+            change.value = text;
+            change.oldValue = text;
+        }
+        return false;
+    }
+
     /** Drop all the records. */
     clear() {
+        this.kept &&= [];
         this.records = [];
         this.index = -1;
     }
@@ -98,6 +226,11 @@ export class History {
 
         const rowIndex = !historyRecord.insertBefore ? historyRecord.rowNumber + 1 : +historyRecord.rowNumber;
 
+        // An editor in a removed row closes without a save, before the reset of the search can detach it
+        if (type === 1) {
+            worksheet.editor.closeIn(1, rowIndex, rowIndex + historyRecord.numOfRows - 1);
+        }
+
         // replaceMerges has no history entry, so a range that it made can be in the way. As the action itself does, split it.
         const merges = worksheet.merges;
         merges.removeCrossed(type === 1 ? merges.inRows(rowIndex, rowIndex + historyRecord.numOfRows - 1) : merges.isRowMerged(rowIndex, true));
@@ -112,8 +245,6 @@ export class History {
         let removedAttached = false;
         if (type === 1) {
             const numOfRows = historyRecord.numOfRows;
-            // An editor in a removed row closes without a save
-            worksheet.editor.closeIn(1, rowIndex, rowIndex + numOfRows - 1);
             // A row that the filter hides shows when a redo or an undo gives it back
             worksheet.view.releaseRows(rowIndex, numOfRows);
             // Remove nodes. With pagination or lazy loading, a row can be outside the table body.
@@ -353,18 +484,31 @@ export class History {
         worksheet.columns.refreshFiltered(columnIndex, removed, restored);
     }
 
+    /** Apply a record, without events and without a new record for it. */
+    private apply<T>(change: () => T): T {
+        const spreadsheet = this.worksheet.parent;
+        const { ignoreEvents } = spreadsheet;
+        spreadsheet.ignoreEvents = true;
+        try {
+            return this.run(change);
+        } finally {
+            spreadsheet.ignoreEvents = !!ignoreEvents;
+        }
+    }
+
     /**
      * Undo last action
      */
     undo() {
+        const historyRecord = this.apply(() => this.undoRecord());
+
+        // Events
+        this.worksheet.dispatch('onundo', this.worksheet, historyRecord);
+    }
+
+    /** Apply the record to undo, and return it. */
+    private undoRecord() {
         const worksheet = this.worksheet;
-
-        // Ignore events and history
-        const ignoreEvents = worksheet.parent.ignoreEvents ? true : false;
-        const ignoreHistory = worksheet.history.ignore ? true : false;
-
-        worksheet.parent.ignoreEvents = true;
-        worksheet.history.ignore = true;
 
         // Records
         const records = [];
@@ -443,25 +587,22 @@ export class History {
         } else if (historyRecord && 'merges' in historyRecord && historyRecord.merges) {
             worksheet.merges.restoreCrossed(historyRecord.merges);
         }
-        worksheet.parent.ignoreEvents = ignoreEvents;
-        worksheet.history.ignore = ignoreHistory;
-
-        // Events
-        worksheet.dispatch('onundo', worksheet, historyRecord);
+        return historyRecord;
     }
 
     /**
      * Redo previously undone action
      */
     redo() {
+        const historyRecord = this.apply(() => this.redoRecord());
+
+        // Events
+        this.worksheet.dispatch('onredo', this.worksheet, historyRecord);
+    }
+
+    /** Apply the record to redo, and return it. */
+    private redoRecord() {
         const worksheet = this.worksheet;
-
-        // Ignore events and history
-        const ignoreEvents = worksheet.parent.ignoreEvents ? true : false;
-        const ignoreHistory = worksheet.history.ignore ? true : false;
-
-        worksheet.parent.ignoreEvents = true;
-        worksheet.history.ignore = true;
 
         // Update cells
         const historyRecord = worksheet.history.forward();
@@ -528,10 +669,6 @@ export class History {
                 worksheet.merges.restoreCrossed(historyRecord.merges);
             }
         }
-        worksheet.parent.ignoreEvents = ignoreEvents;
-        worksheet.history.ignore = ignoreHistory;
-
-        // Events
-        worksheet.dispatch('onredo', worksheet, historyRecord);
+        return historyRecord;
     }
 }

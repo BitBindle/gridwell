@@ -1215,3 +1215,17 @@ the text of the search, and closes an open filter list. Before, a filter or a se
 `openEditor` on a cell while the editor of another cell is open now saves and closes that editor first, as a press on the
 cell does. Before, the other cell kept its input and lost its value on the screen. A second `openEditor` on the same cell
 changes nothing.
+
+## The text of an open editor that an undo closes has its own undo step
+
+An `undo()` or a `redo()` of the application can take the row of an open editor out of the table, for example to another
+page. The editor then saves its text, as before. This save now has its own history record, which comes after the undo. So the
+next `undo()` removes the text, and a `redo()` of an action that was undone before is not possible any more, as after each new
+change. Before, no undo could remove the text. The same applies to `shiftRows` and `shiftColumns`. An editor whose text did
+not change adds no record.
+
+## An open editor stays when its row or column moves
+
+`moveRow` and `moveColumn` keep an editor in the moved row or column open, with its text and the focus. Before, the move took
+the focus from the editor in a browser. A text editor then saved and closed, and `moveRow` wrote the text in another row. The
+other editors stayed open without the focus.

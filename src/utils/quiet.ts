@@ -11,17 +11,14 @@ import type { Worksheet } from '../types/internal';
 export function applyQuietly<T>(worksheet: Worksheet, change: () => T): T {
     const spreadsheet = worksheet.parent;
     const ignoreEvents = spreadsheet.ignoreEvents;
-    const ignoreHistory = worksheet.history.ignore;
     const quiet = worksheet.quiet;
 
     spreadsheet.ignoreEvents = true;
-    worksheet.history.ignore = true;
     worksheet.quiet = true;
     try {
-        return change();
+        return worksheet.history.run(change);
     } finally {
         spreadsheet.ignoreEvents = ignoreEvents;
-        worksheet.history.ignore = ignoreHistory;
         worksheet.quiet = quiet;
     }
 }

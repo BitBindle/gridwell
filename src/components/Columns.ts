@@ -567,16 +567,20 @@ export class Columns {
             worksheet.headerContainer.insertBefore(worksheet.headers[o], worksheet.headers[d]);
             worksheet.colgroupContainer.insertBefore(worksheet.cols[o].colElement, worksheet.cols[d].colElement);
 
-            for (const row of worksheet.rows) {
-                row.element.insertBefore(row.element.children[o + 1], row.element.children[d + 1]);
-            }
+            worksheet.editor.keepOpen(() => {
+                for (const row of worksheet.rows) {
+                    row.element.insertBefore(row.element.children[o + 1], row.element.children[d + 1]);
+                }
+            });
         } else {
             worksheet.headerContainer.insertBefore(worksheet.headers[o], worksheet.headers[d].nextSibling);
             worksheet.colgroupContainer.insertBefore(worksheet.cols[o].colElement, worksheet.cols[d].colElement.nextSibling);
 
-            for (const row of worksheet.rows) {
-                row.element.insertBefore(row.element.children[o + 1], row.element.children[d + 1].nextSibling);
-            }
+            worksheet.editor.keepOpen(() => {
+                for (const row of worksheet.rows) {
+                    row.element.insertBefore(row.element.children[o + 1], row.element.children[d + 1].nextSibling);
+                }
+            });
         }
 
         worksheet.options.columns.splice(d, 0, worksheet.options.columns.splice(o, 1)[0]);
@@ -649,19 +653,16 @@ export class Columns {
             return false;
         }
 
-        const result = applyQuietly(worksheet, () => {
-            if (!insert) {
-                return this.delete(at, count);
-            }
+        return applyQuietly(worksheet, () => {
             // After the last column, the columns go after it
-            return at < length ? this.insert(count, at, true) : this.insert(count, length - 1, false);
+            const result = !insert ? this.delete(at, count) : at < length ? this.insert(count, at, true) : this.insert(count, length - 1, false);
+            // The last column can stay after a delete, so the difference is the real change
+            const changed = Math.abs(worksheet.headers.length - length);
+            if (result !== false && changed) {
+                worksheet.history.shift({ axis: 0, at, count: changed, insert });
+            }
+            return result;
         });
-        // The last column can stay after a delete, so the difference is the real change
-        const changed = Math.abs(worksheet.headers.length - length);
-        if (result !== false && changed) {
-            worksheet.history.shift({ axis: 0, at, count: changed, insert });
-        }
-        return result;
     }
 
     /**

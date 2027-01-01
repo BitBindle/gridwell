@@ -674,20 +674,22 @@ export class Rows {
 
         // With pagination, lazy loading or filters, the table body has only some rows. The row goes next to a neighbour
         // that the body shows, and leaves the body when it has none there.
-        if (!ignoreDom) {
+        if (!ignoreDom && from !== to) {
             const moved = worksheet.rows[to].element;
             const shown = worksheet.view.results || null;
             const k = shown ? shown.indexOf(to) : to;
             const next = k < 0 ? undefined : worksheet.rows[shown ? shown[k + 1] : to + 1]?.element;
             const previous = k < 1 ? undefined : worksheet.rows[shown ? shown[k - 1] : to - 1]?.element;
-            if (next?.parentNode === worksheet.tbody) {
-                worksheet.tbody.insertBefore(moved, next);
-            } else if (previous?.parentNode === worksheet.tbody) {
-                worksheet.tbody.insertBefore(moved, previous.nextSibling);
-            } else if (moved.parentNode === worksheet.tbody && !(k === 0 && shown?.length === 1)) {
-                // The only row of a filter stays
-                worksheet.tbody.removeChild(moved);
-            }
+            worksheet.editor.keepOpen(() => {
+                if (next?.parentNode === worksheet.tbody) {
+                    worksheet.tbody.insertBefore(moved, next);
+                } else if (previous?.parentNode === worksheet.tbody) {
+                    worksheet.tbody.insertBefore(moved, previous.nextSibling);
+                } else if (moved.parentNode === worksheet.tbody && !(k === 0 && shown?.length === 1)) {
+                    // The only row of a filter stays
+                    worksheet.tbody.removeChild(moved);
+                }
+            });
         }
 
         // Keeping history of changes
@@ -735,19 +737,16 @@ export class Rows {
             return false;
         }
 
-        const result = applyQuietly(worksheet, () => {
-            if (!insert) {
-                return this.delete(at, count);
-            }
+        return applyQuietly(worksheet, () => {
             // After the last row, the rows go after it
-            return at < length ? this.insert(count, at, true) : this.insert(count, length - 1, false);
+            const result = !insert ? this.delete(at, count) : at < length ? this.insert(count, at, true) : this.insert(count, length - 1, false);
+            // The last row can stay after a delete, so the difference is the real change
+            const changed = Math.abs(worksheet.options.data.length - length);
+            if (result !== false && changed) {
+                worksheet.history.shift({ axis: 1, at, count: changed, insert });
+            }
+            return result;
         });
-        // The last row can stay after a delete, so the difference is the real change
-        const changed = Math.abs(worksheet.options.data.length - length);
-        if (result !== false && changed) {
-            worksheet.history.shift({ axis: 1, at, count: changed, insert });
-        }
-        return result;
     }
 
     /**

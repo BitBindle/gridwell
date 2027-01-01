@@ -68,6 +68,16 @@ function toMinute(date: unknown) {
     return `${date}`.padEnd(11, ' ').padEnd(16, '00:00').slice(0, 16);
 }
 
+/** The selection in a document or a shadow root. Chromium gives the one in a shadow root with a method of the root. */
+function getSelectionIn(root: Document | ShadowRoot) {
+    return (root as Document).getSelection?.() ?? document.getSelection();
+}
+
+/** The start and the end of a selection, which change when its elements move. */
+function pickCaret({ anchorNode, anchorOffset, focusNode, focusOffset }: Selection) {
+    return { anchorNode, anchorOffset, focusNode, focusOffset };
+}
+
 /** The left on the screen of the part of a cell that shows. */
 function shownLeft(worksheet: Worksheet, cell: HTMLElement, rect: DOMRect) {
     return rect.left + toScreen(worksheet, clippedWidth(cell));
@@ -111,6 +121,9 @@ export class Editor {
 
     /** True while the editor closes, so that the cell shows the value of the save. */
     private closing = false;
+
+    /** True while keepOpen moves the cell. */
+    private moving = false;
 
     constructor(worksheet: Worksheet) {
         this.worksheet = worksheet;
@@ -181,6 +194,16 @@ export class Editor {
             this.x = movedIndex(this.x, from, to);
         } else {
             this.y = movedIndex(this.y, from, to);
+        }
+    }
+
+    /**
+     * Keep the row of the editor after a sort.
+     * @param rows - The old row of each row.
+     */
+    sortRows(rows: number[]) {
+        if (this.isOpen()) {
+            this.y = rows.indexOf(this.y);
         }
     }
 
@@ -643,6 +666,31 @@ export class Editor {
     }
 
     /**
+     * Move rows or cells in the table. In a browser, the move takes the focus from an editor in them, and most editors save
+     * and close at the blur. The cells have no right places yet, so the editor stays open and gets the focus back.
+     */
+    keepOpen(move: () => void) {
+        // The worksheet can be in a shadow root
+        const root = this.worksheet.table.getRootNode() as Document | ShadowRoot;
+        const active = root.activeElement as HTMLElement | null;
+        // An input keeps its caret, and the editor of an html cell loses it
+        const selection = getSelectionIn(root);
+        const caret = selection && active?.contains(selection.anchorNode) ? pickCaret(selection) : null;
+        this.moving = true;
+        try {
+            move();
+        } finally {
+            this.moving = false;
+        }
+        if (this.cell?.isConnected && this.cell.contains(active) && root.activeElement !== active) {
+            active!.focus({ preventScroll: true });
+            if (caret?.anchorNode && caret.focusNode) {
+                selection!.setBaseAndExtent(caret.anchorNode, caret.anchorOffset, caret.focusNode, caret.focusOffset);
+            }
+        }
+    }
+
+    /**
      * Close the editor when its row leaves the table body: lazy loading, a page change, a search, a filter, an insert or a
      * move removes the row. hideRow and hideColumn also detach the editor of a cell that they hide, or that shows with another
      * column. The application can take the edit in oneditordetach: when the handler returns true, the editor closes
@@ -670,9 +718,12 @@ export class Editor {
         const ignoreEvents = spreadsheet.ignoreEvents;
         spreadsheet.ignoreEvents = false;
         try {
-            const taken = worksheet.dispatch('oneditordetach', worksheet, cell, x, y) === true;
-            // When the handler closed the editor itself, close does nothing
-            this.close(cell, !taken);
+            // A handler that takes the edit can change cells itself
+            worksheet.history.save(() => {
+                const taken = worksheet.dispatch('oneditordetach', worksheet, cell, x, y) === true;
+                // When the handler closed the editor itself, close does nothing
+                this.close(cell, !taken);
+            });
         } finally {
             spreadsheet.ignoreEvents = ignoreEvents;
         }
@@ -687,7 +738,7 @@ export class Editor {
         const worksheet = this.worksheet;
 
         // Only the cell that is being edited has an editor to close
-        if (!worksheet.editor.isOpen() || worksheet.editor.cell !== cell) {
+        if (!worksheet.editor.isOpen() || worksheet.editor.cell !== cell || this.moving) {
             return;
         }
         this.closing = true;
@@ -760,7 +811,8 @@ export class Editor {
                 if (!(column && typeof column.type === 'object')) {
                     this.restore(cell, x, y);
                 }
-                worksheet.setValue(cell, value);
+                const newValue = value;
+                worksheet.history.save(() => worksheet.setValue(cell, newValue));
             }
         } else {
             if (column && typeof column.type === 'object') {

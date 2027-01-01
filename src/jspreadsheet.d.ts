@@ -1220,7 +1220,8 @@ declare namespace jspreadsheet {
          * editor that floats over the grid closes and saves before the row leaves, so only the text editor gets the event
          * then. The event also occurs while `ignoreEvents` is set, for example during an undo or `shiftRows`. The edit is
          * a change of the user, so the handler, `oneditionend` and the events of the save then occur as without
-         * `ignoreEvents`, and `ignoreEvents` is set again after them.
+         * `ignoreEvents`, and `ignoreEvents` is set again after them. The saved text has its own step in the history, also
+         * when an undo, a redo, `shiftRows` or `shiftColumns` closed the editor. As each change, it removes the steps to redo.
          * @param instance - Worksheet of the cell.
          * @param td - Element of the cell.
          * @param colIndex - Column index of the cell.

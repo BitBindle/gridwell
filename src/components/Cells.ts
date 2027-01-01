@@ -704,6 +704,7 @@ export class Cells {
                 value,
                 oldValue,
             };
+            worksheet.history.place(record, worksheet.records[y]?.[x]);
 
             value = this.display(x, y, value, true, c, column);
 

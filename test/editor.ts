@@ -264,6 +264,496 @@ describe('Editor', () => {
         });
     });
 
+    describe('an undo that takes the row of the editor out of the table', () => {
+        const names = ['a', 'b', 'c', 'd', 'e'];
+
+        // A page has 3 rows. The editor is open in the last row of the first page.
+        function typeInLastRow(worksheet: Jspreadsheet.WorksheetInstance) {
+            worksheet.openEditor(worksheet.getCell('A3') as HTMLTableCellElement);
+            (worksheet.editor.cell!.children[0] as HTMLTextAreaElement).value = 'typed';
+        }
+
+        function load(options: Partial<Jspreadsheet.SpreadsheetOptions> = {}) {
+            return jspreadsheet(root, { worksheets: [{ data: names.map((name) => [name]), pagination: 3 }], ...options })[0];
+        }
+
+        const column = (worksheet: Jspreadsheet.WorksheetInstance) => worksheet.getData().map((row) => row[0]);
+
+        it('gives the typed text its own undo step', () => {
+            const worksheet = load();
+            worksheet.deleteRow(0, 1);
+            typeInLastRow(worksheet);
+
+            worksheet.undo();
+            expect(column(worksheet)).to.eql(['a', 'b', 'c', 'typed', 'e']);
+            expect(worksheet.editor.isOpen()).to.equal(false);
+
+            worksheet.undo();
+            expect(column(worksheet)).to.eql(names);
+            expect(worksheet.history.canUndo()).to.equal(false);
+
+            worksheet.redo();
+            expect(column(worksheet)).to.eql(['a', 'b', 'c', 'typed', 'e']);
+            expect(worksheet.history.canRedo()).to.equal(false);
+        });
+
+        it('gives the typed text its own undo step after a redo', () => {
+            const worksheet = load();
+            worksheet.insertRow(1, 0, true);
+            worksheet.undo();
+            typeInLastRow(worksheet);
+
+            worksheet.redo();
+            expect(column(worksheet)).to.eql(['', 'a', 'b', 'typed', 'd', 'e']);
+
+            worksheet.undo();
+            expect(column(worksheet)).to.eql(['', 'a', 'b', 'c', 'd', 'e']);
+            worksheet.undo();
+            expect(column(worksheet)).to.eql(names);
+        });
+
+        it('gives the typed text its own undo step after shiftRows', () => {
+            const worksheet = load();
+            worksheet.setValue('A1', 'first');
+            typeInLastRow(worksheet);
+
+            worksheet.shiftRows(0, 1, true);
+            expect(column(worksheet)).to.eql(['', 'first', 'b', 'typed', 'd', 'e']);
+
+            worksheet.undo();
+            expect(column(worksheet)).to.eql(['', 'first', 'b', 'c', 'd', 'e']);
+            worksheet.undo();
+            expect(column(worksheet)).to.eql(['', 'a', 'b', 'c', 'd', 'e']);
+            expect(worksheet.history.canUndo()).to.equal(false);
+        });
+
+        it('gives the typed text its own undo step after shiftColumns', () => {
+            const worksheet = jspreadsheet(root, {
+                worksheets: [
+                    {
+                        data: names.map((name, y) => [y % 2 ? 'odd' : 'even', name]),
+                        columns: [{}, {}],
+                        filters: true,
+                        pagination: 2,
+                    },
+                ],
+            })[0];
+            // The filter shows the rows a, c and e, and the first page has a and c
+            worksheet.openFilter(0);
+            const dropdown = worksheet.filter!.querySelector<DropdownElement>('.jdropdown')!.dropdown;
+            dropdown.setValue('even');
+            dropdown.close();
+            worksheet.openEditor(worksheet.getCell('B3') as HTMLTableCellElement);
+            (worksheet.editor.cell!.children[0] as HTMLTextAreaElement).value = 'typed';
+
+            // Without the column, its filter goes, and the first page has a and b
+            worksheet.shiftColumns(0, 1, false);
+            expect(column(worksheet)).to.eql(['a', 'b', 'typed', 'd', 'e']);
+
+            worksheet.undo();
+            expect(column(worksheet)).to.eql(names);
+            expect(worksheet.history.canUndo()).to.equal(false);
+        });
+
+        it('keeps the redo steps when the text did not change', () => {
+            const worksheet = load();
+            worksheet.deleteRow(0, 1);
+            worksheet.openEditor(worksheet.getCell('A3') as HTMLTableCellElement);
+
+            worksheet.undo();
+
+            expect(column(worksheet)).to.eql(names);
+            expect(worksheet.editor.isOpen()).to.equal(false);
+            expect(worksheet.history.canUndo()).to.equal(false);
+            expect(worksheet.history.canRedo()).to.equal(true);
+        });
+
+        it('keeps the redo steps when the application takes the edit', () => {
+            const worksheet = load({ oneditordetach: () => true });
+            worksheet.deleteRow(0, 1);
+            typeInLastRow(worksheet);
+
+            worksheet.undo();
+
+            expect(column(worksheet)).to.eql(names);
+            expect(worksheet.history.canUndo()).to.equal(false);
+            expect(worksheet.history.canRedo()).to.equal(true);
+        });
+
+        // A search shows the first page again before the rows change, so the row of the editor leaves before it gets its new place
+        describe('with a search', () => {
+            const data = () => ['x1', 'a2', 'a3', 'a4', 'x5', 'a6', 'a7'].map((name, y) => [name, `b${y + 1}`]);
+            const actions: [string, (worksheet: Jspreadsheet.WorksheetInstance) => void, string, (worksheet: Jspreadsheet.WorksheetInstance) => void][] = [
+                ['shiftRows with an insert', () => undefined, 'x5', (worksheet) => worksheet.shiftRows(0, 1, true)],
+                ['shiftRows with a delete', () => undefined, 'x5', (worksheet) => worksheet.shiftRows(1, 1, false)],
+                ['the undo of deleteRow', (worksheet) => worksheet.deleteRow(1, 1), 'x5', (worksheet) => worksheet.undo()],
+                ['the undo of insertRow', (worksheet) => worksheet.insertRow(1, 0, true), 'x5', (worksheet) => worksheet.undo()],
+                [
+                    'the redo of insertRow',
+                    (worksheet) => {
+                        worksheet.insertRow(1, 0, true);
+                        worksheet.undo();
+                    },
+                    'x5',
+                    (worksheet) => worksheet.redo(),
+                ],
+                ['the undo of moveRow', (worksheet) => worksheet.moveRow(0, 6), 'x1', (worksheet) => worksheet.undo()],
+            ];
+            for (const [name, prepare, row, action] of actions) {
+                it(`changes only the cell of the editor after ${name}`, () => {
+                    const worksheet = jspreadsheet(root, { confirm: () => true, worksheets: [{ data: data(), search: true, pagination: 3 }] })[0];
+                    prepare(worksheet);
+                    worksheet.search('x');
+                    const y = column(worksheet).indexOf(row);
+                    const before = worksheet.getValueFromCoords(1, y);
+                    worksheet.openEditor(worksheet.getCellFromCoords(1, y) as HTMLTableCellElement);
+                    (worksheet.editor.cell!.children[0] as HTMLTextAreaElement).value = 'typed';
+
+                    action(worksheet);
+                    const saved = worksheet.getData();
+                    expect(saved.find(([cell]) => cell === row)).to.eql([row, 'typed']);
+
+                    worksheet.undo();
+                    expect(worksheet.getData()).to.eql(saved.map((cells) => (cells[0] === row ? [row, before] : cells)));
+                    worksheet.redo();
+                    expect(worksheet.getData()).to.eql(saved);
+                });
+            }
+
+            it('saves nothing when shiftRows deletes the row of the editor', () => {
+                const worksheet = jspreadsheet(root, { confirm: () => true, worksheets: [{ data: data(), search: true, pagination: 3 }] })[0];
+                worksheet.search('x');
+                worksheet.openEditor(worksheet.getCell('B5') as HTMLTableCellElement);
+                (worksheet.editor.cell!.children[0] as HTMLTextAreaElement).value = 'typed';
+                worksheet.shiftRows(4, 1, false);
+                expect(worksheet.editor.isOpen()).to.equal(false);
+                expect(worksheet.getData()).to.eql(data().filter(([name]) => name !== 'x5'));
+                expect(worksheet.history.canUndo()).to.equal(false);
+            });
+        });
+
+        describe('with a formula that names the cell of a deleted row', () => {
+            const rows = () => [
+                ['x1', '1'],
+                ['a2', '2'],
+                ['a3', '3'],
+                ['x4', '4'],
+                ['total', '=SUM(B1:B4)'],
+            ];
+
+            function create() {
+                return jspreadsheet(root, { confirm: () => true, worksheets: [{ data: rows(), search: true, pagination: 3 }] })[0];
+            }
+
+            function typeIn(worksheet: Jspreadsheet.WorksheetInstance, name: string) {
+                worksheet.search('x');
+                worksheet.openEditor(worksheet.getCell(name) as HTMLTableCellElement);
+                (worksheet.editor.cell!.children[0] as HTMLTextAreaElement).value = '99';
+            }
+
+            it('keeps the redo step of an inserted row', () => {
+                const worksheet = create();
+                worksheet.insertRow(['x5', '7'], 2, false);
+                typeIn(worksheet, 'B4');
+                worksheet.undo();
+                expect(worksheet.getData()).to.eql(rows());
+                expect(worksheet.history.canUndo()).to.equal(false);
+                worksheet.redo();
+                expect(worksheet.getData()[3]).to.eql(['x5', '7']);
+            });
+
+            it('gives the old value back when a redo deletes the row and an undo inserts it again', () => {
+                const worksheet = create();
+                worksheet.deleteRow(3, 1);
+                worksheet.undo();
+                typeIn(worksheet, 'B4');
+                worksheet.redo();
+                expect(worksheet.editor.isOpen()).to.equal(false);
+                worksheet.undo();
+                expect(worksheet.getData()).to.eql(rows());
+            });
+
+            it('keeps the redo steps when shiftRows deletes the row', () => {
+                const worksheet = create();
+                worksheet.setValue('A1', 'x9');
+                worksheet.undo();
+                typeIn(worksheet, 'B4');
+                worksheet.shiftRows(3, 1, false);
+                expect(worksheet.history.canUndo()).to.equal(false);
+                worksheet.redo();
+                expect(worksheet.getValue('A1')).to.equal('x9');
+            });
+        });
+
+        it('keeps the text when the undo of a sort merges cells that hide another row', () => {
+            const worksheet = jspreadsheet(root, {
+                confirm: () => true,
+                worksheets: [{ data: [['a'], [''], ['c'], ['x'], ['y']], mergeCells: { A1: [1, 2] }, pagination: 4 }],
+            })[0];
+            worksheet.orderBy(0, 0);
+            expect(worksheet.getData()).to.eql([['a'], ['c'], ['x'], ['y'], ['']]);
+            worksheet.openEditor(worksheet.getCell('A2') as HTMLTableCellElement);
+            (worksheet.editor.cell!.children[0] as HTMLTextAreaElement).value = 'typed';
+            worksheet.undo();
+            if (worksheet.editor.isOpen()) {
+                worksheet.closeEditor(worksheet.editor.cell!, true);
+            }
+            expect(worksheet.getData()).to.eql([['a'], [''], ['typed'], ['x'], ['y']]);
+        });
+
+        it('gives no record to a change that a handler of the save keeps out of the history', () => {
+            const worksheet = jspreadsheet(root, {
+                worksheets: [{ data: names.map((name) => [name, '']), pagination: 3 }],
+                onchange: (instance, cell, x, y) => {
+                    if (Number(x) === 0) {
+                        instance.history.ignore = true;
+                        instance.setValueFromCoords(1, Number(y), 'stamp');
+                        instance.history.ignore = false;
+                    }
+                },
+            })[0];
+            worksheet.deleteRow(0, 1);
+            typeInLastRow(worksheet);
+            worksheet.undo();
+            expect(worksheet.history.records.length).to.equal(1);
+            expect(worksheet.getRowData(3)).to.eql(['typed', 'stamp']);
+        });
+
+        for (const [name, remove, left] of [
+            ['a row', (worksheet: Jspreadsheet.WorksheetInstance) => worksheet.deleteRow(0, 1), ['b', 'c', 'typed', 'e']],
+            ['a column', (worksheet: Jspreadsheet.WorksheetInstance) => worksheet.deleteColumn(1, 1), ['a', 'b', 'c', 'typed', 'e']],
+        ] as const) {
+            it(`keeps the record of the text when a handler of the save deletes ${name}`, () => {
+                const worksheet = jspreadsheet(root, {
+                    worksheets: [{ data: names.map((cell) => [cell, 'x', 'y']), pagination: 3 }],
+                    onchange: (instance, cell, x, y, value) => {
+                        if (value === 'typed') {
+                            remove(instance);
+                        }
+                    },
+                })[0];
+                worksheet.deleteRow(0, 1);
+                typeInLastRow(worksheet);
+                worksheet.undo();
+                expect(column(worksheet)).to.eql(left);
+                expect(worksheet.editor.isOpen()).to.equal(false);
+                worksheet.undo();
+                expect(column(worksheet)).to.eql(left.map((value) => (value === 'typed' ? 'd' : value)));
+            });
+        }
+
+        it('keeps an editor open when the undo changes its cell, and keeps the redo steps', () => {
+            const worksheet = load();
+            worksheet.setValue('A1', 'new');
+            worksheet.setValue('A4', 'later');
+            worksheet.undo();
+            const cell = worksheet.getCell('A1') as HTMLTableCellElement;
+            worksheet.openEditor(cell);
+            worksheet.undo();
+            expect(worksheet.editor.cell).to.equal(cell);
+            worksheet.closeEditor(cell, true);
+            expect(column(worksheet)).to.eql(names);
+            expect(cell.textContent).to.equal('a');
+            worksheet.redo();
+            worksheet.redo();
+            expect(column(worksheet)).to.eql(['new', 'b', 'c', 'later', 'e']);
+        });
+
+        it('keeps the typed text in a cell whose formula the undo of a delete restores', () => {
+            const worksheet = jspreadsheet(root, {
+                confirm: () => true,
+                worksheets: [
+                    {
+                        data: [
+                            ['n1', 'b1'],
+                            ['n2', 'b2'],
+                            ['n3', 'b3'],
+                            ['x4', '=A2'],
+                            ['n5', 'b5'],
+                        ],
+                        search: true,
+                        pagination: 2,
+                    },
+                ],
+            })[0];
+            worksheet.deleteRow(1, 1);
+            worksheet.search('x');
+            const cell = worksheet.getCell('B3') as HTMLTableCellElement;
+            worksheet.openEditor(cell);
+            (cell.children[0] as HTMLTextAreaElement).value = 'typed';
+            worksheet.undo();
+            expect([worksheet.getValue('B4'), cell.textContent]).to.eql(['typed', 'typed']);
+            worksheet.undo();
+            expect(worksheet.getValue('B4')).to.equal('=A2');
+        });
+
+        it('keeps the typed text in a cell that has a formula', () => {
+            const worksheet = jspreadsheet(root, { worksheets: [{ data: [['1'], ['2'], ['=A1*2'], ['4']], pagination: 3 }] })[0];
+            typeInLastRow(worksheet);
+            worksheet.shiftRows(0, 1, true);
+            expect(worksheet.editor.isOpen()).to.equal(false);
+            expect(worksheet.getValue('A4')).to.equal('typed');
+            worksheet.undo();
+            expect(worksheet.getValue('A4')).to.equal('=A1*2');
+        });
+
+        it('gives the save of a custom editor that loses the focus its own undo step', () => {
+            const type = {
+                openEditor: (td: HTMLTableCellElement) => {
+                    td.innerHTML = '<input>';
+                },
+                closeEditor: () => 'typed',
+                updateCell: (td: HTMLTableCellElement, value: string) => {
+                    td.textContent = value;
+                },
+            };
+            const worksheet = jspreadsheet(root, {
+                worksheets: [{ data: names.map((name) => [name]), columns: [{ type: type as unknown as Jspreadsheet.CustomEditor }], pagination: 3 }],
+                // In a browser, the input loses the focus when its row leaves the table
+                onrowsattached: (instance) => {
+                    if (instance.editor.cell) {
+                        instance.closeEditor(instance.editor.cell, true);
+                    }
+                },
+            })[0];
+            worksheet.deleteRow(0, 1);
+            worksheet.openEditor(worksheet.getCell('A3') as HTMLTableCellElement);
+            worksheet.undo();
+            expect(column(worksheet)).to.eql(['a', 'b', 'c', 'typed', 'e']);
+            worksheet.undo();
+            expect(column(worksheet)).to.eql(names);
+        });
+
+        it('gives the focus to the cell of the tab stop', async () => {
+            const worksheet = load();
+            await new Promise((resolve) => setTimeout(resolve));
+            worksheet.deleteRow(0, 1);
+            worksheet.updateSelectionFromCoords(0, 2, 0, 2);
+            typeInLastRow(worksheet);
+            (worksheet.editor.cell!.children[0] as HTMLTextAreaElement).focus();
+            worksheet.undo();
+            expect(document.activeElement).to.equal(worksheet.tbody.querySelector('td[tabindex="0"]'));
+        });
+
+        it('gives the typed text its own undo step when the row leaves the window of the row source mode', () => {
+            const worksheet = jspreadsheet(root, {
+                worksheets: [{ columns: [{}], tableOverflow: true, tableHeight: '200px', rowSource: { count: 1000, buffer: 5, row: (y) => [`a${y}`] } }],
+            })[0];
+            worksheet.setHeight(1, 50);
+            const cell = worksheet.getCellFromCoords(0, 2) as HTMLTableCellElement;
+            worksheet.openEditor(cell);
+            (cell.children[0] as HTMLTextAreaElement).value = 'typed';
+            // jsdom has no layout, so the undo of the height scrolls the window itself
+            const { setHeight } = worksheet;
+            worksheet.setHeight = (...args: unknown[]) => {
+                (setHeight as (...args: unknown[]) => void).apply(worksheet, args);
+                worksheet.scrollToRow(500);
+            };
+            worksheet.undo();
+            expect(worksheet.editor.isOpen()).to.equal(false);
+            expect(cell.isConnected).to.equal(false);
+            const record = worksheet.history.records.at(-1) as { records: object[] };
+            expect(record.records).to.eql([{ x: 0, y: 2, col: 0, row: 2, value: 'typed', oldValue: 'a2' }]);
+        });
+
+        it('writes history and events again after an undo that throws', () => {
+            let fails = false;
+            const worksheet = jspreadsheet(root, {
+                worksheets: [
+                    {
+                        data: [['a']],
+                        columns: [
+                            {
+                                render: () => {
+                                    if (fails) {
+                                        throw new Error('render');
+                                    }
+                                },
+                            },
+                        ],
+                    },
+                ],
+            })[0];
+            worksheet.setValue('A1', 'b');
+            fails = true;
+            expect(() => worksheet.undo()).to.throw('render');
+            expect([worksheet.parent.ignoreEvents, worksheet.history.ignore]).to.eql([false, false]);
+        });
+
+        it('keeps no record of the text while the application ignores the history', () => {
+            const worksheet = load();
+            worksheet.deleteRow(0, 1);
+            typeInLastRow(worksheet);
+
+            worksheet.history.ignore = true;
+            worksheet.undo();
+
+            expect(worksheet.history.ignore).to.equal(true);
+            expect(column(worksheet)).to.eql(['a', 'b', 'c', 'typed', 'e']);
+            expect(worksheet.history.canUndo()).to.equal(false);
+            expect(worksheet.history.canRedo()).to.equal(true);
+        });
+    });
+
+    describe('a move of the row or the column of the editor', () => {
+        it('keeps the focus in the only row of a page when the row moves to its own place', () => {
+            const worksheet = jspreadsheet(root, { worksheets: [{ data: [['a'], ['b'], ['c']], pagination: 1 }] })[0];
+            worksheet.page(1);
+            worksheet.openEditor(worksheet.getCell('A2') as HTMLTableCellElement);
+            const input = worksheet.editor.cell!.children[0];
+            expect(document.activeElement).to.equal(input);
+            worksheet.moveRow(1, 1);
+            expect(worksheet.editor.isOpen()).to.equal(true);
+            expect(document.activeElement).to.equal(input);
+        });
+
+        // In a browser, an element loses the focus when it moves in the document
+        function blurOnMove(parent: Element, input: HTMLElement) {
+            const insert = parent.insertBefore.bind(parent);
+            parent.insertBefore = <T extends Node>(node: T, child: Node | null) => {
+                if (node.contains(input)) {
+                    input.blur();
+                }
+                return insert(node, child);
+            };
+        }
+
+        for (const [name, move, moved] of [
+            ['moveRow', (worksheet: Jspreadsheet.WorksheetInstance) => worksheet.moveRow(0, 2), 'A3'],
+            ['moveColumn', (worksheet: Jspreadsheet.WorksheetInstance) => worksheet.moveColumn(0, 1), 'B1'],
+        ] as const) {
+            it(`keeps the editor open with its text and the focus after ${name}`, async () => {
+                const worksheet = jspreadsheet(root, {
+                    worksheets: [
+                        {
+                            data: [
+                                ['a', 'b'],
+                                ['c', 'd'],
+                                ['e', 'f'],
+                            ],
+                        },
+                    ],
+                })[0];
+                await new Promise((resolve) => setTimeout(resolve));
+                const cell = worksheet.getCell('A1') as HTMLTableCellElement;
+                worksheet.openEditor(cell);
+                const input = cell.children[0] as HTMLTextAreaElement;
+                input.focus();
+                input.value = 'typed';
+                blurOnMove(name === 'moveRow' ? worksheet.tbody : cell.parentElement!, input);
+
+                move(worksheet);
+                expect(worksheet.editor.cell).to.equal(cell);
+                expect(document.activeElement).to.equal(input);
+                expect(worksheet.getData().flat()).to.have.members(['a', 'b', 'c', 'd', 'e', 'f']);
+
+                worksheet.closeEditor(cell, true);
+                expect(worksheet.getValue(moved)).to.equal('typed');
+                expect(worksheet.getData().flat()).to.have.members(['typed', 'b', 'c', 'd', 'e', 'f']);
+            });
+        }
+    });
+
     describe('closeEditor without an open editor', () => {
         it('does nothing for a cell that is not edited', () => {
             const events: string[] = [];

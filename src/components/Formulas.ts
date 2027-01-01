@@ -730,6 +730,11 @@ export class Formulas {
             }
         }
 
+        // A save of the editor that is not in the history yet can have formulas
+        worksheet.history.updateSaves((formula) =>
+            shift ? this.renameReferences(formula, referencesToUpdate, removed, shift).text : this.updateFormula(formula, referencesToUpdate)
+        );
+
         // The footers name the cells too. setFooter shows their new results. A move or a sort keeps their texts.
         for (const [j, footer] of ((shift && worksheet.options.footers) || []).entries()) {
             for (let i = 0; i < footer.length; i++) {
@@ -810,7 +815,7 @@ export class Formulas {
                 if (worksheet.options.footers?.[y] && x < worksheet.options.footers[y].length) {
                     worksheet.options.footers[y][x] = text;
                 }
-            } else if (worksheet.options.data[y] && worksheet.records[y]?.[x]) {
+            } else if (worksheet.options.data[y] && worksheet.records[y]?.[x] && !worksheet.history.takeText(x, y, text)) {
                 worksheet.options.data[y][x] = text;
                 worksheet.cells.showValue(x, y);
                 names.push(getColumnNameFromId([x, y]));

@@ -238,6 +238,9 @@ export interface SelectedWorksheet extends Worksheet {
  */
 export type TargetEvent<E extends Event = Event> = E & { target: HTMLElement };
 
+/** The element and the place of a cell. The place follows the cell after an insert, a move or a delete. */
+export type CellRecord = Worksheet['records'][number][number];
+
 /** A cell that a setValue record of the history changed. */
 export type HistoryCellChange = {
     x: number;
