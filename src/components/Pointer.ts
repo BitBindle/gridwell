@@ -138,6 +138,7 @@ export class Pointer {
         // Copy data procedure
         let posy = 0;
 
+        const errors: unknown[] = [];
         try {
             for (let j = y1; j <= y2; j++) {
                 // Skip hidden rows
@@ -242,10 +243,11 @@ export class Pointer {
                 posy++;
                 rowNumber++;
             }
-        } finally {
-            // Update all formulas in the chain, once after all changes, also when a handler throws
-            worksheet.formulas.updateChain(changed, records);
+        } catch (error) {
+            errors.push(error);
         }
+        // Update all formulas in the chain, once after all changes, also when a handler throws
+        worksheet.formulas.updateChain(changed, records, errors);
     }
 
     /**

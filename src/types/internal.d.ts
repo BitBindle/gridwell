@@ -320,7 +320,7 @@ export type WorksheetHistoryRecord =
           rowRecords: Worksheet['records'];
           rowData: jspreadsheet.CellValue[][];
           rowNode: Worksheet['rows'];
-          /** The radios that the new rows unchecked. Undo checks them again. */
+          /** The radios that the new rows unchecked. The undo of an insert and the redo of a delete check them again. */
           unchecked?: CellRecord[];
           /** An insert for minSpareRows: it is undone and redone with the record before it. */
           spare?: boolean;

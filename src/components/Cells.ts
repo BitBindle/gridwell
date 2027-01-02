@@ -501,8 +501,9 @@ export class Cells {
      * @param rows - The new rows, in their order.
      * @param columns - The columns to look at. All columns by default.
      * @param unchecked - Gets the cells that had the value true before, before they show the new value.
+     * @param shows - Whether the cells show the new value. When false, the caller calls showCells.
      */
-    keepOneRadio(rows: number[], columns: Iterable<number> = this.worksheet.options.columns.keys(), unchecked: CellRecord[] = []) {
+    keepOneRadio(rows: number[], columns: Iterable<number> = this.worksheet.options.columns.keys(), unchecked: CellRecord[] = [], shows = true) {
         const worksheet = this.worksheet;
         const { options, records } = worksheet;
         for (const x of columns) {
@@ -541,7 +542,10 @@ export class Cells {
                 worksheet.rowSource?.texts.uncheck(x, last);
             }
         }
-        this.showRadios(unchecked, false);
+        const shown = this.setRadios(unchecked, false);
+        if (shows) {
+            this.showCells(shown);
+        }
     }
 
     /**
@@ -549,13 +553,34 @@ export class Cells {
      * it is.
      */
     showRadios(radios: CellRecord[], checked: boolean) {
-        const worksheet = this.worksheet;
-        const shown = radios.filter(({ x, y }, i) => worksheet.records[y]?.[x] === radios[i]);
         // A render function can throw an error, so the data comes first
-        for (const { x, y } of shown) {
-            worksheet.formulas.forget(x, y);
-            worksheet.options.data[y][x] = checked;
+        this.showCells(this.setRadios(radios, checked));
+    }
+
+    /**
+     * Check or uncheck radio cells in the data. They show it with showCells.
+     * @returns The cells that are in the table.
+     */
+    setRadios(radios: CellRecord[], checked: boolean) {
+        const { formulas, options } = this.worksheet;
+        const cells = this.getAttached(radios);
+        for (const { x, y } of cells) {
+            formulas.forget(x, y);
+            options.data[y][x] = checked;
         }
+        return cells;
+    }
+
+    /** The cells that did not leave the table. */
+    private getAttached(cells: CellRecord[]) {
+        const { records } = this.worksheet;
+        return cells.filter((cell) => records[cell.y]?.[cell.x] === cell);
+    }
+
+    /** Show the values of cells, and the formulas that name them, without an event. */
+    showCells(cells: CellRecord[]) {
+        const worksheet = this.worksheet;
+        const shown = this.getAttached(cells);
         for (const { x, y } of shown) {
             this.showValue(x, y);
         }
@@ -1019,7 +1044,16 @@ export class Cells {
             // A render function that throws can leave cells of an earlier change
             this.unchecked.length = 0;
             worksheet.formulas.forget(x, y);
-            value = this.display(x, y, value, true, c, column);
+            let error: { thrown: unknown } | null = null;
+            try {
+                value = this.display(x, y, value, true, c, column);
+            } catch (thrown) {
+                // The cell has its new value already when a render function throws, so an undo can take it back
+                if (Object.is(worksheet.options.data[y]?.[x], oldValue)) {
+                    throw thrown;
+                }
+                error = { thrown };
+            }
             // A formula that only calculates again keeps its text
             if (!Object.is(value, oldValue)) {
                 worksheet.merges.noteWrite(worksheet.records[y]?.[x]);
@@ -1034,6 +1068,9 @@ export class Cells {
                 worksheet.history.place(record, worksheet.records[y]?.[x]);
             }
             keep?.(record, others);
+            if (error) {
+                throw error.thrown;
+            }
 
             // On change. updateCell has read worksheet.records[y][x] already, so the cell is there.
             worksheet.dispatch(

@@ -182,7 +182,10 @@ export class History {
     /** The merged ranges that the running undo of an action puts back, from when the rows and the columns have their places. */
     private crossed: CrossedRange[] = [];
 
-    /** These ranges by their positions, until then. */
+    /** The crossed ranges of the undos and redos around the running one, which a handler called. */
+    private outer: CrossedRange[][] = [];
+
+    /** The ranges for crossed by their positions, until then. */
     private waiting: Record<string, [number, number]> | null = null;
 
     /** During note, the changes of the rows and columns that carry has still to apply, in their order. Else null. */
@@ -269,9 +272,18 @@ export class History {
      * @returns The result of change.
      */
     collect<T>(step: Step, change: () => T): T {
-        // An undo has no records, and the save of an editor during it finds its cells by itself
-        if (this.ignore || this.saving) {
+        // An undo has no records
+        if (this.ignore) {
             return change();
+        }
+        // The save of an editor during an undo finds its cells by itself
+        if (this.saving) {
+            try {
+                return change();
+            } catch (error) {
+                this.addStep(step);
+                throw error;
+            }
         }
         const open: OpenStep = { step, added: 0, cells: new Map(), read: 0, values: new Map(), last: [-1, -1], handled: null };
         this.ran.set(step, open);
@@ -685,6 +697,14 @@ export class History {
     }
 
     /**
+     * Before a handler undoes or redoes an action without some merged ranges: when such a range waits for the end of an undo
+     * around it, it does not come back.
+     */
+    private dropWaiting(ranges: Record<string, unknown>) {
+        this.outer = this.outer.map((crossed) => crossed.filter(({ first }) => !(getColumnNameFromId([first?.x, first?.y]) in ranges)));
+    }
+
+    /**
      * Give the step of a handler the ranges that still wait and that its move or sort splits, so that its undo gives them back.
      * @param record - The step. A move has its row or column in the new place already, and a sort not yet.
      */
@@ -856,20 +876,62 @@ export class History {
 
     /**
      * Note the cells of an undone insert whose values changed since the insert, maybe without a record. The redo gives them
-     * the values of the insert, and showStale shows these.
+     * the values of the insert, and showStale shows these. So nothing is left of the saves before the undo.
      * @param cells - The cells.
      * @param data - Their values.
      * @param inserted - Their values at the insert.
      */
     private noteStale(cells: CellRecord[][], data: HistoryCellChange['oldValue'][][], inserted: HistoryCellChange['oldValue'][][]) {
+        this.time++;
         for (const [y, row] of cells.entries()) {
             for (const [x, cell] of row.entries()) {
                 // A column that shiftColumns inserted since has no cell yet
                 if (cell && data[y]?.[x] !== inserted[y]?.[x]) {
                     this.stale.add(cell);
+                    this.restored.set(cell, this.time);
                 }
             }
         }
+    }
+
+    /**
+     * Keep the checked radios of the rows that the undo of a delete gives back, and uncheck the ones that a handler of a save or
+     * the application checked since the delete. So nothing is left of the saves in these columns. The redo checks them again.
+     * @returns The cells that show their new value later.
+     */
+    private keepRestoredRadios(historyRecord: Extract<WorksheetHistoryRecord, { action: 'insertRow' | 'deleteRow' }>, first: number) {
+        const { cells, options } = this.worksheet;
+        const rows = Array.from({ length: historyRecord.numOfRows }, (_, j) => first + j);
+        const columns = new Set<number>();
+        for (const [x, column] of options.columns.entries()) {
+            if (column?.type === 'radio' && rows.some((y) => isChecked(options.data[y]?.[x]))) {
+                columns.add(x);
+            }
+        }
+        const unchecked: CellRecord[] = [];
+        cells.keepOneRadio(rows, columns, unchecked, false);
+        historyRecord.unchecked = unchecked;
+        this.time++;
+        for (const { cell } of this.kept?.flat() ?? []) {
+            if (columns.has(cell.x)) {
+                this.restored.set(cell, this.time);
+            }
+        }
+        for (const cell of unchecked) {
+            this.restored.set(cell, this.time);
+        }
+        return unchecked;
+    }
+
+    /** The radios that the undo of a delete unchecked, without the ones of a column that has a checked radio again. */
+    private getFreeRadios(radios: CellRecord[]) {
+        const { data } = this.worksheet.options;
+        const columns = new Set<number>();
+        return radios.filter(({ x }) => {
+            const isFree = !columns.has(x) && !data.some((row) => isChecked(row[x]));
+            columns.add(x);
+            return isFree;
+        });
     }
 
     /** Show the values of the cells that a redo of an insert gave back. The cells keep their elements, with all that is set on them. */
@@ -1009,11 +1071,19 @@ export class History {
                 : { inserted: { axis: 1, index: rowIndex, count: historyRecord.numOfRows, keepTexts: deletes } },
             errors
         );
+        let radios: CellRecord[] = [];
         if (historyRecord.unchecked) {
-            worksheet.cells.showRadios(historyRecord.unchecked, type === 1);
+            if (!deletes) {
+                radios = worksheet.cells.setRadios(historyRecord.unchecked, type === 1);
+            } else if (type === 1) {
+                radios = worksheet.cells.setRadios(this.getFreeRadios(historyRecord.unchecked), true);
+            }
         }
         if (type === 0 && historyRecord.formulas) {
             worksheet.formulas.restoreTexts(historyRecord.formulas);
+        }
+        if (type === 0 && deletes) {
+            radios = this.keepRestoredRadios(historyRecord, rowIndex);
         }
 
         this.readyMerges();
@@ -1028,6 +1098,7 @@ export class History {
         }
 
         // At the end, because a render function can throw an error
+        errors.run(() => worksheet.cells.showCells(radios));
         if (type === 0) {
             errors.run(() => this.showStale(historyRecord.rowRecords));
         }
@@ -1178,7 +1249,8 @@ export class History {
     private apply<T>(change: () => T): T {
         const spreadsheet = this.worksheet.parent;
         const { ignoreEvents } = spreadsheet;
-        const { applying, crossed, waiting } = this;
+        const { applying, waiting } = this;
+        this.outer.push(this.crossed);
         this.crossed = [];
         this.waiting = null;
         spreadsheet.ignoreEvents = true;
@@ -1194,7 +1266,7 @@ export class History {
                 spreadsheet.ignoreEvents = !!ignoreEvents;
                 this.applying = applying;
                 // A handler can call an undo in another one
-                this.crossed = crossed;
+                this.crossed = this.outer.pop()!;
                 this.waiting = waiting;
             }
         }
@@ -1277,6 +1349,7 @@ export class History {
             } else if (historyRecord.action === 'moveColumn') {
                 refused = this.moveBack(() => worksheet.moveColumn(historyRecord.newValue, historyRecord.oldValue)) === false;
             } else if (historyRecord.action === 'setMerge') {
+                this.dropWaiting({ [historyRecord.column]: true });
                 worksheet.merges.undoMerge(historyRecord);
             } else if (historyRecord.action === 'setStyle') {
                 worksheet.setStyle(historyRecord.oldValue, null, null, true); // true means force
@@ -1389,6 +1462,7 @@ export class History {
 
         // The merged ranges that the action removed go again before the action
         if (historyRecord && 'merges' in historyRecord && historyRecord.merges) {
+            this.dropWaiting(historyRecord.merges);
             worksheet.merges.dropCrossed(historyRecord.merges);
         }
 

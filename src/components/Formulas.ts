@@ -763,8 +763,9 @@ export class Formulas {
      * @param changed - The records of the changed cells, in the order of their changes. A handler can have moved or removed
      * them since.
      * @param records - Gets the change of each formula cell, for the history and for onafterchanges.
+     * @param errors - The errors of the change before. An error of a formula joins them, and the first one is thrown at the end.
      */
-    updateChain(changed: CellRecord[], records: HistoryCellChange[]) {
+    updateChain(changed: CellRecord[], records: HistoryCellChange[], errors: unknown[] = []) {
         const worksheet = this.worksheet;
 
         // In the row source mode, the cells keep their places, and refreshRows in a handler gives them new records
@@ -842,10 +843,14 @@ export class Formulas {
             if (replaced.length) {
                 this.showDependents(replaced);
             }
-        } finally {
-            for (const name of names) {
-                this.updating.delete(name);
-            }
+        } catch (error) {
+            errors.push(error);
+        }
+        for (const name of names) {
+            this.updating.delete(name);
+        }
+        if (errors.length) {
+            throw errors[0];
         }
     }
 
