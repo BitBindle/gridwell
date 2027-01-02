@@ -304,8 +304,20 @@ export class Calendar {
             () => this.close()
         );
 
-        // Under the input, or over it when there is no room under it in the window or in the element that scrolls. The
-        // calendar is two pixels away from the input, and it stops at the edge of the room when it does not fit.
+        this.place();
+
+        this.options.onopen?.(this.element, this);
+
+        if (this.element.isConnected && document.activeElement !== this.element) {
+            this.element.focus({ preventScroll: true });
+        }
+    }
+
+    /**
+     * Place the calendar under the input, or over it when there is no room under it in the window or in the element that scrolls.
+     * The calendar is two pixels away from the input, and it stops at the edge of the room when it does not fit.
+     */
+    place() {
         const rect = this.element.getBoundingClientRect();
         const rectContent = this.content.getBoundingClientRect();
         const { above, room } = getPopupSide(this.element, this.wrapper, this.options.position === true, rectContent.height + 2);
@@ -322,12 +334,6 @@ export class Calendar {
             } else {
                 this.wrapper.style.left = '0px';
             }
-        }
-
-        this.options.onopen?.(this.element, this);
-
-        if (this.element.isConnected && document.activeElement !== this.element) {
-            this.element.focus({ preventScroll: true });
         }
     }
 

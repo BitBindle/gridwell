@@ -1469,6 +1469,15 @@ export class RowSource {
     private renewRows(rowRanges: RowRange[]) {
         const worksheet = this.worksheet;
         const frozen = this.frozenCount();
+        // Before the rows, because a handler of the save can scroll them out of the window
+        const y = Number(worksheet.editor.cell?.parentElement?.getAttribute('data-y') ?? NaN);
+        if (rowRanges.some(([from, to]) => y >= from && y <= to)) {
+            const focused = worksheet.rows[y]?.element.contains(worksheet.selection.getActiveElement());
+            worksheet.editor.detach();
+            if (focused) {
+                this.focusTable();
+            }
+        }
         const rows: number[] = [];
         for (const [from, to] of rowRanges) {
             const before = rows.length;

@@ -1290,6 +1290,11 @@ export class History {
      * Undo last action
      */
     undo() {
+        this.worksheet.rowManager.complete(() => this.undoStep());
+    }
+
+    /** undo, without the errors of the render functions of new cells. */
+    private undoStep() {
         // An undo in a handler of an open step takes back the last action of the handler, or else the changes of this step
         this.addOpen();
         this.carryNoted();
@@ -1423,6 +1428,11 @@ export class History {
      * Redo previously undone action
      */
     redo() {
+        this.worksheet.rowManager.complete(() => this.redoStep());
+    }
+
+    /** redo, without the errors of the render functions of new cells. */
+    private redoStep() {
         this.addOpen();
         this.carryNoted();
         const historyRecord = this.apply(() => {

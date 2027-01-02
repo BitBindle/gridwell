@@ -476,6 +476,9 @@ export class Spreadsheet {
             } else {
                 this.element.classList.remove('fullscreen');
             }
+            for (const worksheet of this.worksheets) {
+                worksheet.editor.placeSoon();
+            }
         }
     }
 

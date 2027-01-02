@@ -1428,7 +1428,7 @@ rows, or change the same cell again. An undo then wrote to another cell, or gave
   have `selection: null`.
 - In all other cases, for example when the handler changes another cell or adds a last row, one record has the whole change, after
   the records of the handler, as before.
-- When an `onchange` handler or the `render` function of a column throws, the changes until then can be undone. Before, they had no record.
+- When an `onchange` handler throws, the changes until then can be undone. Before, they had no record. An error of a `render` function does not stop the changes any more.
 - When the handler deletes cells that the rest of the change needs, their values are left out. Before, this threw an error in
   most cases.
 - An `undo` in an `onchange` handler takes back the last action of the handler, as before. Without one, it takes back the change
@@ -1642,3 +1642,42 @@ and `executeFormula`.
 - `onbeforeformula` and the `formulaEngine` of the application get the formula with the new names too.
 - With `parseFormulas: false`, the cells and the footers keep their texts.
 - This applies to each column type, so the `source` of a dropdown column needs the names of a formula in upper case too.
+
+## A search compares with the texts of the cells
+
+`search` and the filters compare with the values and with the texts that the cells show. Before, they compared with the HTML of
+the cells, so a search for `c` found each row with a checkbox. An application that wrote a word for the search in an attribute
+or a tag must put it in the value or in the text of the cell.
+
+When a search or a filter saves the open editor, because its row leaves the table, it now finds the saved value too. It does not
+when the save changes the rows, for example with a new row of `minSpareRows`, or when a handler starts another search.
+
+The choice "(Blanks)" of a filter still finds only cells that show nothing. A cell with only an image or an icon is not blank.
+
+## An error of a render function does not stop a change
+
+When the `render` function of a column throws an error, the methods that change cells, rows, columns or
+merged ranges, such as `setValue`, `paste`, `insertRow`, `setData`, `undo`, `closeEditor` and `resetRows`, now complete first, with
+their events and the history record. Then they throw the first error, or the error of an event handler when one throws too. Before, `insertRow` lost
+the rows after the new ones, and a paste stopped at the cell. An error of an event handler still stops them where it did before.
+
+## A sort keeps the open editor open
+
+`orderBy` from the application, and its undo and redo, now keep the open editor and its focus, as `moveRow` and `moveColumn` do. Before, the browser
+took the focus from the editor without `pagination`, and a text editor saved and closed in the middle of the sort. A move and a
+sort also send no `blur` and `focus` events to the input of the editor any more. A click on a header still saves the editor
+first. An application that needs the saved value in the sort can call `closeEditor` before it.
+
+With `pagination` or `lazyLoading`, a move or a sort can take the row of the editor off the page. When the editor then does not
+close, because its `closeEditor` throws an error, the page with the editor shows. Before, the editor stayed open outside the
+table, or the old page stayed with the new row numbers.
+
+## The search box is empty when the search is over
+
+A filter, `resetFilters`, and `insertRow`, `deleteRow` or `moveRow` after a search that finds all rows now empty the search box.
+Before, the box kept the text of a search that was over. An application that reads `searchInput.value` after these calls gets an
+empty text.
+
+`oneditionend` now gets the new position of the cell when a handler of `onbeforechange`, `onchange` or `onafterchanges` moved it.
+When the input of the open editor is not in its cell any more, `closeEditor` restores the cell without a save. Before, it threw
+an error.

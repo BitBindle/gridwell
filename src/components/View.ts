@@ -36,6 +36,8 @@ interface FilterState {
     filters: View['filters'];
     cells: Element[];
     texts: (string | null)[];
+    /** The text in the search box. */
+    query: string;
 }
 
 /** What the worksheet shows before a search or a filter. */
@@ -105,7 +107,8 @@ export class View {
             this.closeList?.();
             const before = this.getState();
             keep = () => void this.giveBack(before);
-            this.resetFiltersFirst(errors);
+            // The user can be typing in the search box, so its text and its caret stay
+            this.resetFiltersFirst(errors, true);
             // A handler of the save of the editor can load the worksheet again. Then the search finds rows of the new data.
             if (worksheet.view !== this) {
                 errors.run(() => worksheet.view.search(query));
@@ -114,10 +117,6 @@ export class View {
             }
             // A handler of the save of the editor can have started another search, which stays
             if (!query && this.results) {
-                if (this.filters.some((filter) => filter?.length)) {
-                    // A filter, and the text of the old search is gone
-                    worksheet.searchInput.value = '';
-                }
                 errors.throwFirst();
                 return;
             }
@@ -126,57 +125,42 @@ export class View {
         // Reset selection
         worksheet.resetSelection();
 
-        let results: number[] | null = null;
-
         if (worksheet.searchInput.value !== (query || '')) {
             worksheet.searchInput.value = query || '';
         }
 
-        if (query) {
-            /**
-             * Search filter
-             * @param item - The data of the row.
-             * @param index - The row.
-             */
-            function search(item: CellValue[], query: RegExp, index: number) {
-                for (let i = 0; i < item.length; i++) {
-                    if (
-                        `${item[i]}`.toLowerCase().search(query) >= 0 ||
-                        worksheet.editor.getHtml(worksheet.records[index][i].element).toLowerCase().search(query) >= 0
-                    ) {
-                        return true;
-                    }
-                }
-                return false;
-            }
-
-            const found = new Set<number>();
-            let parsedQuery: string | RegExp = query.replace(/[-[\]{}()*+?.,\\^$|#\s]/g, '\\$&');
-            parsedQuery = new RegExp(parsedQuery, 'i');
-
-            // Filter. A merged range adds all its rows, so the rows get their order at the end.
-            worksheet.options.data.forEach((v, k) => {
-                if (search(v, parsedQuery, k)) {
-                    // Merged rows found
-                    const rows = worksheet.merges.isRowMerged(k);
-                    if (rows.length) {
-                        for (const cellName of rows) {
-                            const row = getIdFromColumnName(cellName);
-                            for (let j = 0; j < worksheet.options.mergeCells![cellName][1]; j++) {
-                                found.add(row[1] + j);
-                            }
-                        }
-                    } else {
-                        // Normal row found
-                        found.add(k);
-                    }
-                }
-            });
-            results = [...found].sort((a, b) => a - b);
-        }
-
-        errors.run(() => this.showResults(results, keep));
+        errors.run(() => this.showResults(() => (query ? this.find(query) : null), keep));
         errors.throwFirst();
+    }
+
+    /**
+     * The rows with a text in their data or in what their cells show.
+     * @param query - The text.
+     */
+    private find(query: string) {
+        const { editor, merges, options, records } = this.worksheet;
+        const parsedQuery = new RegExp(query.replace(/[-[\]{}()*+?.,\\^$|#\s]/g, '\\$&'), 'i');
+        const found = new Set<number>();
+        // A merged range adds all its rows, so the rows get their order at the end
+        for (const [y, row] of options.data.entries()) {
+            const isFound = row.some(
+                (value, x) => parsedQuery.test(`${value}`.toLowerCase()) || parsedQuery.test(editor.getText(records[y][x].element).toLowerCase())
+            );
+            if (!isFound) {
+                continue;
+            }
+            const ranges = merges.isRowMerged(y);
+            if (!ranges.length) {
+                found.add(y);
+            }
+            for (const name of ranges) {
+                const [, first] = getIdFromColumnName(name);
+                for (let j = 0; j < options.mergeCells![name][1]; j++) {
+                    found.add(first + j);
+                }
+            }
+        }
+        return [...found].sort((a, b) => a - b);
     }
 
     /**
@@ -194,6 +178,7 @@ export class View {
     dropFullResults() {
         if (this.results?.length === this.worksheet.rows.length) {
             this.results = null;
+            this.worksheet.searchInput.value = '';
         }
     }
 
@@ -290,6 +275,8 @@ export class View {
                     const { view } = worksheet;
                     if (view === this) {
                         this.filters[x] = values;
+                        // A handler of the save can have started a search, whose results the filter replaces
+                        worksheet.searchInput.value = '';
                         errors.run(() =>
                             this.applyFilter(x, false, () => {
                                 if (this.giveBack(before)) {
@@ -329,6 +316,10 @@ export class View {
     }
 
     closeFilter(columnId?: number) {
+        if (this.filters.some((filter) => filter?.length)) {
+            // The rows of the filter replace the results of a search
+            this.worksheet.searchInput.value = '';
+        }
         this.applyFilter(columnId);
     }
 
@@ -353,8 +344,9 @@ export class View {
         function search(query: string[], x: number, y: number) {
             for (const term of query) {
                 const value = `${worksheet.options.data[y][x]}`;
-                const label = worksheet.editor.getHtml(worksheet.records[y][x].element);
-                if (term === value || term === label) {
+                const { element } = worksheet.records[y][x];
+                // A cell with only an image or an icon has no text, and is not blank
+                if (term === value || (term === '' ? worksheet.editor.isBlank(element) : term === worksheet.editor.getText(element))) {
                     return true;
                 }
             }
@@ -364,28 +356,32 @@ export class View {
         const query = worksheet.view.filters[columnId!];
         // An application can call this without a filter
         if (!query) {
-            this.showResults(this.results, keep);
+            this.showResults(() => this.results, keep);
             return;
         }
-        const results: number[] = [];
-        for (let j = 0; j < worksheet.options.data.length; j++) {
-            if (search(query, columnId!, j)) {
-                results.push(j);
+        this.showResults(() => {
+            const results: number[] = [];
+            for (let j = 0; j < worksheet.options.data.length; j++) {
+                if (search(query, columnId!, j)) {
+                    results.push(j);
+                }
             }
-        }
-        this.showResults(results.length || keepEmpty ? results : null, keep);
+            return results.length || keepEmpty ? results : null;
+        }, keep);
     }
 
     /**
      * Reset the filters before a search or a new filter, which goes on when a handler of the save of the editor throws an error.
      * It does not when the error keeps the editor open, so that the row of the editor stays in the table.
+     * @param errors - Gets the error.
+     * @param keepsText - Keep the text of the search box, for a search.
      */
-    private resetFiltersFirst(errors: Errors) {
+    private resetFiltersFirst(errors: Errors, keepsText = false) {
         let isKept = false;
         try {
             this.removeFilters(() => {
                 isKept = true;
-            });
+            }, keepsText);
         } catch (error) {
             if (isKept) {
                 throw error;
@@ -401,26 +397,39 @@ export class View {
     /**
      * Remove the filters, and show all rows.
      * @param keep - Runs when an error keeps the editor open, after the rows and the filters from before are back.
+     * @param keepsText - Keep the text of the search box, for a search.
      */
-    private removeFilters(keep?: () => void) {
+    private removeFilters(keep?: () => void, keepsText = false) {
         // An open list gives its cell the text of the filter back
         this.closeList?.();
         const { results } = this;
         const filters = this.getFilterState();
         this.clearFilters();
-        this.showResults(null, () => {
-            // The filters stay with their rows
-            if (this.results === results) {
-                this.giveFiltersBack(filters);
+        if (!keepsText) {
+            // The results of a search go too
+            this.worksheet.searchInput.value = '';
+        }
+        this.showResults(
+            () => null,
+            () => {
+                // The filters stay with their rows
+                if (this.results === results) {
+                    this.giveFiltersBack(filters);
+                }
+                keep?.();
             }
-            keep?.();
-        });
+        );
     }
 
     /** The filters and their texts, for giveFiltersBack. */
     private getFilterState(): FilterState {
         const cells = Array.from(this.worksheet.filter?.children ?? []);
-        return { filters: [...this.filters], cells, texts: cells.map(({ textContent }) => textContent) };
+        return {
+            filters: [...this.filters],
+            cells,
+            texts: cells.map(({ textContent }) => textContent),
+            query: this.worksheet.searchInput.value,
+        };
     }
 
     /** What the worksheet shows, for giveBack. */
@@ -436,8 +445,9 @@ export class View {
         };
     }
 
-    /** Give the filters and their texts back, unless a handler changed the columns. */
-    private giveFiltersBack({ filters, cells, texts }: FilterState) {
+    /** Give the filters and their texts back, unless a handler changed the columns. The search box keeps the text of a new search. */
+    private giveFiltersBack({ filters, cells, texts, query }: FilterState) {
+        this.worksheet.searchInput.value ||= query;
         if (isSame(this.worksheet.filter?.children ?? [], cells)) {
             this.filters = filters;
             for (const [k, cell] of cells.entries()) {
@@ -713,6 +723,37 @@ export class View {
         this.page(Math.min(this.pageNumber, Math.max(0, this.countPages() - 1)));
     }
 
+    /**
+     * Show rows after a move or a sort. When an error keeps the editor open, the page of its row shows instead, so that the editor
+     * stays in the table.
+     * @param show - Shows the rows.
+     */
+    followEditor(show: () => void) {
+        const { editor, options } = this.worksheet;
+        const { cell, opens } = editor;
+        try {
+            show();
+        } catch (error) {
+            // The results are positions, or the rows themselves
+            const { rows } = this.worksheet;
+            const row =
+                editor.isKept(cell, opens) && this.worksheet.view === this
+                    ? (this.getResults() as unknown[]).findIndex((row) => row === editor.y || row === rows[editor.y])
+                    : -1;
+            if (row >= 0) {
+                if (options.pagination! > 0) {
+                    this.page(Math.floor(row / options.pagination!));
+                } else if (options.lazyLoading === true) {
+                    this.loadPage(Math.floor(row / 100));
+                } else {
+                    // The same rows, in their new order
+                    this.placeRows(this.getShownRows(0, rows.length));
+                }
+            }
+            throw error;
+        }
+    }
+
     countPages() {
         return Math.ceil(this.countResults() / this.worksheet.options.pagination!);
     }
@@ -724,18 +765,21 @@ export class View {
     }
 
     updateResult() {
-        return this.showResults(this.results);
+        return this.showResults(() => this.results);
     }
 
     /**
      * Show the rows of a search or a filter. When an error keeps the editor open, the rows from before stay.
-     * @param results - The positions of the rows, or null for all rows.
+     * @param getResults - Gives the positions of the rows, or null for all rows. It runs again after the save of the editor, which
+     * can change what a search finds.
      * @param keep - Runs when an error keeps the editor open, after the rows from before are back.
      */
-    private showResults(results: number[] | null, keep?: () => void) {
+    private showResults(getResults: () => number[] | null, keep?: () => void) {
         const worksheet = this.worksheet;
         const old = { results: this.results, rows: [...worksheet.rows] };
+        let results = getResults();
         this.results = results;
+        let runs = 0;
         const before = worksheet.options.lazyLoading === true ? this.attachedRows() : null;
 
         let total = 0;
@@ -744,6 +788,11 @@ export class View {
         // The first page of the results goes in the table. An open editor in a row that leaves detaches.
         this.showRows(
             () => {
+                // A handler of the save can have started another search, or changed the rows of the results, which stay
+                if (runs++ && this.results === results) {
+                    results = getResults();
+                    this.results = results;
+                }
                 this.pageNumber = 0;
                 const { lazyLoading, pagination } = worksheet.options;
                 total = lazyLoading === true ? 100 : pagination! > 0 ? pagination! : (worksheet.view.results ?? worksheet.rows).length;
@@ -853,7 +902,9 @@ export class View {
         const errors = new Errors();
         worksheet.formulas.updateTableReferences({}, errors);
         worksheet.history.readyMerges();
-        errors.run(() => this.showOrder(rows));
+        errors.run(() => this.followEditor(() => this.showOrder(rows)));
+        // The cells of a table without pages move without a new page
+        errors.run(() => worksheet.editor.settle());
         errors.throwFirst();
     }
 
@@ -891,9 +942,7 @@ export class View {
             } else if (worksheet.options.lazyLoading === true) {
                 this.loadPage(0);
             } else {
-                for (const row of worksheet.rows) {
-                    worksheet.tbody.appendChild(row.element);
-                }
+                this.placeRows(worksheet.rows.map(({ element }) => element));
                 // A moved row loses the focus
                 worksheet.selection.updateTabStop();
             }
@@ -978,7 +1027,9 @@ export class View {
                 };
             }
 
-            temp = temp.sort(worksheet.parent.config.sorting(order));
+            const { sorting } = worksheet.parent.config;
+            const direction = order;
+            temp = worksheet.rowManager.leave(() => temp.sort(sorting(direction)));
 
             // Save history
             const newValue = [];
@@ -1178,17 +1229,19 @@ export class View {
 
     /** Put rows in the table body, in their order, and remove the other rows. The rows that stay in their order do not move. */
     private placeRows(rows: Element[]) {
-        const { tbody } = this.worksheet;
+        const { editor, tbody } = this.worksheet;
         const stay = new Set(rows);
         for (const row of Array.from(tbody.children)) {
             if (!stay.has(row)) {
                 row.remove();
             }
         }
-        // A cursor on the next row of the body, because the list of the children changes after each insert
+        // A cursor on the next row of the body, because the list of the children changes after each insert. The row of an editor
+        // that has the focus does not move, because it would lose the focus: the other rows go before it and after it.
+        const anchor = rows.find((row) => row.parentNode === tbody && editor.hasFocusIn(row));
         let next = tbody.firstChild;
         for (const row of rows) {
-            if (row === next) {
+            if (row === next || row === anchor) {
                 next = row.nextSibling;
             } else {
                 tbody.insertBefore(row, next);
@@ -1200,7 +1253,7 @@ export class View {
      * Remove a row from the table. If the row holds the open editor, detach the editor first: oneditordetach can take the
      * edit, else the editor saves. The row also leaves when a handler throws an error.
      */
-    private removeRow(row: ChildNode) {
+    removeRow(row: ChildNode) {
         const worksheet = this.worksheet;
 
         try {

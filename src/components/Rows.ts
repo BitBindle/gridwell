@@ -22,6 +22,9 @@ function getPositions(start: number, count: number) {
 export class Rows {
     readonly worksheet: Worksheet;
 
+    /** The errors of render functions during complete. */
+    private errors: Errors | null = null;
+
     /** The elements of the frozen rows, in their order. */
     private frozen: HTMLTableRowElement[] = [];
 
@@ -235,6 +238,8 @@ export class Rows {
                 row.classList.toggle('jss_frozen_last', row === last);
             }
         }
+        // The popup of an editor in a frozen row
+        this.worksheet.editor.placeNow();
     }
 
     /**
@@ -302,10 +307,64 @@ export class Rows {
         worksheet.records[j][i] = { element, x: i, y: j };
         const column = worksheet.options.columns?.[i];
         if (column && typeof column.render === 'function') {
-            column.render(element, value, parseInt(i), parseInt(j), worksheet, column);
-            keepOwnName(element);
+            this.runRender(() => {
+                column.render!(element, value, parseInt(i), parseInt(j), worksheet, column);
+                keepOwnName(element);
+            });
         }
         return element;
+    }
+
+    /**
+     * Make a change of cells. An error of a render function does not stop it: the first one goes on at the end. A change that is
+     * a part of another one leaves its errors to that one.
+     * @returns The result of the change.
+     */
+    complete<T>(change: () => T): T {
+        if (this.errors) {
+            return change();
+        }
+        const errors = new Errors();
+        this.errors = errors;
+        let result: T;
+        try {
+            // An error of an event handler stops the change, and goes on instead of the kept ones
+            result = change();
+        } finally {
+            this.errors = null;
+            // The change can have moved the cell of an open editor
+            this.worksheet.editor.placeSoon();
+        }
+        errors.throwFirst();
+        return result;
+    }
+
+    /**
+     * Call a function of the application, such as the handlers of an event or a function of a custom editor. It gets the errors
+     * of the methods that it calls, also during complete.
+     */
+    leave<T>(handlers: () => T): T {
+        const { errors } = this;
+        this.errors = null;
+        try {
+            return handlers();
+        } finally {
+            this.errors = errors;
+        }
+    }
+
+    /** Run a part of a change. During complete, an error goes on at the end of the change. */
+    keepError(part: () => void) {
+        if (this.errors) {
+            this.errors.run(part);
+        } else {
+            part();
+        }
+    }
+
+    /** Run the render function of a column. Its error does not stop the change, and it gets the errors of its own calls. */
+    runRender(render: () => void) {
+        this.keepError(() => this.leave(render));
     }
 
     /**
@@ -463,6 +522,16 @@ export class Rows {
      * @param spare - The rows are for minSpareRows: their record belongs to the change that needs them.
      */
     insert(mixed?: number | string | jspreadsheet.CellValue[], rowNumber?: number | string, insertBefore?: boolean | number, spare = false): false | undefined {
+        return this.complete(() => this.insertRows(mixed, rowNumber, insertBefore, spare));
+    }
+
+    /** insert, without the errors of the render functions. */
+    private insertRows(
+        mixed: number | string | jspreadsheet.CellValue[] | undefined,
+        rowNumber: number | string | undefined,
+        insertBefore: boolean | number | undefined,
+        spare: boolean
+    ): false | undefined {
         const worksheet = this.worksheet;
 
         // The application changes the rows of the row source mode, and calls resetRows
@@ -744,24 +813,24 @@ export class Rows {
             worksheet.view.results = results;
         }
 
+        let moved: HTMLTableRowElement | undefined;
+        let leaves = false;
         // With pagination, lazy loading or filters, the table body has only some rows. The row goes next to a neighbour
         // that the body shows, and leaves the body when it has none there.
         if (!ignoreDom && from !== to) {
-            const moved = worksheet.rows[to].element;
+            moved = worksheet.rows[to].element;
             const shown = worksheet.view.results || null;
             const k = shown ? shown.indexOf(to) : to;
             const next = k < 0 ? undefined : worksheet.rows[shown ? shown[k + 1] : to + 1]?.element;
             const previous = k < 1 ? undefined : worksheet.rows[shown ? shown[k - 1] : to - 1]?.element;
-            worksheet.editor.keepOpen(() => {
-                if (next?.parentNode === worksheet.tbody) {
-                    worksheet.tbody.insertBefore(moved, next);
-                } else if (previous?.parentNode === worksheet.tbody) {
-                    worksheet.tbody.insertBefore(moved, previous.nextSibling);
-                } else if (moved.parentNode === worksheet.tbody && !(k === 0 && shown?.length === 1)) {
-                    // The only row of a filter stays
-                    worksheet.tbody.removeChild(moved);
-                }
-            });
+            if (next?.parentNode === worksheet.tbody) {
+                worksheet.editor.moveNode(worksheet.tbody, moved, next);
+            } else if (previous?.parentNode === worksheet.tbody) {
+                worksheet.editor.moveNode(worksheet.tbody, moved, previous.nextElementSibling);
+            } else if (moved.parentNode === worksheet.tbody && !(k === 0 && shown?.length === 1)) {
+                // The only row of a filter stays
+                leaves = true;
+            }
         }
 
         // Keeping history of changes
@@ -783,10 +852,20 @@ export class Rows {
         // The page shows the rows of its positions again. The positions of the cells are up to date, for the editor of a
         // row that leaves the page.
         if (worksheet.options.pagination! > 0) {
-            errors.run(() => worksheet.view.refreshPage());
+            errors.run(() => worksheet.view.followEditor(() => worksheet.view.refreshPage()));
+        } else if (leaves) {
+            const { editor, view } = worksheet;
+            const { cell, opens } = editor;
+            // The editor closes first, because it stays in the table when it refuses
+            if (moved!.contains(cell)) {
+                errors.run(() => view.followEditor(() => editor.detach()));
+            }
+            if (!editor.isKept(cell, opens) || !moved!.contains(cell)) {
+                errors.run(() => view.removeRow(moved!));
+            }
         }
 
-        // A row that leaves the table body takes its editor with it. The positions of the cells are up to date.
+        // An editor in a cell that left the table body detaches. The positions of the cells are up to date.
         errors.run(() => worksheet.editor.settle());
         errors.throwFirst();
 
@@ -1139,6 +1218,7 @@ export class Rows {
 
             // Update corner position
             worksheet.selection.updateCorner();
+            worksheet.editor.placeSoon();
         }
     }
 
@@ -1180,6 +1260,7 @@ export class Rows {
 
         // A row inside the selected range gets the selection
         worksheet.selection.addRows(hidden);
+        worksheet.editor.placeSoon();
     }
 
     /**
@@ -1257,6 +1338,7 @@ export class Rows {
         if (worksheet.options.freezeColumns! > 0) {
             worksheet.columns.updateFreezePosition();
         }
+        worksheet.editor.placeSoon();
     }
 
     /**
@@ -1271,5 +1353,6 @@ export class Rows {
         if (worksheet.options.freezeColumns! > 0) {
             worksheet.columns.updateFreezePosition();
         }
+        worksheet.editor.placeSoon();
     }
 }

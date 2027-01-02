@@ -59,6 +59,11 @@ export class Pointer {
      * Helper function to copy data using the corner icon
      */
     fill(o: HTMLElement, d: HTMLElement) {
+        this.worksheet.rowManager.complete(() => this.fillAndRecord(o, d));
+    }
+
+    /** fill, without the errors of the render functions. */
+    private fillAndRecord(o: HTMLElement, d: HTMLElement) {
         const worksheet = this.worksheet;
         const records: HistoryCellChange[] = [];
         const step = { records };

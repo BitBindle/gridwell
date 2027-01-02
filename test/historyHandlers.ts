@@ -215,11 +215,11 @@ describe('The step of a value whose render function throws (issue #377)', () => 
         expect(worksheet.history.canUndo()).to.equal(false);
     });
 
-    it('takes back the values of a paste until the error', () => {
+    it('takes back all values of a paste', () => {
         const worksheet = loadRender();
         worksheet.updateSelectionFromCoords(0, 0, 0, 0);
         expect(() => worksheet.paste(0, 0, 'x\nE\ny')).to.throw('render');
-        expect(worksheet.getColumnData(0)).to.eql(['x', 'E', 'c', 'd']);
+        expect(worksheet.getColumnData(0)).to.eql(['x', 'E', 'y', 'd']);
         worksheet.undo();
         expect(worksheet.getColumnData(0)).to.eql(['a', 'b', 'c', 'd']);
     });
@@ -278,13 +278,16 @@ describe('The step of a value whose render function throws (issue #377)', () => 
         }
     });
 
-    it('adds no step when the render function throws for the value that the cell has', () => {
+    it('adds the same step as without an error for the value that the cell has', () => {
         const worksheet = jspreadsheet(root, { worksheets: [{ data: [['a']], columns: [{ render() {} }] }] })[0];
         worksheet.options.columns![0].render = () => {
             throw new Error('render');
         };
         expect(() => worksheet.setValue('A1', 'a')).to.throw('render');
-        expect(worksheet.history.records.length).to.equal(0);
+        const { length } = worksheet.history.records;
+        worksheet.options.columns![0].render = () => {};
+        worksheet.setValue('A1', 'a');
+        expect(worksheet.history.records.length).to.equal(length * 2);
     });
 });
 

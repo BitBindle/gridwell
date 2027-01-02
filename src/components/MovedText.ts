@@ -91,8 +91,10 @@ export class MovedText {
         // The text goes through the render of the first column, as createRecord does
         const column = columns?.[fromX];
         if (column && typeof column.render === 'function') {
-            column.render(element, value, fromX, fromY, worksheet, column);
-            keepOwnName(element, input ? getColumnNameFromId(first) : undefined);
+            worksheet.rowManager.runRender(() => {
+                column.render!(element, value, fromX, fromY, worksheet, column);
+                keepOwnName(element, input ? getColumnNameFromId(first) : undefined);
+            });
         }
     }
 

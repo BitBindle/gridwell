@@ -92,14 +92,14 @@ export class Worksheet {
     dispatch<E extends EventName>(event: E, ...args: Parameters<EventHandlers[E]>): ReturnType<EventHandlers[E]> | null {
         const spreadsheet = this.parent;
 
-        const ret = spreadsheet.callHandlers(this, event, args);
+        const ret = this.rowManager ? this.rowManager.leave(() => spreadsheet.callHandlers(this, event, args)) : spreadsheet.callHandlers(this, event, args);
 
         if (event === 'onafterchanges') {
             if (typeof spreadsheet.plugins === 'object') {
                 for (const plugin of Object.values(spreadsheet.plugins)) {
                     if (typeof plugin.persistence === 'function') {
                         // The changes of onafterchanges
-                        plugin.persistence(this, 'setValue', { data: args[1] as jspreadsheet.CellChange[] });
+                        this.rowManager.leave(() => plugin.persistence!(this, 'setValue', { data: args[1] as jspreadsheet.CellChange[] }));
                     }
                 }
             }
@@ -290,23 +290,23 @@ export class Worksheet {
     }
 
     moveRow(rowNumber: number, newPositionNumber: number) {
-        return this.rowManager.move(rowNumber, newPositionNumber);
+        return this.rowManager.complete(() => this.rowManager.move(rowNumber, newPositionNumber));
     }
 
     deleteRow(rowNumber?: number | string, numOfRows?: number | string) {
-        return this.rowManager.delete(rowNumber, numOfRows);
+        return this.rowManager.complete(() => this.rowManager.delete(rowNumber, numOfRows));
     }
 
     shiftRows(at: number, count: number, insert: boolean) {
-        return this.rowManager.shift(at, count, insert);
+        return this.rowManager.complete(() => this.rowManager.shift(at, count, insert));
     }
 
     hideRow(rowNumber: number | number[]) {
-        return this.rowManager.hide(rowNumber);
+        return this.rowManager.complete(() => this.rowManager.hide(rowNumber));
     }
 
     showRow(rowNumber: number | number[]) {
-        return this.rowManager.show(rowNumber);
+        return this.rowManager.complete(() => this.rowManager.show(rowNumber));
     }
 
     getRowData(rowNumber: number, processed?: boolean) {
@@ -314,7 +314,7 @@ export class Worksheet {
     }
 
     setRowData(rowNumber: number, data: (jspreadsheet.CellValue | null)[], force?: boolean) {
-        return this.rowManager.setData(rowNumber, data, force);
+        return this.rowManager.complete(() => this.rowManager.setData(rowNumber, data, force));
     }
 
     getHeight(row?: undefined): string[];
@@ -332,23 +332,23 @@ export class Worksheet {
     }
 
     setMerge(cellName?: string, colspan?: number, rowspan?: number) {
-        return this.merges.set(cellName, colspan, rowspan);
+        return this.rowManager.complete(() => this.merges.set(cellName, colspan, rowspan));
     }
 
     destroyMerge() {
-        return this.merges.destroy();
+        return this.rowManager.complete(() => this.merges.destroy());
     }
 
     replaceMerges(merges: Record<string, [number, number]>) {
-        return this.merges.replace(merges);
+        return this.rowManager.complete(() => this.merges.replace(merges));
     }
 
     removeMerge(cellName: string, data?: jspreadsheet.CellValue[]) {
-        return this.merges.remove(cellName, data);
+        return this.rowManager.complete(() => this.merges.remove(cellName, data));
     }
 
     search(query: string) {
-        return this.view.search(query);
+        return this.rowManager.complete(() => this.view.search(query));
     }
 
     resetSearch() {
@@ -380,11 +380,11 @@ export class Worksheet {
         forceOverwrite?: boolean,
         ignoreHistoryAndEvents?: boolean
     ) {
-        return this.styles.set(cell, property, value, forceOverwrite, ignoreHistoryAndEvents);
+        return this.rowManager.complete(() => this.styles.set(cell, property, value, forceOverwrite, ignoreHistoryAndEvents));
     }
 
     resetStyle(o: Record<string, string | string[]>, ignoreHistoryAndEvents?: boolean) {
-        return this.styles.reset(o, ignoreHistoryAndEvents);
+        return this.rowManager.complete(() => this.styles.reset(o, ignoreHistoryAndEvents));
     }
 
     insertColumn(
@@ -397,15 +397,15 @@ export class Worksheet {
     }
 
     moveColumn(o: number, d: number) {
-        return this.columns.move(o, d);
+        return this.rowManager.complete(() => this.columns.move(o, d));
     }
 
     deleteColumn(columnNumber?: number | string, numOfColumns?: number | string) {
-        return this.columns.delete(columnNumber, numOfColumns);
+        return this.rowManager.complete(() => this.columns.delete(columnNumber, numOfColumns));
     }
 
     shiftColumns(at: number, count: number, insert: boolean) {
-        return this.columns.shift(at, count, insert);
+        return this.rowManager.complete(() => this.columns.shift(at, count, insert));
     }
 
     getColumnData(columnNumber: number, processed?: boolean) {
@@ -413,7 +413,7 @@ export class Worksheet {
     }
 
     setColumnData(colNumber: number, data: (jspreadsheet.CellValue | null)[], force?: boolean) {
-        return this.columns.setData(colNumber, data, force);
+        return this.rowManager.complete(() => this.columns.setData(colNumber, data, force));
     }
 
     whichPage(row: number) {
@@ -421,7 +421,7 @@ export class Worksheet {
     }
 
     page(pageNumber: number) {
-        return this.view.page(pageNumber);
+        return this.rowManager.complete(() => this.view.page(pageNumber));
     }
 
     download(includeHeaders?: boolean, processed?: boolean) {
@@ -439,7 +439,7 @@ export class Worksheet {
     }
 
     orderBy(column: number, order?: 0 | 1) {
-        return this.view.orderBy(column, order);
+        return this.rowManager.complete(() => this.view.orderBy(column, order));
     }
 
     undo() {
@@ -479,11 +479,11 @@ export class Worksheet {
     }
 
     showColumn(colNumber: number | number[]) {
-        return this.columns.show(colNumber);
+        return this.rowManager.complete(() => this.columns.show(colNumber));
     }
 
     hideColumn(colNumber: number | number[]) {
-        return this.columns.hide(colNumber);
+        return this.rowManager.complete(() => this.columns.hide(colNumber));
     }
 
     showIndex() {
@@ -551,24 +551,26 @@ export class Worksheet {
     }
 
     refreshRows(from: number, to: number) {
-        this.rowSource?.refreshRows(from, to);
+        this.rowManager.complete(() => this.rowSource?.refreshRows(from, to));
     }
 
     resetRows(options?: Parameters<RowSource['reset']>[0]) {
-        return this.rowSource ? this.rowSource.reset(options) : [];
+        return this.rowManager.complete(() => this.rowSource?.reset(options) ?? []);
     }
 
     renderRows() {
-        this.rowSource?.render();
-        this.rowSource?.columns?.render();
+        this.rowManager.complete(() => {
+            this.rowSource?.render();
+            this.rowSource?.columns?.render();
+        });
     }
 
     scrollToRow(y: number, toBottom?: boolean) {
-        this.rowSource?.scrollToRow(y, toBottom);
+        this.rowManager.complete(() => this.rowSource?.scrollToRow(y, toBottom));
     }
 
     fitRows(rows: number[]) {
-        this.rowSource?.fitRows(rows);
+        this.rowManager.complete(() => this.rowSource?.fitRows(rows));
     }
 
     columnWindow(): [number, number] | null {
@@ -576,11 +578,11 @@ export class Worksheet {
     }
 
     scrollToColumn(x: number) {
-        this.rowSource?.columns?.scrollToColumn(x);
+        this.rowManager.complete(() => this.rowSource?.columns?.scrollToColumn(x));
     }
 
     refreshColumns() {
-        this.rowSource?.columns?.refresh();
+        this.rowManager.complete(() => this.rowSource?.columns?.refresh());
     }
 
     isSelected(x: number, y: number) {
@@ -591,7 +593,7 @@ export class Worksheet {
      * Change the number of frozen rows and frozen columns. Undefined keeps the current number.
      */
     setFreeze(rows?: number, columns?: number) {
-        this.rowManager.setFreeze(rows, columns);
+        this.rowManager.complete(() => this.rowManager.setFreeze(rows, columns));
     }
 
     setReadOnly(cell: string | HTMLElement, state: boolean) {
