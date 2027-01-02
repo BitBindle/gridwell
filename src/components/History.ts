@@ -1,3 +1,4 @@
+import { Errors } from '../utils/errors.js';
 import { askConfirm } from '../utils/dialogs.js';
 import { translate } from '../utils/dictionary.js';
 import { freeRadios, shiftRecords, type Shift } from '../utils/historyShift.js';
@@ -1063,10 +1064,12 @@ export class History {
         // the undo. The redo of an insert moves the references of its formulas, as the insert did. The redo of a delete
         // gives the references to the deleted cells #REF! again, and its undo gives the formulas their texts again.
         const deletes = historyRecord.action === 'deleteRow';
+        const errors = new Errors();
         worksheet.formulas.updateTableReferences(
             type === 1
                 ? { removed: { axis: 1, index: rowIndex, count: historyRecord.numOfRows, refErrors: deletes } }
-                : { inserted: { axis: 1, index: rowIndex, count: historyRecord.numOfRows, keepTexts: deletes } }
+                : { inserted: { axis: 1, index: rowIndex, count: historyRecord.numOfRows, keepTexts: deletes } },
+            errors
         );
         let radios: CellRecord[] = [];
         if (historyRecord.unchecked) {
@@ -1088,20 +1091,18 @@ export class History {
         // Respect pagination. An undo of an insert can remove the current page. The positions of the cells are up to date,
         // for the editor of a row that leaves the page.
         if (worksheet.options.pagination! > 0) {
-            worksheet.view.refreshPage();
+            errors.run(() => worksheet.view.refreshPage());
         } else if (removedAttached && worksheet.options.lazyLoading === true) {
             // Lazy loading keeps a page of rows in the table body, so a redo or an undo that removes rows in it fills it again
-            worksheet.view.fillAfterDelete(rowIndex);
+            errors.run(() => worksheet.view.fillAfterDelete(rowIndex));
         }
 
         // At the end, because a render function can throw an error
-        try {
-            worksheet.cells.showCells(radios);
-        } finally {
-            if (type === 0) {
-                this.showStale(historyRecord.rowRecords);
-            }
+        errors.run(() => worksheet.cells.showCells(radios));
+        if (type === 0) {
+            errors.run(() => this.showStale(historyRecord.rowRecords));
         }
+        errors.throwFirst();
     }
 
     /**
