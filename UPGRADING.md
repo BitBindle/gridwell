@@ -1174,7 +1174,7 @@ when `closeEditor` scrolls its cell out of the window.
 The input of a custom editor now loses the focus after `closeEditor` and before the save. So a change that a handler of its blur
 makes is complete before `onbeforechange` of the save. Before, the blur came between `onbeforechange` and `onchange`, when
 `updateCell` replaced the input. When `onbeforechange` cancels the save of a custom editor, the cell shows its old value again.
-Before, it kept the input.
+Before, it kept the input. Content that the handler writes in the cell stays.
 
 `deleteColumn` of all columns now keeps the last one and logs a message, as `deleteRow` does without `allowDeletingAllRows`.
 Before, it deleted all columns. The last column stays also when it is hidden. `onbeforedeletecolumn` and `ondeletecolumn` get only

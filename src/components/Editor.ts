@@ -367,6 +367,24 @@ export class Editor {
     }
 
     /**
+     * Put the content of a cell back after onbeforechange canceled the save of a custom editor. What the handler wrote in the cell
+     * stays, as in the cell of a built-in editor.
+     * @param nodes - The content of the cell before the event.
+     * @param restore - Puts the content back.
+     */
+    private restoreCanceled(cell: HTMLTableCellElement, nodes: ChildNode[], restore: () => void) {
+        const current = Array.from(cell.childNodes);
+        const first = current.findIndex((node) => nodes.includes(node));
+        // The handler replaced the content
+        if (first < 0 && (nodes.length || current.length)) {
+            return;
+        }
+        restore();
+        cell.prepend(...current.slice(0, Math.max(first, 0)));
+        cell.append(...current.slice(first).filter((node) => !nodes.includes(node)));
+    }
+
+    /**
      * End the edit of a cell. A handler of the save can have opened another editor already, which stays.
      * @param opens - The number of the edit.
      */
@@ -1145,6 +1163,7 @@ export class Editor {
                 const isCustom = column && typeof column.type === 'object';
                 const outer = this.target;
                 const target = { cell, isShown: false };
+                const nodes = Array.from(cell.childNodes);
                 this.target = target;
                 try {
                     worksheet.history.save(() => worksheet.setValue(cell, newValue));
@@ -1158,14 +1177,16 @@ export class Editor {
                     this.target = outer;
                     // onbeforechange can cancel the change, throw an error or delete the cell, before the cell of a custom type
                     // gets its content back. It can also have opened the editor of the cell again. A cell that a merged range
-                    // covers since has an empty value.
-                    if (isCustom && record && !worksheet.rowSource && (this.cell !== cell || this.opens === opens)) {
+                    // covers since has an empty value. In the row source mode, a cell that left the table does not come back.
+                    if (isCustom && record && (this.cell !== cell || this.opens === opens)) {
                         const isThere = this.getRecord(cell) === record;
                         const isCovered = !isThere && worksheet.records[record.y]?.[record.x] === record;
-                        if (isCovered || (!isThere && !target.isShown)) {
+                        if (isThere) {
+                            if (!target.isShown) {
+                                this.restoreCanceled(cell, nodes, () => this.restore(cell, record.x, record.y, column, html));
+                            }
+                        } else if (!worksheet.rowSource && (isCovered || !target.isShown)) {
                             this.restoreDeleted(cell, record, html);
-                        } else if (!target.isShown) {
-                            this.restore(cell, record.x, record.y, column, html);
                         }
                     }
                 }

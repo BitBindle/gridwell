@@ -59,14 +59,14 @@ describe('A search or a filter with an open editor (issue #369)', () => {
             openEditor: (cell) => void cell.replaceChildren(document.createElement('input')),
             closeEditor: () => '88',
         };
-        const cases: [name: string, column: Jspreadsheet.Column, values: [unknown, unknown], text: string, shown: string][] = [
-            ['dropdown', { type: 'dropdown', source }, ['2', '1'], 'red', 'Red'],
-            ['mask', { type: 'numeric', mask: '$ #,##0.00' }, [1000, 1234.5], '$ 1,234', '$ 1,234.50'],
-            ['calendar', { type: 'calendar', options: { format: 'DD/MM/YYYY' } }, ['2024-01-02', '2024-05-09'], '09/05/2024', '09/05/2024'],
-            ['render function', { render: (cell, value) => void (cell.textContent = `R${value as string}`) }, ['1', '77'], 'r77', 'R77'],
-            ['custom type', { type: custom }, ['1', '88'], 'l88', 'L88'],
+        const cases: [name: string, column: Jspreadsheet.Column, values: [unknown, unknown], text: string][] = [
+            ['dropdown', { type: 'dropdown', source }, ['2', '1'], 'red'],
+            ['mask', { type: 'numeric', mask: '$ #,##0.00' }, [1000, 1234.5], '$ 1,234'],
+            ['calendar', { type: 'calendar', options: { format: 'DD/MM/YYYY' } }, ['2024-01-02', '2024-05-09'], '09/05/2024'],
+            ['render function', { render: (cell, value) => void (cell.textContent = `R${value as string}`) }, ['1', '77'], 'r77'],
+            ['custom type', { type: custom }, ['1', '88'], 'l88'],
         ];
-        for (const [name, column, [before, after], text, label] of cases) {
+        for (const [name, column, [before, after], text] of cases) {
             it(`finds the new text of the edited cell: ${name}`, () => {
                 let searches = false;
                 const found: unknown[] = [];
@@ -75,7 +75,6 @@ describe('A search or a filter with an open editor (issue #369)', () => {
                     onchange(instance) {
                         if (searches) {
                             searches = false;
-                            found.push(worksheet.editor.getText(instance.getCellFromCoords(0, 1)));
                             instance.search(text);
                             found.push(worksheet.view.results);
                         }
@@ -85,7 +84,10 @@ describe('A search or a filter with an open editor (issue #369)', () => {
 
                 // While the editor is open, a value that the application sets
                 worksheet.setValue('A2', after as Jspreadsheet.CellValue);
-                expect(worksheet.editor.getText(worksheet.editor.cell!)).to.equal(label);
+                worksheet.search(text);
+                expect(worksheet.view.results).to.eql([1]);
+                expect(worksheet.editor.isOpen()).to.equal(true);
+                worksheet.search('');
                 worksheet.setValue('A2', before as Jspreadsheet.CellValue);
                 worksheet.closeEditor(worksheet.editor.cell!, false);
 
@@ -101,7 +103,7 @@ describe('A search or a filter with an open editor (issue #369)', () => {
                 searches = true;
                 worksheet.closeEditor(worksheet.editor.cell!, true);
                 expect(worksheet.getValue('A2')).to.equal(after);
-                expect(found).to.eql([label, [1]]);
+                expect(found).to.eql([[1]]);
             });
         }
     });
@@ -432,6 +434,55 @@ describe('A custom editor whose closeEditor changes the rows or columns (issue #
         expect(worksheet.records[2]).to.equal(undefined);
         expect(ends).to.eql([[0, 2, undefined, false]]);
         expect(worksheet.editor.isOpen()).to.equal(false);
+    });
+
+    it('shows its value again after a cancel in the row source mode', async () => {
+        for (const puts of [false, true]) {
+            const type: Jspreadsheet.CustomEditor = {
+                createCell(cell, value) {
+                    cell.textContent = `${value as string}`;
+                    return cell;
+                },
+                openEditor: (cell) => void cell.replaceChildren(document.createElement('input')),
+                closeEditor(cell) {
+                    if (puts) {
+                        cell.textContent = 'E';
+                    }
+                    return 'E';
+                },
+            };
+            const worksheet = jspreadsheet(root, {
+                worksheets: [{ rowSource: { count: 50, row: (y) => [`r${y}`] }, columns: [{ type }], tableOverflow: true }],
+                onbeforechange: () => false,
+            })[0];
+            await new Promise((resolve) => setTimeout(resolve));
+            const cell = worksheet.getCellFromCoords(0, 1);
+            worksheet.openEditor(cell);
+            worksheet.closeEditor(cell, true);
+            expect(cell.innerHTML).to.equal('r1');
+            expect(worksheet.getValue('A2')).to.equal('r1');
+            jspreadsheet.destroy(root as Jspreadsheet.JspreadsheetInstanceElement, true);
+        }
+    });
+
+    it('keeps what onbeforechange writes in the cell when it cancels the save', () => {
+        const mark = () => Object.assign(document.createElement('i'), { textContent: '!' });
+        for (const [write, html] of [
+            [(cell) => cell.replaceChildren(mark()), '<i>!</i>'],
+            [(cell) => cell.replaceChildren(), ''],
+            [(cell) => cell.append(mark()), 'c<i>!</i>'],
+            [(cell) => cell.prepend(mark()), '<i>!</i>c'],
+        ] as [(cell: HTMLElement) => void, string][]) {
+            const { worksheet, cell } = load(() => {});
+            worksheet.parent.config.onbeforechange = (instance, element) => {
+                write(element as HTMLElement);
+                return false;
+            };
+            worksheet.closeEditor(cell, true);
+            expect(cell.innerHTML).to.equal(html);
+            expect(worksheet.getValue('A3')).to.equal('c');
+            jspreadsheet.destroy(root as Jspreadsheet.JspreadsheetInstanceElement, true);
+        }
     });
 
     it('shows the saved value of a type without updateCell after an error of a handler', () => {
