@@ -934,7 +934,12 @@ export class History {
         });
     }
 
-    /** Show the values of the cells that a redo of an insert gave back. The cells keep their elements, with all that is set on them. */
+    /** Note a deleted cell that does not show its value. The undo of the delete shows it. */
+    noteChanged(cell: CellRecord) {
+        this.stale.add(cell);
+    }
+
+    /** Show the values of the cells that a redo of an insert gave back, and the ones of noteChanged. The cells keep their elements, with all that is set on them. */
     private showStale(cells: CellRecord[][]) {
         const { formulas, records } = this.worksheet;
         // A handler of a save can have removed a cell again
