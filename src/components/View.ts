@@ -5,6 +5,7 @@ import libraryBase from '../utils/libraryBase.js';
 import type jspreadsheet from '../jspreadsheet';
 import type { CellValue } from '../jspreadsheet';
 import type { Worksheet } from '../types/internal';
+import { Errors } from '../utils/errors.js';
 import { askConfirm } from '../utils/dialogs.js';
 import { applyZoom, toScreen, zoomOf } from '../utils/zoom.js';
 
@@ -23,6 +24,29 @@ function anchorRow(tbody: HTMLTableSectionElement, last: boolean, frozen: number
         }
     }
     return null;
+}
+
+/** Whether two lists have the same items in the same order. */
+function isSame(a: ArrayLike<unknown>, b: ArrayLike<unknown>) {
+    return a.length === b.length && Array.from(a).every((item, k) => item === b[k]);
+}
+
+/** The filters, and the cells of the filters with their texts. */
+interface FilterState {
+    filters: View['filters'];
+    cells: Element[];
+    texts: (string | null)[];
+}
+
+/** What the worksheet shows before a search or a filter. */
+interface ViewState extends FilterState {
+    results: number[] | null;
+    page: number;
+    rows: Worksheet['rows'];
+    /** The display of each row. */
+    displays: string[];
+    /** The rows in the table body. */
+    body: Element[];
 }
 
 /**
@@ -53,6 +77,9 @@ export class View {
     /** Close the open list of a filter without a change of the filter. Null while no list is open. */
     private closeList: (() => void) | null = null;
 
+    /** How often showRows put rows in the table body. A change shows that a handler of a save showed other rows. */
+    private shows = 0;
+
     /** The scroll position after the last check or load of the lazy loading. A change of it gives the direction of a scroll. */
     private lazyScrollTop = 0;
 
@@ -69,16 +96,29 @@ export class View {
      */
     search(query: string) {
         const worksheet = this.worksheet;
+        const errors = new Errors();
+        let keep: (() => void) | undefined;
 
         // Reset any filter
         if (worksheet.options.filters) {
-            this.resetFilters();
+            // An open list gives its cell the text of the filter back
+            this.closeList?.();
+            const before = this.getState();
+            keep = () => void this.giveBack(before);
+            this.resetFiltersFirst(errors);
+            // A handler of the save of the editor can load the worksheet again. Then the search finds rows of the new data.
+            if (worksheet.view !== this) {
+                errors.run(() => worksheet.view.search(query));
+                errors.throwFirst();
+                return;
+            }
             // A handler of the save of the editor can have started another search, which stays
             if (!query && this.results) {
                 if (this.filters.some((filter) => filter?.length)) {
                     // A filter, and the text of the old search is gone
                     worksheet.searchInput.value = '';
                 }
+                errors.throwFirst();
                 return;
             }
         }
@@ -86,9 +126,7 @@ export class View {
         // Reset selection
         worksheet.resetSelection();
 
-        // Total of results
-        worksheet.view.pageNumber = 0;
-        worksheet.view.results = [];
+        let results: number[] | null = null;
 
         if (worksheet.searchInput.value !== (query || '')) {
             worksheet.searchInput.value = query || '';
@@ -112,16 +150,7 @@ export class View {
                 return false;
             }
 
-            /**
-             * Result
-             * @param k - The row.
-             */
-            function addToResult(k: number) {
-                if (!worksheet.view.results!.includes(k)) {
-                    worksheet.view.results!.push(k);
-                }
-            }
-
+            const found = new Set<number>();
             let parsedQuery: string | RegExp = query.replace(/[-[\]{}()*+?.,\\^$|#\s]/g, '\\$&');
             parsedQuery = new RegExp(parsedQuery, 'i');
 
@@ -134,21 +163,20 @@ export class View {
                         for (const cellName of rows) {
                             const row = getIdFromColumnName(cellName);
                             for (let j = 0; j < worksheet.options.mergeCells![cellName][1]; j++) {
-                                addToResult(row[1] + j);
+                                found.add(row[1] + j);
                             }
                         }
                     } else {
                         // Normal row found
-                        addToResult(k);
+                        found.add(k);
                     }
                 }
             });
-            worksheet.view.results.sort((a, b) => a - b);
-        } else {
-            worksheet.view.results = null;
+            results = [...found].sort((a, b) => a - b);
         }
 
-        this.updateResult();
+        errors.run(() => this.showResults(results, keep));
+        errors.throwFirst();
     }
 
     /**
@@ -247,11 +275,42 @@ export class View {
                     this.closeList = null;
                     // An insert or a delete can have moved the column since the list opened
                     const x = Number(filterCell.getAttribute('data-x'));
-                    worksheet.view.resetFilters();
-                    worksheet.view.filters[x] = dropdown.getValue(true);
-                    restore(dropdown.getText());
-                    worksheet.view.closeFilter(x);
+                    const errors = new Errors();
+                    const before = this.getState();
+                    try {
+                        this.resetFiltersFirst(errors);
+                    } catch (error) {
+                        // The error keeps an editor open, so the filters stay as they were
+                        restore(previous);
+                        throw error;
+                    }
+                    const values = dropdown.getValue(true);
+                    const text = dropdown.getText();
+                    restore(text);
+                    const { view } = worksheet;
+                    if (view === this) {
+                        this.filters[x] = values;
+                        errors.run(() =>
+                            this.applyFilter(x, false, () => {
+                                if (this.giveBack(before)) {
+                                    restore(previous);
+                                } else if (!this.results) {
+                                    this.filters[x] = null;
+                                    restore('\u00a0');
+                                }
+                            })
+                        );
+                    } else {
+                        // A handler of the save of the editor loaded the worksheet again. Then the filter is for the new data.
+                        const cell = worksheet.filter?.children[x + 1];
+                        if (cell) {
+                            view.filters[x] = values;
+                            cell.textContent = text;
+                            errors.run(() => view.closeFilter(x));
+                        }
+                    }
                     worksheet.selection.refresh();
+                    errors.throwFirst();
                 },
                 // Escape leaves the filters as they were
                 oncancel: () => {
@@ -277,8 +336,9 @@ export class View {
      * Show the rows that a filter chooses. Without a match, all rows show.
      * @param columnId - The column of the filter. Without it, the last column with a filter.
      * @param keepEmpty - Show no row without a match.
+     * @param keep - Runs when an error keeps the editor open, after the rows from before are back.
      */
-    private applyFilter(columnId?: number, keepEmpty = false) {
+    private applyFilter(columnId?: number, keepEmpty = false, keep?: () => void) {
         const worksheet = this.worksheet;
 
         if (!columnId) {
@@ -304,28 +364,125 @@ export class View {
         const query = worksheet.view.filters[columnId!];
         // An application can call this without a filter
         if (!query) {
-            this.updateResult();
+            this.showResults(this.results, keep);
             return;
         }
-        worksheet.view.results = [];
+        const results: number[] = [];
         for (let j = 0; j < worksheet.options.data.length; j++) {
             if (search(query, columnId!, j)) {
-                worksheet.view.results.push(j);
+                results.push(j);
             }
         }
-        if (!worksheet.view.results.length && !keepEmpty) {
-            worksheet.view.results = null;
-        }
+        this.showResults(results.length || keepEmpty ? results : null, keep);
+    }
 
-        this.updateResult();
+    /**
+     * Reset the filters before a search or a new filter, which goes on when a handler of the save of the editor throws an error.
+     * It does not when the error keeps the editor open, so that the row of the editor stays in the table.
+     */
+    private resetFiltersFirst(errors: Errors) {
+        let isKept = false;
+        try {
+            this.removeFilters(() => {
+                isKept = true;
+            });
+        } catch (error) {
+            if (isKept) {
+                throw error;
+            }
+            errors.keep(error);
+        }
     }
 
     resetFilters() {
-        const worksheet = this.worksheet;
+        this.removeFilters();
+    }
 
+    /**
+     * Remove the filters, and show all rows.
+     * @param keep - Runs when an error keeps the editor open, after the rows and the filters from before are back.
+     */
+    private removeFilters(keep?: () => void) {
+        // An open list gives its cell the text of the filter back
+        this.closeList?.();
+        const { results } = this;
+        const filters = this.getFilterState();
         this.clearFilters();
-        worksheet.view.results = null;
-        this.updateResult();
+        this.showResults(null, () => {
+            // The filters stay with their rows
+            if (this.results === results) {
+                this.giveFiltersBack(filters);
+            }
+            keep?.();
+        });
+    }
+
+    /** The filters and their texts, for giveFiltersBack. */
+    private getFilterState(): FilterState {
+        const cells = Array.from(this.worksheet.filter?.children ?? []);
+        return { filters: [...this.filters], cells, texts: cells.map(({ textContent }) => textContent) };
+    }
+
+    /** What the worksheet shows, for giveBack. */
+    private getState(): ViewState {
+        const { rows, tbody } = this.worksheet;
+        return {
+            ...this.getFilterState(),
+            results: this.results,
+            page: this.pageNumber,
+            rows: [...rows],
+            displays: rows.map(({ element }) => element.style.display),
+            body: Array.from(tbody.children),
+        };
+    }
+
+    /** Give the filters and their texts back, unless a handler changed the columns. */
+    private giveFiltersBack({ filters, cells, texts }: FilterState) {
+        if (isSame(this.worksheet.filter?.children ?? [], cells)) {
+            this.filters = filters;
+            for (const [k, cell] of cells.entries()) {
+                cell.textContent = texts[k];
+            }
+        }
+    }
+
+    /**
+     * Show the rows from before a search or a filter again. The reset of the old filter worked, but then an error kept the
+     * editor open.
+     * @returns False when all rows stay, because a handler changed the rows or started a search, or because the rows from
+     * before do not have the editor.
+     */
+    private giveBack(before: ViewState) {
+        const { worksheet } = this;
+        const { editor, merges, options, rows, selection, tbody } = worksheet;
+        if (this.results || !isSame(rows, before.rows) || !before.body.includes(editor.cell!.parentNode as Element)) {
+            return false;
+        }
+        const attached = options.lazyLoading === true ? this.attachedRows() : null;
+        this.giveFiltersBack(before);
+        this.results = before.results;
+        this.pageNumber = before.page;
+        for (const [j, { element }] of rows.entries()) {
+            // The reset showed all rows, so a handler hid the others
+            if (element.style.display === '') {
+                element.style.display = before.displays[j];
+            }
+        }
+        this.placeRows(before.body);
+        merges.place();
+        selection.updateTabStop();
+        if (options.pagination! > 0) {
+            this.updatePagination();
+        }
+        selection.updateCorner();
+        // The reset told the application that all rows show
+        if (before.results) {
+            worksheet.dispatch('onupdateresult', worksheet, before.results);
+        }
+        if (attached) {
+            this.attached(attached);
+        }
+        return true;
     }
 
     /** Remove the filters and their texts, and close an open list. The rows that show stay as they are. */
@@ -457,27 +614,30 @@ export class View {
         const last = pageNumber == null || pageNumber === -1;
 
         // The rows of the page. An open editor in a row that leaves the page detaches.
-        this.showRows(() => {
-            // A handler of its save can delete the rows of the page, or show another page
-            if (last) {
-                pageNumber = Math.max(0, this.countPages() - 1);
-            } else {
-                pageNumber = Math.max(0, Math.min(pageNumber, this.countPages() - 1));
+        this.showRows(
+            () => {
+                // A handler of its save can delete the rows of the page, or show another page
+                if (last) {
+                    pageNumber = Math.max(0, this.countPages() - 1);
+                } else {
+                    pageNumber = Math.max(0, Math.min(pageNumber, this.countPages() - 1));
+                }
+                worksheet.view.pageNumber = pageNumber;
+                return this.getShownRows(pageNumber * quantityPerPage, pageNumber * quantityPerPage + quantityPerPage);
+            },
+            () => {
+                // The tab stop of the grid can be in a row of the old page
+                worksheet.selection.updateTabStop();
+
+                this.updatePagination();
+
+                // Update corner position
+                worksheet.selection.updateCorner();
+
+                // Events. setData sets the page number of a worksheet with pagination.
+                worksheet.dispatch('onchangepage', worksheet, pageNumber, oldPage, worksheet.options.pagination!);
             }
-            worksheet.view.pageNumber = pageNumber;
-            return this.getShownRows(pageNumber * quantityPerPage, pageNumber * quantityPerPage + quantityPerPage);
-        });
-
-        // The tab stop of the grid can be in a row of the old page
-        worksheet.selection.updateTabStop();
-
-        this.updatePagination();
-
-        // Update corner position
-        worksheet.selection.updateCorner();
-
-        // Events. setData sets the page number of a worksheet with pagination.
-        worksheet.dispatch('onchangepage', worksheet, pageNumber, oldPage, worksheet.options.pagination!);
+        );
     }
 
     /**
@@ -564,49 +724,76 @@ export class View {
     }
 
     updateResult() {
+        return this.showResults(this.results);
+    }
+
+    /**
+     * Show the rows of a search or a filter. When an error keeps the editor open, the rows from before stay.
+     * @param results - The positions of the rows, or null for all rows.
+     * @param keep - Runs when an error keeps the editor open, after the rows from before are back.
+     */
+    private showResults(results: number[] | null, keep?: () => void) {
         const worksheet = this.worksheet;
+        const old = { results: this.results, rows: [...worksheet.rows] };
+        this.results = results;
         const before = worksheet.options.lazyLoading === true ? this.attachedRows() : null;
 
         let total = 0;
         // The rows that got their display, so that the second run keeps a display that a handler of the save sets
-        const displays = new Map<HTMLElement, string>();
+        const displays = new Map<HTMLElement, { old: string; now: string }>();
         // The first page of the results goes in the table. An open editor in a row that leaves detaches.
-        this.showRows(() => {
-            this.pageNumber = 0;
-            const { lazyLoading, pagination } = worksheet.options;
-            total = lazyLoading === true ? 100 : pagination! > 0 ? pagination! : (worksheet.view.results ?? worksheet.rows).length;
-            const shown = worksheet.view.results ? new Set(worksheet.view.results) : null;
-            const wanted: HTMLTableRowElement[] = [];
-            for (let j = 0; j < worksheet.rows.length; j++) {
-                const { element } = worksheet.rows[j];
-                const shows = !shown || shown.has(j);
-                if (shows && wanted.length < total) {
-                    wanted.push(element);
+        this.showRows(
+            () => {
+                this.pageNumber = 0;
+                const { lazyLoading, pagination } = worksheet.options;
+                total = lazyLoading === true ? 100 : pagination! > 0 ? pagination! : (worksheet.view.results ?? worksheet.rows).length;
+                const shown = worksheet.view.results ? new Set(worksheet.view.results) : null;
+                const wanted: HTMLTableRowElement[] = [];
+                for (let j = 0; j < worksheet.rows.length; j++) {
+                    const { element } = worksheet.rows[j];
+                    const shows = !shown || shown.has(j);
+                    if (shows && wanted.length < total) {
+                        wanted.push(element);
+                    }
+                    const display = shows ? '' : 'none';
+                    const last = displays.get(element);
+                    if (last?.now !== display) {
+                        displays.set(element, { old: last ? last.old : element.style.display, now: display });
+                        element.style.display = display;
+                    }
                 }
-                const display = shows ? '' : 'none';
-                if (displays.get(element) !== display) {
-                    displays.set(element, display);
-                    element.style.display = display;
+                return wanted;
+            },
+            () => {
+                // The tab stop of the grid can be in a row that is not in the results
+                worksheet.selection.updateTabStop();
+
+                // Update pagination
+                if (worksheet.options.pagination! > 0) {
+                    this.updatePagination();
                 }
+
+                worksheet.selection.updateCorner();
+
+                worksheet.dispatch('onupdateresult', worksheet, worksheet.view.results);
+
+                if (before) {
+                    this.attached(before);
+                }
+            },
+            () => {
+                // A handler can have changed the rows or the results before its error
+                if (this.results === results && isSame(worksheet.rows, old.rows)) {
+                    this.results = old.results;
+                    for (const [element, display] of displays) {
+                        if (element.style.display === display.now) {
+                            element.style.display = display.old;
+                        }
+                    }
+                }
+                keep?.();
             }
-            return wanted;
-        });
-
-        // The tab stop of the grid can be in a row that is not in the results
-        worksheet.selection.updateTabStop();
-
-        // Update pagination
-        if (worksheet.options.pagination! > 0) {
-            this.updatePagination();
-        }
-
-        worksheet.selection.updateCorner();
-
-        worksheet.dispatch('onupdateresult', worksheet, worksheet.view.results);
-
-        if (before) {
-            this.attached(before);
-        }
+        );
 
         return total;
     }
@@ -662,29 +849,43 @@ export class View {
         worksheet.rows = rowObjects;
         worksheet.editor.sortRows(rows);
 
-        // Update references
-        worksheet.formulas.updateTableReferences();
+        // Update references. A frozen row that leaves the table can save an editor.
+        const errors = new Errors();
+        worksheet.formulas.updateTableReferences({}, errors);
         worksheet.history.readyMerges();
+        errors.run(() => this.showOrder(rows));
+        errors.throwFirst();
+    }
+
+    /**
+     * Show the rows of the results or of the first page after a sort.
+     * @param rows - The old row of each row.
+     */
+    private showOrder(rows: number[]) {
+        const worksheet = this.worksheet;
+
+        // A handler of the save of an editor can load the worksheet again
+        if (worksheet.view !== this) {
+            return;
+        }
 
         // Redo search
-        if (worksheet.view.results) {
+        if (this.results) {
+            // The rows that show until then, at their new positions
+            const shown = new Set(this.results);
+            this.results = rows.flatMap((row, j) => (shown.has(row) ? [j] : []));
             // A filter after a search leaves the text of the search in its input
             if (this.filters.some((filter) => filter?.length)) {
                 // When a delete removed all its rows, the filter still shows none
-                this.applyFilter(undefined, !worksheet.view.results.length);
+                this.applyFilter(undefined, !this.results.length);
             } else if (worksheet.searchInput.value) {
                 worksheet.search(worksheet.searchInput.value);
             } else {
                 // The application emptied the input of the search without a new search, so the same rows stay
-                const shown = new Set(this.results);
-                this.results = rows.flatMap((row, j) => (shown.has(row) ? [j] : []));
                 this.updateResult();
             }
         } else {
             // Create page
-            worksheet.view.results = null;
-            worksheet.view.pageNumber = 0;
-
             if (worksheet.options.pagination! > 0) {
                 worksheet.page(0);
             } else if (worksheet.options.lazyLoading === true) {
@@ -841,6 +1042,7 @@ export class View {
             return;
         }
         const before = this.attachedRows();
+        const errors = new Errors();
 
         const tbody = worksheet.tbody;
         function y(row: Element) {
@@ -874,7 +1076,7 @@ export class View {
         for (const run of runs) {
             if (!keep.includes(run)) {
                 for (const row of run) {
-                    this.removeRow(row);
+                    errors.run(() => this.removeRow(row));
                 }
             }
         }
@@ -886,9 +1088,10 @@ export class View {
             }
         }
 
-        worksheet.merges.place();
+        errors.run(() => worksheet.merges.place());
 
-        this.attached(before);
+        errors.run(() => this.attached(before));
+        errors.throwFirst();
     }
 
     /**
@@ -914,9 +1117,15 @@ export class View {
      * Put rows in the table body, in their order, and remove the other rows. The rows that stay are not removed first, so an
      * open editor in such a row stays open. An editor in a row that leaves detaches.
      * @param getWanted - Gives the rows. It runs again after the save of the editor, which can add and remove rows.
+     * @param finish - The rest of the change of the view. When a handler of the save throws an error, but the editor closed, the
+     * error goes on after this, so that the rows and the page number fit together.
+     * @param keep - Takes back what getWanted changed, when an error keeps the editor open.
      */
-    private showRows(getWanted: () => HTMLTableRowElement[]) {
-        const { editor, tbody } = this.worksheet;
+    private showRows(getWanted: () => HTMLTableRowElement[], finish: () => void, keep?: () => void) {
+        const { worksheet } = this;
+        const { editor, merges, tbody } = worksheet;
+        const errors = new Errors();
+        const oldPage = this.pageNumber;
         let wanted = getWanted();
         // A handler of the save can open another editor. The limit is for a handler that always opens one.
         for (let k = 0; k < 10 && editor.isOpen(); k++) {
@@ -924,49 +1133,107 @@ export class View {
             if (row?.parentNode !== tbody || wanted.includes(row)) {
                 break;
             }
-            const { cell } = editor;
-            editor.detach();
+            const { cell, opens } = editor;
+            const newPage = this.pageNumber;
+            const { shows } = this;
+            try {
+                editor.detach();
+            } catch (error) {
+                // The error keeps the editor open, so its page stays too, unless a handler has shown another page already
+                if (editor.isKept(cell, opens)) {
+                    keep?.();
+                    if (this.shows === shows && row.parentNode === tbody && this.pageNumber === newPage && oldPage < this.countPages()) {
+                        this.pageNumber = oldPage;
+                    }
+                    errors.keep(error);
+                    errors.throwFirst();
+                }
+                errors.keep(error);
+            }
+            // A handler can load the worksheet again, which then has another view
+            if (worksheet.view !== this) {
+                errors.throwFirst();
+                return;
+            }
             wanted = getWanted();
             // The editor closes already, and its save called this
             if (editor.cell === cell) {
                 break;
             }
         }
-        const keep = new Set<Element>(wanted);
+        const stay = new Set<Element>(wanted);
         for (const row of Array.from(tbody.children)) {
-            if (!keep.has(row)) {
-                this.removeRow(row);
+            if (!stay.has(row)) {
+                errors.run(() => this.removeRow(row));
+            }
+        }
+        this.placeRows(wanted);
+        this.shows++;
+        errors.run(() => merges.place());
+        // An editor that was open in a row outside the body, for example after a move, detaches too
+        errors.run(() => editor.settle());
+        errors.run(finish);
+        errors.throwFirst();
+    }
+
+    /** Put rows in the table body, in their order, and remove the other rows. The rows that stay in their order do not move. */
+    private placeRows(rows: Element[]) {
+        const { tbody } = this.worksheet;
+        const stay = new Set(rows);
+        for (const row of Array.from(tbody.children)) {
+            if (!stay.has(row)) {
+                row.remove();
             }
         }
         // A cursor on the next row of the body, because the list of the children changes after each insert
         let next = tbody.firstChild;
-        for (const row of wanted) {
+        for (const row of rows) {
             if (row === next) {
                 next = row.nextSibling;
             } else {
                 tbody.insertBefore(row, next);
             }
         }
-        this.worksheet.merges.place();
-        // An editor that was open in a row outside the body, for example after a move, detaches too
-        this.worksheet.editor.settle();
     }
 
     /**
      * Remove a row from the table. If the row holds the open editor, detach the editor first: oneditordetach can take the
-     * edit, else the editor saves.
+     * edit, else the editor saves. The row also leaves when a handler throws an error.
      */
     private removeRow(row: ChildNode) {
         const worksheet = this.worksheet;
 
-        if (worksheet.editor.isOpen() && row.contains(worksheet.editor.cell)) {
-            worksheet.editor.detach();
+        try {
+            if (worksheet.editor.isOpen() && row.contains(worksheet.editor.cell)) {
+                worksheet.editor.detach();
+            }
+        } finally {
+            // The save can show the page again, without the row
+            if (row.parentNode === worksheet.tbody) {
+                worksheet.tbody.removeChild(row);
+            }
         }
+    }
 
-        // The save can show the page again, without the row
-        if (row.parentNode === worksheet.tbody) {
-            worksheet.tbody.removeChild(row);
+    /**
+     * Remove a row during a load of the lazy loading.
+     * @param errors - Keeps an error of a handler.
+     * @returns False when a handler of the save of the editor changed the rows, the results or the rows in the table body.
+     * Then the row stays, and the load ends, because its positions are old.
+     */
+    private removeLoaded(row: ChildNode, errors: Errors) {
+        const { editor, tbody } = this.worksheet;
+        if (editor.isOpen() && row.contains(editor.cell)) {
+            const results = this.getResults();
+            const before = [[...results], [...this.worksheet.rows], [...tbody.children]];
+            errors.run(() => editor.detach());
+            const after = [this.getResults(), this.worksheet.rows, [...tbody.children]];
+            if (!after.every((list, k) => isSame(list, before[k]))) {
+                return false;
+            }
         }
+        row.remove();
+        return true;
     }
 
     /**
@@ -1051,28 +1318,32 @@ export class View {
         const before = this.attachedRows();
 
         const quantityPerPage = 100;
-        this.showRows(() => {
-            const results = (worksheet.options.search === true || worksheet.options.filters === true) && worksheet.view.results ? worksheet.view.results : null;
-            const total = results ? results.length : worksheet.rows.length;
-            const frozen = this.frozenRows();
-            let position = Math.floor(y);
-            if (results) {
-                position = results.findIndex((row) => row >= position);
-                if (position < 0) {
-                    position = total;
+        this.showRows(
+            () => {
+                const results =
+                    (worksheet.options.search === true || worksheet.options.filters === true) && worksheet.view.results ? worksheet.view.results : null;
+                const total = results ? results.length : worksheet.rows.length;
+                const frozen = this.frozenRows();
+                let position = Math.floor(y);
+                if (results) {
+                    position = results.findIndex((row) => row >= position);
+                    if (position < 0) {
+                        position = total;
+                    }
                 }
+                const start = Math.max(frozen, Math.min(position - above, total - (quantityPerPage - frozen)));
+                const end = Math.min(total, start + quantityPerPage - frozen);
+
+                return [...worksheet.rows.slice(0, frozen).map(({ element }) => element), ...this.getShownRows(start, end)];
+            },
+            () => {
+                // The tab stop of the grid can be in a removed row, and the selection corner can be in another place
+                worksheet.selection.updateTabStop();
+                worksheet.selection.updateCorner();
+
+                this.attached(before);
             }
-            const start = Math.max(frozen, Math.min(position - above, total - (quantityPerPage - frozen)));
-            const end = Math.min(total, start + quantityPerPage - frozen);
-
-            return [...worksheet.rows.slice(0, frozen).map(({ element }) => element), ...this.getShownRows(start, end)];
-        });
-
-        // The tab stop of the grid can be in a removed row, and the selection corner can be in another place
-        worksheet.selection.updateTabStop();
-        worksheet.selection.updateCorner();
-
-        this.attached(before);
+        );
     }
 
     /**
@@ -1119,22 +1390,25 @@ export class View {
 
         // The frozen rows stay first. Only the rows outside the new page leave, so an editor in a row of the new page
         // stays open. More than one page can be attached before, for example after an insert next to the attached rows.
-        this.showRows(() => {
-            const total = this.countResults();
-            const page = pageNumber == null || pageNumber === -1 ? Math.ceil(total / quantityPerPage) - 1 : pageNumber;
-            const finalRow = Math.min(page * quantityPerPage + quantityPerPage, total);
-            const frozen = this.frozenRows();
-            return [
-                ...worksheet.rows.slice(0, frozen).map(({ element }) => element),
-                // A page has 100 rows with the frozen rows
-                ...this.getShownRows(Math.max(finalRow - quantityPerPage, frozen, finalRow - (quantityPerPage - frozen)), finalRow),
-            ];
-        });
+        this.showRows(
+            () => {
+                const total = this.countResults();
+                const page = pageNumber == null || pageNumber === -1 ? Math.ceil(total / quantityPerPage) - 1 : pageNumber;
+                const finalRow = Math.min(page * quantityPerPage + quantityPerPage, total);
+                const frozen = this.frozenRows();
+                return [
+                    ...worksheet.rows.slice(0, frozen).map(({ element }) => element),
+                    // A page has 100 rows with the frozen rows
+                    ...this.getShownRows(Math.max(finalRow - quantityPerPage, frozen, finalRow - (quantityPerPage - frozen)), finalRow),
+                ];
+            },
+            () => {
+                // The tab stop of the grid can be in a removed row
+                worksheet.selection.updateTabStop();
 
-        // The tab stop of the grid can be in a removed row
-        worksheet.selection.updateTabStop();
-
-        this.attached(before);
+                this.attached(before);
+            }
+        );
     }
 
     loadValidation() {
@@ -1171,18 +1445,19 @@ export class View {
         return false;
     }
 
+    /** The positions of the rows that a search or a filter shows, or all rows. */
+    private getResults(): number[] | Worksheet['rows'] {
+        const { options, rows } = this.worksheet;
+        return ((options.search === true || options.filters === true) && this.results) || rows;
+    }
+
     loadUp() {
         const worksheet = this.worksheet;
         const before = this.attachedRows();
+        const errors = new Errors();
 
         // Search: the indexes of the rows found, or the rows
-        let results: number[] | Worksheet['rows'];
-
-        if ((worksheet.options.search === true || worksheet.options.filters === true) && worksheet.view.results) {
-            results = worksheet.view.results;
-        } else {
-            results = worksheet.rows;
-        }
+        const results = this.getResults();
         let test = 0;
         if (results.length > 100) {
             // Get the first element in the page, after the frozen rows
@@ -1202,12 +1477,14 @@ export class View {
                             worksheet.tbody.insertBefore(worksheet.rows[item].element, this.firstScrollRow());
                         }
                         if (worksheet.tbody.children.length > 100) {
-                            this.removeRow(worksheet.tbody.lastChild!);
                             test = 1;
+                            if (!this.removeLoaded(worksheet.tbody.lastChild!, errors)) {
+                                break;
+                            }
                         }
                     }
                 }
-                worksheet.merges.place();
+                errors.run(() => worksheet.merges.place());
                 this.keepAnchor(anchor);
             }
         }
@@ -1215,7 +1492,8 @@ export class View {
         // The tab stop of the grid can be in a removed row
         worksheet.selection.updateTabStop();
 
-        this.attached(before);
+        errors.run(() => this.attached(before));
+        errors.throwFirst();
 
         return test;
     }
@@ -1223,15 +1501,10 @@ export class View {
     loadDown() {
         const worksheet = this.worksheet;
         const before = this.attachedRows();
+        const errors = new Errors();
 
         // Search: the indexes of the rows found, or the rows
-        let results: number[] | Worksheet['rows'];
-
-        if ((worksheet.options.search === true || worksheet.options.filters === true) && worksheet.view.results) {
-            results = worksheet.view.results;
-        } else {
-            results = worksheet.rows;
-        }
+        const results = this.getResults();
         let test = 0;
         if (results.length > 100) {
             // Get the last element in the page
@@ -1249,13 +1522,15 @@ export class View {
                             worksheet.tbody.appendChild(worksheet.rows[item].element);
                         }
                         if (worksheet.tbody.children.length > 100) {
-                            this.removeRow(this.firstScrollRow());
                             test = 1;
+                            if (!this.removeLoaded(this.firstScrollRow(), errors)) {
+                                break;
+                            }
                         }
                     }
                     item = item + 1;
                 }
-                worksheet.merges.place();
+                errors.run(() => worksheet.merges.place());
                 this.keepAnchor(anchor);
             }
         }
@@ -1263,7 +1538,8 @@ export class View {
         // The tab stop of the grid can be in a removed row
         worksheet.selection.updateTabStop();
 
-        this.attached(before);
+        errors.run(() => this.attached(before));
+        errors.throwFirst();
 
         return test;
     }
@@ -1307,17 +1583,22 @@ export class View {
                     this.lazyWheel = 0;
                     this.lazyScrollTop = content.scrollTop;
 
-                    if (direction > 0 && content.scrollTop + content.clientHeight >= content.scrollHeight - 10) {
-                        if (this.loadDown()) {
-                            worksheet.selection.updateCorner();
+                    // True also after an error of a handler
+                    let loads = true;
+                    try {
+                        if (direction > 0 && content.scrollTop + content.clientHeight >= content.scrollHeight - 10) {
+                            loads = !!this.loadDown();
+                        } else if (direction < 0 && content.scrollTop < 10) {
+                            loads = !!this.loadUp();
+                        } else {
+                            loads = false;
                         }
-                    } else if (direction < 0 && content.scrollTop < 10) {
-                        if (this.loadUp()) {
+                    } finally {
+                        libraryBase.jspreadsheet.timeControlLoading = null;
+                        if (loads) {
                             worksheet.selection.updateCorner();
                         }
                     }
-
-                    libraryBase.jspreadsheet.timeControlLoading = null;
                 }, 100);
             }
         }

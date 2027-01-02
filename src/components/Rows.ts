@@ -3,6 +3,7 @@ import { findLeft, toNumber } from '../utils/internalHelpers.js';
 import type jspreadsheet from '../jspreadsheet';
 import type { Worksheet, WorksheetHistoryRecord } from '../types/internal';
 import { toGrid } from '../utils/zoom.js';
+import { Errors } from '../utils/errors.js';
 import { askConfirm } from '../utils/dialogs.js';
 import { applyQuietly } from '../utils/quiet.js';
 import { getCellHtml, keepOwnName } from '../utils/inputNames.js';
@@ -196,11 +197,13 @@ export class Rows {
 
         // A change can take a frozen row out of the rows that lazy loading attached, or put a row that left the frozen
         // rows ahead of the rows that scroll
-        worksheet.view.attachFrozen(left);
-
-        if (changed) {
-            this.schedulePlace();
-            this.observeFrozen();
+        try {
+            worksheet.view.attachFrozen(left);
+        } finally {
+            if (changed) {
+                this.schedulePlace();
+                this.observeFrozen();
+            }
         }
     }
 
@@ -604,8 +607,9 @@ export class Rows {
             worksheet.editor.shift(1, rowIndex, numOfRows);
             worksheet.selection.shift(1, rowIndex, numOfRows);
 
-            // Remove table references
-            worksheet.formulas.updateTableReferences({ row: Number(rowNumber), inserted: { axis: 1, index: rowIndex, count: numOfRows } });
+            // Remove table references. A frozen row that leaves the table can save an editor.
+            const errors = new Errors();
+            worksheet.formulas.updateTableReferences({ row: Number(rowNumber), inserted: { axis: 1, index: rowIndex, count: numOfRows } }, errors);
 
             // A checked radio of the new rows unchecks the other one of its column. After the references, for the formulas that
             // name it.
@@ -618,8 +622,9 @@ export class Rows {
 
             // Respect pagination. The positions of the cells are up to date, for the editor of a row that leaves the page.
             if (worksheet.options.pagination! > 0) {
-                worksheet.page(worksheet.view.pageNumber);
+                errors.run(() => worksheet.page(worksheet.view.pageNumber));
             }
+            errors.throwFirst();
 
             // Events
             worksheet.dispatch('oninsertrow', worksheet, onbeforeinsertrowRecords);
@@ -772,16 +777,18 @@ export class Rows {
         worksheet.selection.move(1, Number(o), Number(d));
 
         // Update table references
-        worksheet.formulas.updateTableReferences({ row: Math.min(Number(o), Number(d)) });
+        const errors = new Errors();
+        worksheet.formulas.updateTableReferences({ row: Math.min(Number(o), Number(d)) }, errors);
 
         // The page shows the rows of its positions again. The positions of the cells are up to date, for the editor of a
         // row that leaves the page.
         if (worksheet.options.pagination! > 0) {
-            worksheet.view.refreshPage();
+            errors.run(() => worksheet.view.refreshPage());
         }
 
         // A row that leaves the table body takes its editor with it. The positions of the cells are up to date.
-        worksheet.editor.settle();
+        errors.run(() => worksheet.editor.settle());
+        errors.throwFirst();
 
         // Events
         worksheet.dispatch('onmoverow', worksheet, parseInt(o), parseInt(d), 1);
@@ -984,10 +991,11 @@ export class Rows {
 
                     // Remove table references. The references to the deleted cells become #REF!, and the undo gives the
                     // formulas their texts again.
-                    const formulas = worksheet.formulas.updateTableReferences({
-                        row: Number(rowNumber),
-                        removed: { axis: 1, index: Number(rowNumber), count: numOfRows, refErrors: true },
-                    });
+                    const errors = new Errors();
+                    const formulas = worksheet.formulas.updateTableReferences(
+                        { row: Number(rowNumber), removed: { axis: 1, index: Number(rowNumber), count: numOfRows, refErrors: true } },
+                        errors
+                    );
                     if (formulas.length) {
                         historyRecord.formulas = formulas;
                     }
@@ -995,11 +1003,12 @@ export class Rows {
                     // The page shows the rows of its positions again, also after a delete on an earlier page. The positions
                     // of the cells are up to date, for the editor of a row that leaves the page.
                     if (worksheet.options.pagination! > 0) {
-                        worksheet.view.refreshPage();
+                        errors.run(() => worksheet.view.refreshPage());
                     } else if (removedAttached && worksheet.options.lazyLoading === true) {
                         // Lazy loading keeps a page of rows in the table body, so a delete of rows in it fills it again
-                        worksheet.view.fillAfterDelete(Number(rowNumber));
+                        errors.run(() => worksheet.view.fillAfterDelete(Number(rowNumber)));
                     }
+                    errors.throwFirst();
 
                     // Events
                     worksheet.dispatch('ondeleterow', worksheet, onbeforedeleterowRecords);

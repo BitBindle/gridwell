@@ -872,7 +872,8 @@ the page number does not change. `insertRow` already did this in version 5. When
 last page shows. Version 5 showed a page after the last page, with no rows.
 
 No option keeps the old behavior, because it showed rows that the page or the filter did not have. An application that
-uses `onchangepage` to load data can compare the new and the old page number.
+uses `onchangepage` to load data can compare the new and the old page number. After a sort, which shows the first page,
+`onchangepage` now gets the page that showed before as its old page. Before, the old page was always 0.
 
 ## Insert and delete keep the rows of a filter
 

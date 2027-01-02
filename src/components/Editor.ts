@@ -161,6 +161,15 @@ export class Editor {
         return this.cell !== null;
     }
 
+    /**
+     * Whether an edit is still open after an error, for example when closeEditor of a custom type refuses the text.
+     * @param cell - The cell of the editor before.
+     * @param opens - The number of the edit.
+     */
+    isKept(cell: HTMLTableCellElement | null, opens: number) {
+        return cell !== null && this.cell === cell && this.opens === opens;
+    }
+
     /** The HTML that a cell shows, also when its editor is open. */
     getHtml(cell: HTMLTableCellElement) {
         if (this.cell !== cell || !this.replaced) {
