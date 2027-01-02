@@ -365,14 +365,16 @@ export class Data {
         const changed: CellRecord[] = [];
         const step = { records, ...(force && { force }) };
         worksheet.history.collect(step, () => {
+            const errors: unknown[] = [];
             try {
                 for (const { x, y, value, force } of cells) {
                     worksheet.cells.change(x, y, value, records, changed, force);
                 }
-            } finally {
-                // Update all formulas in the chain, once after all changes, also when a handler throws
-                worksheet.formulas.updateChain(changed, records);
+            } catch (error) {
+                errors.push(error);
             }
+            // Update all formulas in the chain, once after all changes, also when a handler throws
+            worksheet.formulas.updateChain(changed, records, errors);
         });
 
         // Nothing changed, for example in a read-only cell
