@@ -282,7 +282,7 @@ export class Dropdown {
      * Place the list under the header, or over it when it does not fit under it and there is more room over it. A list
      * that fits on neither side scrolls.
      */
-    private place() {
+    place() {
         const rect = this.element.getBoundingClientRect();
         const container = this.container.style;
         if (this.options.position) {

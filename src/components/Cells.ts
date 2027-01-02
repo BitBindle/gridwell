@@ -232,7 +232,9 @@ export class Cells {
         const column = worksheet.options.columns?.[this.getColumnIndex(x, y)];
         const editor = column && typeof column.type === 'object' ? (column.type as jspreadsheet.CustomEditor) : null;
         if (column && typeof editor?.updateCell === 'function') {
-            this.inOwnElement(x, y, () => editor.updateCell!(worksheet.records[y][x].element, worksheet.options.data[y][x], x, y, worksheet, column));
+            this.inOwnElement(x, y, () =>
+                worksheet.rowManager.leave(() => editor.updateCell!(worksheet.records[y][x].element, worksheet.options.data[y][x], x, y, worksheet, column))
+            );
         }
         this.showValue(x, y);
     }
@@ -421,15 +423,17 @@ export class Cells {
         }
 
         if (column && typeof column.render === 'function') {
-            // updateCell has read worksheet.records[y][x] already, so the cell is there
-            column.render(
-                (worksheet.records[y]?.[x] ? worksheet.records[y][x].element : null) as HTMLTableCellElement,
-                value,
-                parseInt(x),
-                parseInt(y),
-                worksheet,
-                column
-            );
+            worksheet.rowManager.runRender(() => {
+                // updateCell has read worksheet.records[y][x] already, so the cell is there
+                column.render!(
+                    (worksheet.records[y]?.[x] ? worksheet.records[y][x].element : null) as HTMLTableCellElement,
+                    value,
+                    parseInt(x),
+                    parseInt(y),
+                    worksheet,
+                    column
+                );
+            });
         }
 
         // A part of a merged range in the windows shows the text of its range, or no text, after the render
@@ -771,7 +775,8 @@ export class Cells {
                 td.textContent = value as string;
             }
             if (typeof column.type.createCell === 'function') {
-                column.type.createCell(td, value, parseInt(i), parseInt(j), worksheet, column);
+                const { type } = column;
+                worksheet.rowManager.leave(() => type.createCell!(td, value, parseInt(i), parseInt(j), worksheet, column));
             }
         } else {
             // Hidden column
@@ -1021,7 +1026,7 @@ export class Cells {
             const editor = column && typeof column.type === 'object' ? column.type : null;
             if (column && typeof editor?.updateCell === 'function') {
                 const result = this.inOwnElement(x, y, () =>
-                    editor.updateCell!(worksheet.records[y][x].element, value, parseInt(x), parseInt(y), worksheet, column)
+                    worksheet.rowManager.leave(() => editor.updateCell!(worksheet.records[y][x].element, value, parseInt(x), parseInt(y), worksheet, column))
                 );
 
                 if (result !== undefined) {
@@ -1187,7 +1192,7 @@ export class Cells {
         const formatValue = worksheet.parent.config.formatValue;
         if (typeof formatValue === 'function' && options?.type !== 'hidden') {
             // A caller can give the coordinates as text
-            const text = formatValue(worksheet, Number(i), Number(j), value, cell);
+            const text = worksheet.rowManager.leave(() => formatValue(worksheet, Number(i), Number(j), value, cell));
             if (text !== undefined) {
                 // The color of a section of the mask does not apply to the text of the hook
                 cell?.classList.remove('red');

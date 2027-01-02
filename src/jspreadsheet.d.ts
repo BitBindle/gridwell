@@ -2949,7 +2949,7 @@ declare namespace jspreadsheet {
 
         /**
          * Search for some text.
-         * @param query - Text to be searched.
+         * @param query - Text to be searched in the values and in the texts that the cells show.
          */
         search: (query: string) => void;
 

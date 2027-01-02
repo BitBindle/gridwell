@@ -24,6 +24,11 @@ export class Data {
 
     // data can be rows of objects. They are changed to arrays.
     set(data?: CellValue[][] | Record<string, CellValue>[]): void {
+        this.worksheet.rowManager.complete(() => this.load(data));
+    }
+
+    /** set, without the errors of the render functions. */
+    private load(data?: CellValue[][] | Record<string, CellValue>[]): void {
         const worksheet = this.worksheet;
         if (worksheet.rowSource?.defers('setData', [data], (given) => this.set(given))) {
             return;
@@ -226,7 +231,7 @@ export class Data {
         worksheet.columns.updateFrozenColumns();
 
         // Updata table with custom configurations if applicable
-        this.updateTable();
+        worksheet.rowManager.keepError(() => this.updateTable());
 
         // A handler or the options can refuse the spare rows and columns
         worksheet.selection.dropMissing();
@@ -359,6 +364,11 @@ export class Data {
      * @param force - Whether the undo and the redo of the step change read-only cells too.
      */
     change(cells: { x: number; y: number; value: CellValue | undefined; force?: boolean }[], force?: boolean): void {
+        this.worksheet.rowManager.complete(() => this.changeCells(cells, force));
+    }
+
+    /** change, without the errors of the render functions. */
+    private changeCells(cells: { x: number; y: number; value: CellValue | undefined; force?: boolean }[], force?: boolean): void {
         const worksheet = this.worksheet;
 
         const records: HistoryCellChange[] = [];

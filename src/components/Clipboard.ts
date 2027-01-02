@@ -753,6 +753,11 @@ export class Clipboard {
      * @param data - The text. When it is the text that the worksheet copied, the cells also get the styles of the copied cells.
      */
     paste(x: number, y: number, data: string) {
+        return this.worksheet.rowManager.complete(() => this.pasteText(x, y, data));
+    }
+
+    /** paste, without the errors of the render functions. */
+    private pasteText(x: number, y: number, data: string) {
         const worksheet = this.worksheet;
 
         // The worksheet can add rows and columns only after the last ones

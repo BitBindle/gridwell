@@ -64,19 +64,30 @@ function isTextEditor(column: ColumnOptions | undefined) {
     return !['dropdown', 'calendar', 'color', 'html', 'image'].includes(column?.type as string);
 }
 
+/** Whether a cell still has the built-in editor of its column, or another element with a value in place of a text editor. */
+function hasEditor(cell: HTMLElement, column: ColumnOptions | undefined) {
+    const input = cell.children[0] as Partial<EditorElement> | undefined;
+    switch (column?.type) {
+        case 'dropdown':
+        case 'calendar':
+        case 'color':
+            return !!input?.[column.type];
+        case 'html':
+            return !!input?.children?.[0];
+        case 'image':
+            return !!(input?.children?.[0] as ImageUploadElement | undefined)?.upload;
+        case 'checkbox':
+        case 'radio':
+        case 'hidden':
+            return true;
+        default:
+            return input !== undefined && 'value' in input;
+    }
+}
+
 /** The value of a calendar up to the minute, with the time 00:00 for a date without a time. */
 function toMinute(date: unknown) {
     return `${date}`.padEnd(11, ' ').padEnd(16, '00:00').slice(0, 16);
-}
-
-/** The selection in a document or a shadow root. Chromium gives the one in a shadow root with a method of the root. */
-function getSelectionIn(root: Document | ShadowRoot) {
-    return (root as Document).getSelection?.() ?? document.getSelection();
-}
-
-/** The start and the end of a selection, which change when its elements move. */
-function pickCaret({ anchorNode, anchorOffset, focusNode, focusOffset }: Selection) {
-    return { anchorNode, anchorOffset, focusNode, focusOffset };
 }
 
 /**
@@ -128,8 +139,11 @@ export class Editor {
      */
     private opened: { value: jspreadsheet.CellValue | null; filled?: boolean } | null = null;
 
-    /** What the cell showed before, for a search and a filter: its HTML without the name of its input, and its text. */
-    private shown = { html: '', text: '' };
+    /** The text that the cell showed before, for a search and a filter. */
+    private shown = '';
+
+    /** Places the list, the calendar or another popup of the editor at its cell. */
+    private placePopup: (() => void) | null = null;
 
     /** Whether the cell has the editor in place of its content. During the events of a save, it shows the new value already. */
     private replaced = false;
@@ -149,9 +163,6 @@ export class Editor {
     /** True during oncreateeditor, when the editor of the grid has no value yet. */
     private creating = false;
 
-    /** True while keepOpen moves the cell. */
-    private moving = false;
-
     constructor(worksheet: Worksheet) {
         this.worksheet = worksheet;
     }
@@ -170,20 +181,20 @@ export class Editor {
         return cell !== null && this.cell === cell && this.opens === opens;
     }
 
-    /** The HTML that a cell shows, also when its editor is open. */
-    getHtml(cell: HTMLTableCellElement) {
-        if (this.cell !== cell || !this.replaced) {
-            return getCellHtml(cell);
-        }
-        return this.changed ? getCellHtml(this.render()) : this.shown.html;
-    }
-
     /** The text that a cell shows, also when its editor is open. */
     getText(cell: HTMLTableCellElement) {
         if (this.cell !== cell || !this.replaced) {
             return cell.textContent;
         }
-        return this.changed ? this.render().textContent : this.shown.text;
+        return this.changed ? this.render().textContent : this.shown;
+    }
+
+    /** Whether a cell shows nothing, also no image or other element without a text. An open editor does not count. */
+    isBlank(cell: HTMLTableCellElement) {
+        if (this.cell === cell && this.replaced && !this.changed) {
+            return this.html === '';
+        }
+        return (this.cell === cell && this.replaced ? this.render() : cell).innerHTML === '';
     }
 
     /** A new td with the value of the edited cell, as the cell shows it after the edit. */
@@ -193,7 +204,7 @@ export class Editor {
         const value = worksheet.options.data[y][x];
         const td = worksheet.cells.create(x, y, value, true);
         if (typeof column?.render === 'function') {
-            column.render(td, value, x, y, worksheet, column);
+            worksheet.rowManager.runRender(() => column.render!(td, value, x, y, worksheet, column));
         }
         return td;
     }
@@ -204,7 +215,7 @@ export class Editor {
         this.opens++;
         cell.classList.add('jss_editing');
         this.html = cell.innerHTML;
-        this.shown = { html: getCellHtml(cell), text: cell.textContent };
+        this.shown = cell.textContent;
         this.replaced = true;
         this.x = x;
         this.y = y;
@@ -251,6 +262,7 @@ export class Editor {
         } else if (axis === 1 && this.y >= index) {
             this.y += count;
         }
+        this.placeSoon();
     }
 
     /**
@@ -268,6 +280,7 @@ export class Editor {
         } else {
             this.y = movedIndex(this.y, from, to);
         }
+        this.placeSoon();
     }
 
     /**
@@ -277,7 +290,20 @@ export class Editor {
     sortRows(rows: number[]) {
         if (this.isOpen()) {
             this.y = rows.indexOf(this.y);
+            this.placeSoon();
         }
+    }
+
+    /** Place the popup of the editor again when the change of the rows or the columns is complete. */
+    placeSoon() {
+        if (this.placePopup) {
+            queueMicrotask(() => this.placeNow());
+        }
+    }
+
+    /** Place the popup of the editor at its cell again. */
+    placeNow() {
+        this.placePopup?.();
     }
 
     /** Forget the cell when its editor closes, or when the column type has no editor to keep open. */
@@ -287,6 +313,7 @@ export class Editor {
             markClippedLines([this.cell]);
         }
         this.cell = null;
+        this.placePopup = null;
         this.html = '';
         this.x = -1;
         this.y = -1;
@@ -340,7 +367,8 @@ export class Editor {
         }
         if (this.changed || this.cell !== cell) {
             if (column && typeof column.type === 'object') {
-                column.type.updateCell?.(cell, worksheet.options.data[y][x], x, y, worksheet, column);
+                const { type } = column;
+                worksheet.rowManager.leave(() => type.updateCell?.(cell, worksheet.options.data[y][x], x, y, worksheet, column));
             }
             worksheet.cells.showValue(x, y);
         }
@@ -470,7 +498,7 @@ export class Editor {
             cell.removeAttribute('aria-label');
 
             // Custom editors
-            column.type.openEditor(cell, worksheet.options.data[y][x], x, y, worksheet, column, e);
+            worksheet.rowManager.leave(() => column.type.openEditor!(cell, worksheet.options.data[y][x], x, y, worksheet, column, e));
 
             // On edition start
             worksheet.dispatch('oncreateeditor', worksheet, cell, x, y, null, column);
@@ -523,10 +551,13 @@ export class Editor {
         const data = worksheet.options.data[parseInt(cell.getAttribute('data-y'))];
         // A render function can show a text in place of the input
         const checked = getShownInput(cell)?.checked ?? data?.[parseInt(cell.getAttribute('data-x'))] === true;
-        // Toogle value
-        worksheet.setValue(cell, !checked);
-        // Do not keep edition open
-        worksheet.editor.end();
+        try {
+            // Toogle value
+            worksheet.setValue(cell, !checked);
+        } finally {
+            // Do not keep edition open
+            worksheet.editor.end();
+        }
     }
 
     /**
@@ -581,6 +612,7 @@ export class Editor {
             },
         });
         dropdown.header.setAttribute('aria-label', label);
+        this.placePopup = () => dropdown.place();
         dropdown.open();
     }
 
@@ -617,9 +649,12 @@ export class Editor {
             });
 
             if (fixed) {
-                const rect = cell.getBoundingClientRect();
-                picker.content.style.top = `${rect.top + rect.height}px`;
-                picker.content.style.left = `${shownLeft(worksheet, cell, rect)}px`;
+                this.placePopup = () => {
+                    const rect = cell.getBoundingClientRect();
+                    picker.content.style.top = `${rect.top + rect.height}px`;
+                    picker.content.style.left = `${shownLeft(worksheet, cell, rect)}px`;
+                };
+                this.placePopup();
             }
 
             // The picker takes the focus
@@ -639,6 +674,7 @@ export class Editor {
 
         // The option today gives an empty cell a date, and onopen can set one
         const given = value ? calendar.getValue() : '';
+        this.placePopup = () => calendar.place();
         // The input has the focus
         calendar.open();
         if (this.cell === cell && this.opened && (calendar.getValue() || '') !== (given || '')) {
@@ -666,19 +702,22 @@ export class Editor {
         editor.appendChild(div);
         createRichText(div, value == null ? '' : `${value}`, label);
 
-        const rect = cell.getBoundingClientRect();
-        const rectContent = div.getBoundingClientRect();
-        if (window.innerHeight < rect.bottom + rectContent.height) {
-            div.style.top = `${rect.bottom - (rectContent.height + 2)}px`;
-        } else {
-            div.style.top = `${rect.top}px`;
-        }
+        this.placePopup = () => {
+            const rect = cell.getBoundingClientRect();
+            const rectContent = div.getBoundingClientRect();
+            if (window.innerHeight < rect.bottom + rectContent.height) {
+                div.style.top = `${rect.bottom - (rectContent.height + 2)}px`;
+            } else {
+                div.style.top = `${rect.top}px`;
+            }
 
-        if (window.innerWidth < shownLeft(worksheet, cell, rect) + rectContent.width) {
-            div.style.left = `${rect.right - (rectContent.width + 2)}px`;
-        } else {
-            div.style.left = `${shownLeft(worksheet, cell, rect)}px`;
-        }
+            if (window.innerWidth < shownLeft(worksheet, cell, rect) + rectContent.width) {
+                div.style.left = `${rect.right - (rectContent.width + 2)}px`;
+            } else {
+                div.style.left = `${shownLeft(worksheet, cell, rect)}px`;
+            }
+        };
+        this.placePopup();
     }
 
     /**
@@ -707,15 +746,18 @@ export class Editor {
             },
         });
 
-        const rect = cell.getBoundingClientRect();
-        const rectContent = div.getBoundingClientRect();
-        if (window.innerHeight < rect.bottom + rectContent.height) {
-            div.style.top = `${rect.top - (rectContent.height + 2)}px`;
-        } else {
-            div.style.top = `${rect.top}px`;
-        }
+        this.placePopup = () => {
+            const rect = cell.getBoundingClientRect();
+            const rectContent = div.getBoundingClientRect();
+            if (window.innerHeight < rect.bottom + rectContent.height) {
+                div.style.top = `${rect.top - (rectContent.height + 2)}px`;
+            } else {
+                div.style.top = `${rect.top}px`;
+            }
 
-        div.style.left = `${shownLeft(worksheet, cell, rect)}px`;
+            div.style.left = `${shownLeft(worksheet, cell, rect)}px`;
+        };
+        this.placePopup();
         upload.focus();
     }
 
@@ -782,6 +824,12 @@ export class Editor {
      * @param e - The event that opens the editor.
      */
     open(cell: HTMLTableCellElement, empty?: boolean, e?: KeyboardEvent | MouseEvent | TouchEvent) {
+        // An error of a render function in the save of the open editor does not stop the new one
+        this.worksheet.rowManager.complete(() => this.openAt(cell, empty, e));
+    }
+
+    /** open, without the errors of the render functions. */
+    private openAt(cell: HTMLTableCellElement, empty?: boolean, e?: KeyboardEvent | MouseEvent | TouchEvent) {
         const worksheet = this.worksheet;
 
         const x = parseInt(cell.getAttribute('data-x'));
@@ -912,32 +960,41 @@ export class Editor {
         // A cell of a column of width 0 does not show either, unless a merged range shows it in another column
         if (!this.worksheet.selection.isVisibleCell(this.cell)) {
             this.detach();
+            return;
         }
+        this.placeNow();
     }
 
     /**
-     * Move rows or cells in the table. In a browser, the move takes the focus from an editor in them, and most editors save
-     * and close at the blur. The cells have no right places yet, so the editor stays open and gets the focus back.
+     * Move a row or a cell before another one in its parent. An element that the browser moves loses the focus, and the handlers
+     * of the blur could close the editor or change the rows during the move. So when the editor in it has the focus, its
+     * neighbours move instead.
+     * @param parent - The parent of both.
+     * @param node - The row or the cell.
+     * @param before - The element after its new place, or null for the end.
      */
-    keepOpen(move: () => void) {
+    moveNode(parent: Element, node: Element, before: Element | null) {
+        if (node.parentNode !== parent || !this.hasFocusIn(node)) {
+            parent.insertBefore(node, before);
+            return;
+        }
+        const isAfter = !before || !!(node.compareDocumentPosition(before) & Node.DOCUMENT_POSITION_FOLLOWING);
+        const end = isAfter ? before : node;
+        const place = isAfter ? node : node.nextSibling;
+        for (let next = isAfter ? node.nextElementSibling : before; next !== end;) {
+            const neighbour = next!;
+            next = neighbour.nextElementSibling;
+            parent.insertBefore(neighbour, place);
+        }
+    }
+
+    /** Whether the open editor has the focus, and is in a row or a cell. */
+    hasFocusIn(element: Element) {
+        if (!this.cell || !element.contains(this.cell)) {
+            return false;
+        }
         // The worksheet can be in a shadow root
-        const root = this.worksheet.table.getRootNode() as Document | ShadowRoot;
-        const active = root.activeElement as HTMLElement | null;
-        // An input keeps its caret, and the editor of an html cell loses it
-        const selection = getSelectionIn(root);
-        const caret = selection && active?.contains(selection.anchorNode) ? pickCaret(selection) : null;
-        this.moving = true;
-        try {
-            move();
-        } finally {
-            this.moving = false;
-        }
-        if (this.cell?.isConnected && this.cell.contains(active) && root.activeElement !== active) {
-            active!.focus({ preventScroll: true });
-            if (caret?.anchorNode && caret.focusNode) {
-                selection!.setBaseAndExtent(caret.anchorNode, caret.anchorOffset, caret.focusNode, caret.focusOffset);
-            }
-        }
+        return this.cell.contains((this.cell.getRootNode() as Document | ShadowRoot).activeElement);
     }
 
     /**
@@ -996,7 +1053,7 @@ export class Editor {
         const worksheet = this.worksheet;
 
         // Only the cell that is being edited has an editor to close
-        if (!worksheet.editor.isOpen() || worksheet.editor.cell !== cell || this.moving) {
+        if (!worksheet.editor.isOpen() || worksheet.editor.cell !== cell) {
             return;
         }
         // A handler of the save can delete the row or load new data, which closes the editor too
@@ -1006,13 +1063,14 @@ export class Editor {
         this.closing = true;
         const { opens } = this;
         try {
-            this.saveAndClose(cell, save && !this.creating);
+            // An error of a render function does not stop the save, so oneditionend occurs
+            worksheet.rowManager.complete(() => this.saveAndClose(cell, save && !this.creating));
         } catch (error) {
             // A handler that throws ends the edit too, so that the next editor can open. closeCustom keeps an editor open.
             if (this.closing && this.cell === cell && this.opens === opens) {
                 try {
                     if (typeof this.column?.type === 'object') {
-                        blurIn(cell);
+                        worksheet.rowManager.leave(() => blurIn(cell));
                     }
                     const record = this.getRecord(cell);
                     if (record) {
@@ -1039,7 +1097,7 @@ export class Editor {
         const { html, opens } = this;
         const record = this.worksheet.rowSource ? null : this.getRecord(cell);
         try {
-            return column.type.closeEditor!(cell, save, x, y, this.worksheet, column);
+            return this.worksheet.rowManager.leave(() => column.type.closeEditor!(cell, save, x, y, this.worksheet, column));
         } catch (error) {
             if (this.cell === cell) {
                 if (record && this.opens === opens && !this.getRecord(cell)) {
@@ -1094,7 +1152,7 @@ export class Editor {
             }
             // closeEditor can have opened the editor again
             if (this.opens === opens || this.cell !== cell) {
-                blurIn(cell);
+                worksheet.rowManager.leave(() => blurIn(cell));
             }
             // closeEditor or a handler of the blur can have moved the cell, or deleted it. Then there is nothing to save.
             // In the row source mode, a refresh of the row gives its place a new cell, which gets the value.
@@ -1111,6 +1169,12 @@ export class Editor {
                 // A custom type without closeEditor gives no new value: the cell keeps its value, or gets one at the blur
                 value = worksheet.options.data[y][x];
             }
+        }
+
+        // A handler can have removed a built-in editor from its cell. Then there is no new value.
+        const isRemoved = typeof column?.type !== 'object' && !hasEditor(cell, column);
+        if (isRemoved) {
+            save = false;
         }
 
         // Get cell properties
@@ -1196,7 +1260,7 @@ export class Editor {
                 }
             }
         } else if (!isDeleted) {
-            if (!column || typeof column.type !== 'object') {
+            if (!isRemoved && typeof column?.type !== 'object') {
                 // No dropdown, calendar or color picker yet during oncreateeditor
                 if (column?.type === 'dropdown') {
                     (cell.children[0] as Partial<EditorElement>).dropdown?.close(true);
@@ -1215,6 +1279,12 @@ export class Editor {
 
         // The edit ends before the event, because its handler can open another editor
         this.finish(cell, opens);
+
+        // A handler of the save can have moved the cell
+        const current = this.getRecord(cell);
+        if (current) {
+            ({ x, y } = current);
+        }
 
         // On edition end
         try {

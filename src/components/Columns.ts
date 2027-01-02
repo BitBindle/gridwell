@@ -348,17 +348,12 @@ export class Columns {
                     worksheet.rows[row].element.insertBefore(td, worksheet.rows[row].element.children[col + 1]);
                 }
 
-                if (worksheet.options.columns?.[col] && typeof worksheet.options.columns[col].render === 'function') {
-                    // The test above makes it a function, which TypeScript does not narrow through the index
-                    (worksheet.options.columns[col].render as NonNullable<jspreadsheet.BaseColumn['render']>)(
-                        td,
-                        value,
-                        parseInt(col),
-                        parseInt(row),
-                        worksheet,
-                        worksheet.options.columns[col]
-                    );
-                    keepOwnName(td);
+                const column = worksheet.options.columns?.[col];
+                if (typeof column?.render === 'function') {
+                    worksheet.rowManager.runRender(() => {
+                        column.render!(td, value, parseInt(col), parseInt(row), worksheet, column);
+                        keepOwnName(td);
+                    });
                 }
 
                 // Record History
@@ -490,6 +485,17 @@ export class Columns {
         insertBefore?: boolean | number,
         properties?: jspreadsheet.Column[],
         spare = false
+    ): false | undefined {
+        return this.worksheet.rowManager.complete(() => this.insertColumns(mixed, columnNumber, insertBefore, properties, spare));
+    }
+
+    /** insert, without the errors of the render functions. */
+    private insertColumns(
+        mixed: number | string | jspreadsheet.CellValue[] | undefined,
+        columnNumber: number | string | undefined,
+        insertBefore: boolean | number | undefined,
+        properties: jspreadsheet.Column[] | undefined,
+        spare: boolean
     ): false | undefined {
         const worksheet = this.worksheet;
 
@@ -678,20 +684,16 @@ export class Columns {
             worksheet.headerContainer.insertBefore(worksheet.headers[o], worksheet.headers[d]);
             worksheet.colgroupContainer.insertBefore(worksheet.cols[o].colElement, worksheet.cols[d].colElement);
 
-            worksheet.editor.keepOpen(() => {
-                for (const row of worksheet.rows) {
-                    row.element.insertBefore(row.element.children[o + 1], row.element.children[d + 1]);
-                }
-            });
+            for (const { element } of worksheet.rows) {
+                worksheet.editor.moveNode(element, element.children[o + 1], element.children[d + 1]);
+            }
         } else {
             worksheet.headerContainer.insertBefore(worksheet.headers[o], worksheet.headers[d].nextSibling);
             worksheet.colgroupContainer.insertBefore(worksheet.cols[o].colElement, worksheet.cols[d].colElement.nextSibling);
 
-            worksheet.editor.keepOpen(() => {
-                for (const row of worksheet.rows) {
-                    row.element.insertBefore(row.element.children[o + 1], row.element.children[d + 1].nextSibling);
-                }
-            });
+            for (const { element } of worksheet.rows) {
+                worksheet.editor.moveNode(element, element.children[o + 1], element.children[d + 1].nextElementSibling);
+            }
         }
 
         worksheet.options.columns.splice(d, 0, worksheet.options.columns.splice(o, 1)[0]);
@@ -1100,6 +1102,7 @@ export class Columns {
 
             // Update corner position
             worksheet.selection.updateCorner();
+            worksheet.editor.placeSoon();
 
             // A column of width 0 shows no cell, so the tab stop leaves it, as after hideColumn
             if ((Array.isArray(width) ? width : [width]).some((w) => Number(w) === 0)) {
@@ -1154,6 +1157,7 @@ export class Columns {
         this.updateFrozenColumns(colNumber);
 
         worksheet.resetSelection();
+        worksheet.editor.placeSoon();
     }
 
     /**
@@ -1782,6 +1786,8 @@ export class Columns {
                 const freezeColumns = Math.min(options.freezeColumns!, headers.length);
                 this.placeHeadAndFoot(freezeColumns, this.lastFrozenColumn(freezeColumns));
             }
+            // The popup of an editor in a frozen column
+            this.worksheet.editor.placeNow();
         });
     }
 }
