@@ -893,6 +893,46 @@ export class History {
         }
     }
 
+    /**
+     * Keep the checked radios of the rows that the undo of a delete gives back, and uncheck the ones that a handler of a save or
+     * the application checked since the delete. So nothing is left of the saves in these columns. The redo checks them again.
+     * @returns The cells that show their new value later.
+     */
+    private keepRestoredRadios(historyRecord: Extract<WorksheetHistoryRecord, { action: 'insertRow' | 'deleteRow' }>, first: number) {
+        const { cells, options } = this.worksheet;
+        const rows = Array.from({ length: historyRecord.numOfRows }, (_, j) => first + j);
+        const columns = new Set<number>();
+        for (const [x, column] of options.columns.entries()) {
+            if (column?.type === 'radio' && rows.some((y) => isChecked(options.data[y]?.[x]))) {
+                columns.add(x);
+            }
+        }
+        const unchecked: CellRecord[] = [];
+        cells.keepOneRadio(rows, columns, unchecked, false);
+        historyRecord.unchecked = unchecked;
+        this.time++;
+        for (const { cell } of this.kept?.flat() ?? []) {
+            if (columns.has(cell.x)) {
+                this.restored.set(cell, this.time);
+            }
+        }
+        for (const cell of unchecked) {
+            this.restored.set(cell, this.time);
+        }
+        return unchecked;
+    }
+
+    /** The radios that the undo of a delete unchecked, without the ones of a column that has a checked radio again. */
+    private getFreeRadios(radios: CellRecord[]) {
+        const { data } = this.worksheet.options;
+        const columns = new Set<number>();
+        return radios.filter(({ x }) => {
+            const isFree = !columns.has(x) && !data.some((row) => isChecked(row[x]));
+            columns.add(x);
+            return isFree;
+        });
+    }
+
     /** Show the values of the cells that a redo of an insert gave back. The cells keep their elements, with all that is set on them. */
     private showStale(cells: CellRecord[][]) {
         const { formulas, records } = this.worksheet;
@@ -1028,11 +1068,19 @@ export class History {
                 ? { removed: { axis: 1, index: rowIndex, count: historyRecord.numOfRows, refErrors: deletes } }
                 : { inserted: { axis: 1, index: rowIndex, count: historyRecord.numOfRows, keepTexts: deletes } }
         );
+        let radios: CellRecord[] = [];
         if (historyRecord.unchecked) {
-            worksheet.cells.showRadios(historyRecord.unchecked, type === 1);
+            if (!deletes) {
+                radios = worksheet.cells.setRadios(historyRecord.unchecked, type === 1);
+            } else if (type === 1) {
+                radios = worksheet.cells.setRadios(this.getFreeRadios(historyRecord.unchecked), true);
+            }
         }
         if (type === 0 && historyRecord.formulas) {
             worksheet.formulas.restoreTexts(historyRecord.formulas);
+        }
+        if (type === 0 && deletes) {
+            radios = this.keepRestoredRadios(historyRecord, rowIndex);
         }
 
         this.readyMerges();
@@ -1047,8 +1095,12 @@ export class History {
         }
 
         // At the end, because a render function can throw an error
-        if (type === 0) {
-            this.showStale(historyRecord.rowRecords);
+        try {
+            worksheet.cells.showCells(radios);
+        } finally {
+            if (type === 0) {
+                this.showStale(historyRecord.rowRecords);
+            }
         }
     }
 
