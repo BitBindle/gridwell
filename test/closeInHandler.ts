@@ -465,6 +465,48 @@ describe('A custom editor whose closeEditor changes the rows or columns (issue #
         }
     });
 
+    it('keeps the elements that closeEditor puts back after a cancel, but resets an input', () => {
+        for (const name of ['button', 'input']) {
+            for (const save of [true, false]) {
+                let clicks = 0;
+                let nodes: ChildNode[] = [];
+                const type: Jspreadsheet.CustomEditor = {
+                    createCell(cell, value) {
+                        const element = document.createElement(name);
+                        element.title = value as string;
+                        element.onclick = () => void clicks++;
+                        cell.replaceChildren(element);
+                        return cell;
+                    },
+                    openEditor(cell) {
+                        nodes = Array.from(cell.childNodes);
+                        cell.replaceChildren(document.createElement('textarea'));
+                    },
+                    closeEditor(cell) {
+                        cell.replaceChildren(...nodes);
+                        if (name === 'input') {
+                            (nodes[0] as HTMLInputElement).value = 'E';
+                        }
+                        return 'E';
+                    },
+                };
+                const worksheet = jspreadsheet(root, {
+                    worksheets: [{ data: [['a'], ['b']], columns: [{ type }] }],
+                    onbeforechange: () => false,
+                })[0];
+                const cell = worksheet.getCellFromCoords(0, 1);
+                worksheet.openEditor(cell);
+                worksheet.closeEditor(cell, save);
+                const element = cell.children[0] as HTMLInputElement;
+                element.click();
+                expect(element.title).to.equal('b');
+                expect(element.value).to.equal('');
+                expect(clicks).to.equal(name === 'button' ? 1 : 0);
+                jspreadsheet.destroy(root as Jspreadsheet.JspreadsheetInstanceElement, true);
+            }
+        }
+    });
+
     it('keeps what onbeforechange writes in the cell when it cancels the save', () => {
         const mark = () => Object.assign(document.createElement('i'), { textContent: '!' });
         for (const [write, html] of [

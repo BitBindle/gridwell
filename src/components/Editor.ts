@@ -330,7 +330,11 @@ export class Editor {
      */
     private restore(cell: HTMLTableCellElement, x: number, y: number, column: ColumnOptions | undefined, html: string) {
         const { worksheet } = this;
-        cell.innerHTML = html;
+        // closeEditor of a custom type can have put the same elements back, which keep their listeners. A control can have
+        // another value with the same HTML.
+        if (cell.innerHTML !== html || cell.querySelector('input, textarea, select')) {
+            cell.innerHTML = html;
+        }
         if (this.cell === cell) {
             this.replaced = false;
         }
